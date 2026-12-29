@@ -1,0 +1,2153 @@
+{
+  "schema_version": "1.0",
+  "generated_by": "scripts/build_asset_definitions.py",
+  "field_types": [
+    "text",
+    "long_text",
+    "number",
+    "date",
+    "select",
+    "multi_select",
+    "checkbox",
+    "vault_ref",
+    "asset_ref",
+    "url",
+    "phone",
+    "email"
+  ],
+  "notes": [
+    "vault_ref fields hold vault:// references only, never secret values.",
+    "Every instance of every type also carries system fields: client_id, record_id, owner_role, last_verified, next_review. Those are added at generation time and are not repeated in each type definition."
+  ],
+  "asset_types": [
+    {
+      "slug": "site_summary",
+      "display_name": "Site Summary",
+      "sidebar_group": "At a Glance",
+      "sidebar": true,
+      "description": "One-screen orientation for any technician arriving at this client cold.",
+      "fields": [
+        {
+          "name": "business_hours",
+          "label": "Business hours",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "primary_contact_name",
+          "label": "Primary contact",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "site_access_notes",
+          "label": "Site access notes",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "parking_and_entry",
+          "label": "Parking and entry",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "alarm_company",
+          "label": "Alarm company",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "landlord_or_facility_contact",
+          "label": "Landlord or facility contact",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "quirk_notes",
+          "label": "Quirks a new technician should know",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "after_hours_access",
+        "network_plan",
+        "onboarding_record"
+      ]
+    },
+    {
+      "slug": "after_hours_access",
+      "display_name": "After-Hours Access",
+      "sidebar_group": "At a Glance",
+      "sidebar": true,
+      "description": "How Aldercrest reaches the site and the systems outside business hours.",
+      "fields": [
+        {
+          "name": "access_method",
+          "label": "Access method",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Key held by Aldercrest",
+            "Lockbox code in vault",
+            "Client escort required",
+            "Remote only"
+          ]
+        },
+        {
+          "name": "vault_ref",
+          "label": "Credential or code reference",
+          "type": "vault_ref",
+          "required": false
+        },
+        {
+          "name": "alarm_instructions",
+          "label": "Alarm instructions",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "escalation_contact_order",
+          "label": "Escalation contact order",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "building_contact_phone",
+          "label": "Building contact phone",
+          "type": "phone",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "network_plan",
+      "display_name": "Network and Subnet Plan",
+      "sidebar_group": "Network Detail",
+      "sidebar": true,
+      "description": "Addressing, VLANs, and segmentation for one site network.",
+      "fields": [
+        {
+          "name": "site_name",
+          "label": "Site",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "lan_subnets",
+          "label": "LAN subnets (CIDR list)",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "vlan_plan",
+          "label": "VLAN plan",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "dhcp_scope_notes",
+          "label": "DHCP scope notes",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "dns_servers",
+          "label": "DNS servers",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "management_network",
+          "label": "Management network and out-of-band notes",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "segmentation_notes",
+          "label": "Segmentation notes",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "firewall",
+        "wireless_network",
+        "wan_circuit",
+        "vpn_site_to_site"
+      ]
+    },
+    {
+      "slug": "firewall",
+      "display_name": "Firewall",
+      "sidebar_group": "Infrastructure Register",
+      "sidebar": true,
+      "description": "Edge firewall posture and management pattern for a site.",
+      "fields": [
+        {
+          "name": "vendor",
+          "label": "Vendor",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "model",
+          "label": "Model",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "firmware_version",
+          "label": "Firmware version",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "management_method",
+          "label": "Management method",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Cloud managed",
+            "Local web UI over VPN",
+            "Central manager"
+          ]
+        },
+        {
+          "name": "policy_style",
+          "label": "Policy style",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Proxy policies",
+            "Packet filter policies",
+            "Mixed"
+          ]
+        },
+        {
+          "name": "wizard_defaults_reviewed",
+          "label": "Wizard defaults reviewed",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "admin_vault_ref",
+          "label": "Admin credential reference",
+          "type": "vault_ref",
+          "required": true
+        },
+        {
+          "name": "ha_pair",
+          "label": "High availability pair",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "last_policy_review",
+          "label": "Last policy review",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "network_plan",
+        "vpn_remote_access",
+        "vpn_site_to_site",
+        "endpoint_security"
+      ]
+    },
+    {
+      "slug": "vpn_remote_access",
+      "display_name": "VPN Remote Access",
+      "sidebar_group": "Network Detail",
+      "sidebar": true,
+      "description": "How staff and Aldercrest connect remotely.",
+      "fields": [
+        {
+          "name": "vpn_type",
+          "label": "VPN type",
+          "type": "select",
+          "required": true,
+          "options": [
+            "SSL VPN",
+            "IPsec client VPN",
+            "ZTNA agent",
+            "WireGuard"
+          ]
+        },
+        {
+          "name": "gateway_address",
+          "label": "Gateway address",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "auth_source",
+          "label": "Authentication source",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Entra ID",
+            "Active Directory",
+            "JumpCloud",
+            "Okta",
+            "Local accounts"
+          ]
+        },
+        {
+          "name": "mfa_required",
+          "label": "MFA required",
+          "type": "checkbox",
+          "required": true
+        },
+        {
+          "name": "split_tunnel",
+          "label": "Split tunnel",
+          "type": "select",
+          "required": false,
+          "options": [
+            "Full tunnel",
+            "Split tunnel"
+          ]
+        },
+        {
+          "name": "user_instructions_doc",
+          "label": "User instructions document ID",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "firewall",
+        "identity_mfa",
+        "directory_services"
+      ]
+    },
+    {
+      "slug": "vpn_site_to_site",
+      "display_name": "Site-to-Site Tunnel",
+      "sidebar_group": "Network Detail",
+      "sidebar": true,
+      "description": "One tunnel between two sites or to a cloud network.",
+      "fields": [
+        {
+          "name": "local_site",
+          "label": "Local site",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "remote_site",
+          "label": "Remote site",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "remote_gateway_ip",
+          "label": "Remote gateway IP (documentation range)",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "encryption_profile",
+          "label": "Encryption profile",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "pre_shared_key_vault_ref",
+          "label": "Pre-shared key reference",
+          "type": "vault_ref",
+          "required": false
+        },
+        {
+          "name": "monitored",
+          "label": "Tunnel monitored",
+          "type": "checkbox",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "network_plan",
+        "firewall",
+        "wan_circuit"
+      ]
+    },
+    {
+      "slug": "wireless_network",
+      "display_name": "Wireless Network",
+      "sidebar_group": "Network Detail",
+      "sidebar": true,
+      "description": "Wireless design and SSID plan for a site.",
+      "fields": [
+        {
+          "name": "controller_platform",
+          "label": "Controller platform",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "ssid_list",
+          "label": "SSIDs and purpose",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "guest_network_policy",
+          "label": "Guest network policy",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "ap_count",
+          "label": "Access point count",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "coverage_notes",
+          "label": "Coverage notes and dead spots",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "psk_vault_ref",
+          "label": "Guest PSK reference",
+          "type": "vault_ref",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "network_plan",
+        "firewall"
+      ]
+    },
+    {
+      "slug": "directory_services",
+      "display_name": "Directory Services",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "Identity directory: domain, controllers, sync, and FSMO or cloud equivalents.",
+      "fields": [
+        {
+          "name": "directory_type",
+          "label": "Directory type",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Active Directory",
+            "Entra ID only",
+            "Hybrid AD and Entra ID",
+            "JumpCloud",
+            "Okta sourced"
+          ]
+        },
+        {
+          "name": "domain_name",
+          "label": "Directory domain",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "controllers_or_tenants",
+          "label": "Controllers or tenant identifiers",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "sync_method",
+          "label": "Sync method",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "admin_vault_ref",
+          "label": "Directory admin reference",
+          "type": "vault_ref",
+          "required": true
+        },
+        {
+          "name": "password_policy_summary",
+          "label": "Password policy summary",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "identity_mfa",
+        "email_mail_flow",
+        "server_role"
+      ]
+    },
+    {
+      "slug": "email_mail_flow",
+      "display_name": "Email and Mail Flow",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "Mail platform, flow path, and authentication records for the client domains.",
+      "fields": [
+        {
+          "name": "platform",
+          "label": "Platform",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Microsoft 365",
+            "Google Workspace",
+            "On-premises Exchange",
+            "Other hosted"
+          ]
+        },
+        {
+          "name": "mx_summary",
+          "label": "MX summary",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "filtering_service",
+          "label": "Filtering service",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "spf_status",
+          "label": "SPF status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Published and aligned",
+            "Published, needs work",
+            "Missing"
+          ]
+        },
+        {
+          "name": "dkim_status",
+          "label": "DKIM status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Enabled",
+            "Partially enabled",
+            "Not enabled"
+          ]
+        },
+        {
+          "name": "dmarc_policy",
+          "label": "DMARC policy",
+          "type": "select",
+          "required": true,
+          "options": [
+            "none",
+            "quarantine",
+            "reject",
+            "Not published"
+          ]
+        },
+        {
+          "name": "shared_mailbox_notes",
+          "label": "Shared mailbox notes",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "retention_summary",
+          "label": "Retention summary",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "directory_services",
+        "domain",
+        "identity_mfa",
+        "endpoint_security"
+      ]
+    },
+    {
+      "slug": "identity_mfa",
+      "display_name": "Identity and MFA",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "How users prove who they are, and where MFA stands.",
+      "fields": [
+        {
+          "name": "idp",
+          "label": "Identity provider",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "mfa_method",
+          "label": "Primary MFA method",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Authenticator app",
+            "Hardware key",
+            "SMS (exception only)",
+            "Push with number matching"
+          ]
+        },
+        {
+          "name": "mfa_coverage_percent",
+          "label": "MFA coverage percent",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "conditional_access_summary",
+          "label": "Conditional access summary",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "sspr_enabled",
+          "label": "Self-service password reset enabled",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "legacy_auth_blocked",
+          "label": "Legacy authentication blocked",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "break_glass_vault_ref",
+          "label": "Break-glass account reference",
+          "type": "vault_ref",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "directory_services",
+        "vpn_remote_access",
+        "email_mail_flow"
+      ]
+    },
+    {
+      "slug": "endpoint_security",
+      "display_name": "Endpoint Security",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "The security services stack protecting endpoints and email.",
+      "fields": [
+        {
+          "name": "edr_product",
+          "label": "EDR product",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "edr_coverage_percent",
+          "label": "EDR coverage percent",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "mdr_provider",
+          "label": "Managed detection provider",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "email_security_product",
+          "label": "Email security product",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "training_platform",
+          "label": "Awareness training platform",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "dark_web_monitoring",
+          "label": "Dark web monitoring",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "vuln_scanner",
+          "label": "Vulnerability scanner",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "last_scan_date",
+          "label": "Last vulnerability scan",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "firewall",
+        "identity_mfa",
+        "email_mail_flow",
+        "compliance_mapping"
+      ]
+    },
+    {
+      "slug": "backup_job",
+      "display_name": "Backup Job",
+      "sidebar_group": "Protection",
+      "sidebar": true,
+      "description": "One protected system or data set and how it is backed up.",
+      "fields": [
+        {
+          "name": "protected_system",
+          "label": "Protected system",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "product",
+          "label": "Backup product",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "service_name",
+          "label": "Service package",
+          "type": "text",
+          "required": false,
+          "help": "AlderShield package name where applicable"
+        },
+        {
+          "name": "schedule",
+          "label": "Schedule",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "retention",
+          "label": "Retention",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "copies_count",
+          "label": "Copies count",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "media_kinds",
+          "label": "Media kinds",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "offsite_copy",
+          "label": "Off-site copy",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "immutable_copy",
+          "label": "Immutable or offline copy",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "last_success",
+          "label": "Last successful backup",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "last_restore_test",
+          "label": "Last verified restore test",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "dr_plan",
+        "dr_test_log",
+        "server_role",
+        "hypervisor_host"
+      ]
+    },
+    {
+      "slug": "dr_plan",
+      "display_name": "DR Plan",
+      "sidebar_group": "Protection",
+      "sidebar": true,
+      "description": "Recovery intent for the client: priorities, objectives, and methods.",
+      "fields": [
+        {
+          "name": "priority_systems",
+          "label": "Priority systems in order",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "rto_hours",
+          "label": "Recovery time objective (hours)",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "rpo_hours",
+          "label": "Recovery point objective (hours)",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "recovery_methods",
+          "label": "Recovery methods available",
+          "type": "long_text",
+          "required": false,
+          "help": "For example file restore, local virtualization, cloud virtualization, bare metal"
+        },
+        {
+          "name": "decision_maker",
+          "label": "Client decision maker in a disaster",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "last_tabletop_date",
+          "label": "Last tabletop exercise",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "backup_job",
+        "dr_test_log",
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "dr_test_log",
+      "display_name": "DR Test Log Entry",
+      "sidebar_group": "Protection",
+      "sidebar": true,
+      "description": "Evidence of one restore or failover test.",
+      "fields": [
+        {
+          "name": "test_date",
+          "label": "Test date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "test_type",
+          "label": "Test type",
+          "type": "select",
+          "required": true,
+          "options": [
+            "File restore",
+            "Full system restore",
+            "Local virtualization",
+            "Cloud virtualization",
+            "Tabletop"
+          ]
+        },
+        {
+          "name": "system_tested",
+          "label": "System tested",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "result",
+          "label": "Result",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Passed",
+            "Passed with findings",
+            "Failed"
+          ]
+        },
+        {
+          "name": "duration_minutes",
+          "label": "Duration in minutes",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "findings",
+          "label": "Findings and follow-ups",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "tested_by",
+          "label": "Tested by (role)",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "backup_job",
+        "dr_plan"
+      ]
+    },
+    {
+      "slug": "application",
+      "display_name": "Application",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "A business application that is not the line-of-business system.",
+      "fields": [
+        {
+          "name": "app_name",
+          "label": "Application name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "vendor",
+          "label": "Vendor",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "hosting",
+          "label": "Hosting",
+          "type": "select",
+          "required": true,
+          "options": [
+            "SaaS",
+            "On-premises server",
+            "Hosted VM",
+            "Workstation installed"
+          ]
+        },
+        {
+          "name": "owner_contact",
+          "label": "Business owner contact",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "license_ref",
+          "label": "License record link",
+          "type": "asset_ref",
+          "required": false
+        },
+        {
+          "name": "support_vault_ref",
+          "label": "Vendor portal credential reference",
+          "type": "vault_ref",
+          "required": false
+        },
+        {
+          "name": "notes",
+          "label": "Notes",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "license",
+        "vendor",
+        "server_role"
+      ]
+    },
+    {
+      "slug": "lob_application",
+      "display_name": "Line-of-Business Application",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "The system the client's core work runs on, and its vendor relationship.",
+      "fields": [
+        {
+          "name": "app_name",
+          "label": "Application name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "vendor",
+          "label": "Vendor",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "vendor_support_phone",
+          "label": "Vendor support phone",
+          "type": "phone",
+          "required": false
+        },
+        {
+          "name": "version",
+          "label": "Version",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "database_platform",
+          "label": "Database platform",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "contract_renewal",
+          "label": "Support contract renewal",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "super_users",
+          "label": "Client super users",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "known_quirks",
+          "label": "Known quirks",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "vendor",
+        "license",
+        "backup_job",
+        "server_role"
+      ]
+    },
+    {
+      "slug": "license",
+      "display_name": "License",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "One license line, reconciled against user or device counts.",
+      "fields": [
+        {
+          "name": "product",
+          "label": "Product",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "license_type",
+          "label": "License type",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Per user subscription",
+            "Per device subscription",
+            "Perpetual",
+            "Volume agreement",
+            "Included with hardware"
+          ]
+        },
+        {
+          "name": "quantity_purchased",
+          "label": "Quantity purchased",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "quantity_assigned",
+          "label": "Quantity assigned",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "renewal_date",
+          "label": "Renewal date",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "reseller_or_vendor",
+          "label": "Reseller or vendor",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "application",
+        "lob_application",
+        "vendor"
+      ]
+    },
+    {
+      "slug": "vendor",
+      "display_name": "Vendor",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "A supplier the client depends on, with support paths.",
+      "fields": [
+        {
+          "name": "vendor_name",
+          "label": "Vendor name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "service_provided",
+          "label": "Service provided",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "support_phone",
+          "label": "Support phone",
+          "type": "phone",
+          "required": false
+        },
+        {
+          "name": "support_email",
+          "label": "Support email",
+          "type": "email",
+          "required": false
+        },
+        {
+          "name": "account_number",
+          "label": "Account or customer number",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "contract_end",
+          "label": "Contract end",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "portal_vault_ref",
+          "label": "Portal credential reference",
+          "type": "vault_ref",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "application",
+        "lob_application",
+        "license",
+        "wan_circuit"
+      ]
+    },
+    {
+      "slug": "domain",
+      "display_name": "Domain",
+      "sidebar_group": "Infrastructure Register",
+      "sidebar": true,
+      "description": "One registered domain and its stewardship.",
+      "fields": [
+        {
+          "name": "domain_name",
+          "label": "Domain name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "registrar",
+          "label": "Registrar",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "expiry_date",
+          "label": "Expiry date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "auto_renew",
+          "label": "Auto renew",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "dns_host",
+          "label": "DNS host",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "registrar_vault_ref",
+          "label": "Registrar credential reference",
+          "type": "vault_ref",
+          "required": true
+        },
+        {
+          "name": "purpose",
+          "label": "Purpose",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "certificate",
+        "email_mail_flow",
+        "vendor"
+      ]
+    },
+    {
+      "slug": "certificate",
+      "display_name": "Certificate",
+      "sidebar_group": "Infrastructure Register",
+      "sidebar": true,
+      "description": "One TLS certificate and its renewal path.",
+      "fields": [
+        {
+          "name": "common_name",
+          "label": "Common name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "issuer",
+          "label": "Issuer",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "expiry_date",
+          "label": "Expiry date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "installed_on",
+          "label": "Installed on",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "renewal_method",
+          "label": "Renewal method",
+          "type": "select",
+          "required": true,
+          "options": [
+            "ACME automated",
+            "Manual with vendor",
+            "Wildcard from central store"
+          ]
+        },
+        {
+          "name": "sans",
+          "label": "Subject alternative names",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "domain",
+        "firewall",
+        "application"
+      ]
+    },
+    {
+      "slug": "printer",
+      "display_name": "Printer",
+      "sidebar_group": "Infrastructure Register",
+      "sidebar": true,
+      "description": "One printer, copier, or scanner and how it is served.",
+      "fields": [
+        {
+          "name": "make_model",
+          "label": "Make and model",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "location_in_site",
+          "label": "Location in site",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "ip_or_share",
+          "label": "IP address or share name",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "serving_method",
+          "label": "Serving method",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Direct IP",
+            "Print server",
+            "Cloud print",
+            "USB to one workstation"
+          ]
+        },
+        {
+          "name": "lease_or_owned",
+          "label": "Lease or owned",
+          "type": "select",
+          "required": false,
+          "options": [
+            "Leased",
+            "Owned"
+          ]
+        },
+        {
+          "name": "service_vendor",
+          "label": "Service vendor",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "vendor",
+        "network_plan"
+      ]
+    },
+    {
+      "slug": "server_role",
+      "display_name": "Server Role",
+      "sidebar_group": "Infrastructure Register",
+      "sidebar": true,
+      "description": "What a server does, beyond its configuration record.",
+      "fields": [
+        {
+          "name": "hostname",
+          "label": "Hostname",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "roles",
+          "label": "Roles",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "operating_system",
+          "label": "Operating system",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "patch_ring",
+          "label": "Patch ring",
+          "type": "select",
+          "required": false,
+          "options": [
+            "Ring 0 pilot",
+            "Ring 1 early",
+            "Ring 2 standard",
+            "Ring 3 delayed"
+          ]
+        },
+        {
+          "name": "backup_job_ref",
+          "label": "Backup job link",
+          "type": "asset_ref",
+          "required": false
+        },
+        {
+          "name": "decommission_target",
+          "label": "Planned decommission date",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "hypervisor_host",
+        "backup_job",
+        "directory_services"
+      ]
+    },
+    {
+      "slug": "hypervisor_host",
+      "display_name": "Hypervisor Host",
+      "sidebar_group": "Infrastructure Register",
+      "sidebar": true,
+      "description": "A virtualization host and its guests at a glance.",
+      "fields": [
+        {
+          "name": "hostname",
+          "label": "Hostname",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "hypervisor",
+          "label": "Hypervisor",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Hyper-V",
+            "VMware ESXi",
+            "Proxmox VE"
+          ]
+        },
+        {
+          "name": "guest_count",
+          "label": "Guest count",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "cluster_notes",
+          "label": "Cluster or standalone notes",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "storage_notes",
+          "label": "Storage notes",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "management_vault_ref",
+          "label": "Management credential reference",
+          "type": "vault_ref",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "server_role",
+        "backup_job",
+        "ups"
+      ]
+    },
+    {
+      "slug": "ups",
+      "display_name": "UPS",
+      "sidebar_group": "Infrastructure Register",
+      "sidebar": true,
+      "description": "One uninterruptible power supply and what it protects.",
+      "fields": [
+        {
+          "name": "make_model",
+          "label": "Make and model",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "location_in_site",
+          "label": "Location in site",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "protected_load",
+          "label": "Protected load",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "runtime_minutes",
+          "label": "Runtime in minutes",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "battery_install_date",
+          "label": "Battery install date",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "network_managed",
+          "label": "Network managed",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "last_self_test",
+          "label": "Last self test",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "hypervisor_host",
+        "server_role",
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "standards_exception",
+      "display_name": "Standards Exception",
+      "sidebar_group": "Agreements and Exceptions",
+      "sidebar": true,
+      "description": "A recorded, owned deviation from the tier standard.",
+      "fields": [
+        {
+          "name": "standard_reference",
+          "label": "Standard reference",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "deviation",
+          "label": "Deviation",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "label": "Reason",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "risk_rating",
+          "label": "Risk rating",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Low",
+            "Moderate",
+            "High"
+          ]
+        },
+        {
+          "name": "approved_by",
+          "label": "Approved by",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "expiry_or_review_date",
+          "label": "Expiry or review date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Open",
+            "Accepted risk",
+            "Remediation planned",
+            "Closed"
+          ]
+        }
+      ],
+      "relates_to": [
+        "compliance_mapping",
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "contract_exception",
+      "display_name": "Contract Exception",
+      "sidebar_group": "Agreements and Exceptions",
+      "sidebar": true,
+      "description": "A place where this client's agreement differs from the standard terms.",
+      "fields": [
+        {
+          "name": "clause_area",
+          "label": "Clause area",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "standard_position",
+          "label": "Standard position",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "agreed_position",
+          "label": "Agreed position",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "approved_by",
+          "label": "Approved by",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "review_date",
+          "label": "Review date",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "request_for_change",
+      "display_name": "Request for Change",
+      "sidebar_group": "Agreements and Exceptions",
+      "sidebar": true,
+      "description": "One proposed change and its authorization trail.",
+      "fields": [
+        {
+          "name": "rfc_title",
+          "label": "Title",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "change_class",
+          "label": "Change class",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Standard",
+            "Normal",
+            "Emergency"
+          ]
+        },
+        {
+          "name": "requested_by",
+          "label": "Requested by",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "risk_summary",
+          "label": "Risk summary",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "rollback_plan",
+          "label": "Rollback plan",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Draft",
+            "Awaiting approval",
+            "Approved",
+            "Scheduled",
+            "Implemented",
+            "Rejected",
+            "Rolled back"
+          ]
+        },
+        {
+          "name": "cab_review_required",
+          "label": "Change advisory review required",
+          "type": "checkbox",
+          "required": false
+        },
+        {
+          "name": "scheduled_date",
+          "label": "Scheduled date",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "maintenance_window",
+        "known_issue"
+      ]
+    },
+    {
+      "slug": "known_issue",
+      "display_name": "Known Issue",
+      "sidebar_group": "Agreements and Exceptions",
+      "sidebar": true,
+      "description": "A recurring or accepted problem with its workaround.",
+      "fields": [
+        {
+          "name": "issue_title",
+          "label": "Title",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "symptoms",
+          "label": "Symptoms",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "root_cause",
+          "label": "Root cause, if known",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "workaround",
+          "label": "Workaround",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "affected_scope",
+          "label": "Affected scope",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Open",
+            "Workaround in place",
+            "Fix planned",
+            "Resolved"
+          ]
+        },
+        {
+          "name": "linked_problem_record",
+          "label": "Linked problem record",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "request_for_change",
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "maintenance_window",
+      "display_name": "Maintenance Window",
+      "sidebar_group": "Agreements and Exceptions",
+      "sidebar": true,
+      "description": "An agreed recurring window for disruptive work.",
+      "fields": [
+        {
+          "name": "window_name",
+          "label": "Window name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "recurrence",
+          "label": "Recurrence",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "start_time_local",
+          "label": "Start time (local)",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "duration_hours",
+          "label": "Duration in hours",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "scope",
+          "label": "Scope of permitted work",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "client_notice_hours",
+          "label": "Client notice required (hours)",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "source",
+          "label": "Source",
+          "type": "select",
+          "required": false,
+          "options": [
+            "Client agreement",
+            "RMM policy",
+            "Project plan"
+          ]
+        }
+      ],
+      "relates_to": [
+        "request_for_change",
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "onboarding_record",
+      "display_name": "Onboarding Record",
+      "sidebar_group": "Lifecycle Records",
+      "sidebar": true,
+      "description": "Where a client stands in the four onboarding movements.",
+      "fields": [
+        {
+          "name": "movement_admin",
+          "label": "Movement 1, administrative alignment",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Not started",
+            "In progress",
+            "Complete"
+          ]
+        },
+        {
+          "name": "movement_discovery",
+          "label": "Movement 2, technical discovery",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Not started",
+            "In progress",
+            "Complete"
+          ]
+        },
+        {
+          "name": "movement_deployment",
+          "label": "Movement 3, tool deployment",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Not started",
+            "In progress",
+            "Complete"
+          ]
+        },
+        {
+          "name": "movement_documentation",
+          "label": "Movement 4, documentation and procedures",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Not started",
+            "In progress",
+            "Complete"
+          ]
+        },
+        {
+          "name": "baseline_snapshot",
+          "label": "Five-area baseline snapshot",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "kickoff_date",
+          "label": "Kickoff date",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "go_live_target",
+          "label": "Go-live target",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "punch_list_notes",
+          "label": "Open punch list notes",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "site_summary",
+        "offboarding_record"
+      ]
+    },
+    {
+      "slug": "offboarding_record",
+      "display_name": "Offboarding Record",
+      "sidebar_group": "Lifecycle Records",
+      "sidebar": true,
+      "description": "The controlled exit of a client or a service line.",
+      "fields": [
+        {
+          "name": "exit_reason",
+          "label": "Exit reason",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "data_return_method",
+          "label": "Data return method",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "credential_rotation_status",
+          "label": "Credential rotation status",
+          "type": "select",
+          "required": false,
+          "options": [
+            "Not started",
+            "In progress",
+            "Complete"
+          ]
+        },
+        {
+          "name": "tool_removal_status",
+          "label": "Tool removal status",
+          "type": "select",
+          "required": false,
+          "options": [
+            "Not started",
+            "In progress",
+            "Complete"
+          ]
+        },
+        {
+          "name": "final_invoice_status",
+          "label": "Final invoice status",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "records_retention_until",
+          "label": "Records retained until",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "onboarding_record",
+        "site_summary"
+      ]
+    },
+    {
+      "slug": "wan_circuit",
+      "display_name": "WAN Circuit",
+      "sidebar_group": "Network Detail",
+      "sidebar": true,
+      "description": "One internet or wide area circuit.",
+      "fields": [
+        {
+          "name": "provider",
+          "label": "Provider",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "circuit_type",
+          "label": "Circuit type",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Fiber",
+            "Cable",
+            "DSL",
+            "Fixed wireless",
+            "LTE backup",
+            "MPLS",
+            "SD-WAN overlay"
+          ]
+        },
+        {
+          "name": "bandwidth",
+          "label": "Bandwidth",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "public_ip_block",
+          "label": "Public IP block (documentation range)",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "circuit_id",
+          "label": "Circuit ID",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "provider_vault_ref",
+          "label": "Provider portal reference",
+          "type": "vault_ref",
+          "required": false
+        },
+        {
+          "name": "contract_end",
+          "label": "Contract end",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "firewall",
+        "network_plan",
+        "vendor",
+        "vpn_site_to_site"
+      ]
+    },
+    {
+      "slug": "file_sharing",
+      "display_name": "File Sharing and Storage",
+      "sidebar_group": "Network Detail",
+      "sidebar": true,
+      "description": "Where files live: shares, NAS and SAN, and who may reach them.",
+      "fields": [
+        {
+          "name": "platform",
+          "label": "Platform",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Windows file server",
+            "NAS appliance",
+            "SAN",
+            "SharePoint",
+            "Google Drive",
+            "Hybrid"
+          ]
+        },
+        {
+          "name": "share_summary",
+          "label": "Share summary",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "permission_model",
+          "label": "Permission model",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "storage_capacity_notes",
+          "label": "Capacity notes",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "backup_job_ref",
+          "label": "Backup job link",
+          "type": "asset_ref",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "server_role",
+        "backup_job",
+        "directory_services"
+      ]
+    },
+    {
+      "slug": "voice_system",
+      "display_name": "Voice System",
+      "sidebar_group": "Services and Applications",
+      "sidebar": true,
+      "description": "Telephony: platform, handsets, and call flow essentials.",
+      "fields": [
+        {
+          "name": "platform",
+          "label": "Platform",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "handset_count",
+          "label": "Handset count",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "main_number",
+          "label": "Main number",
+          "type": "phone",
+          "required": true
+        },
+        {
+          "name": "auto_attendant_notes",
+          "label": "Auto attendant notes",
+          "type": "long_text",
+          "required": false
+        },
+        {
+          "name": "emergency_calling_notes",
+          "label": "Emergency calling notes",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "vendor",
+          "label": "Vendor",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "vendor",
+        "network_plan"
+      ]
+    },
+    {
+      "slug": "compliance_mapping",
+      "display_name": "Compliance Mapping",
+      "sidebar_group": "Agreements and Exceptions",
+      "sidebar": true,
+      "description": "Which obligations apply to this client and where the evidence lives.",
+      "fields": [
+        {
+          "name": "framework_or_duty",
+          "label": "Framework or duty",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "applicability",
+          "label": "Why it applies",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "csf_functions_covered",
+          "label": "CSF 2.0 functions covered",
+          "type": "multi_select",
+          "required": false,
+          "options": [
+            "Govern",
+            "Identify",
+            "Protect",
+            "Detect",
+            "Respond",
+            "Recover"
+          ]
+        },
+        {
+          "name": "cis_group_target",
+          "label": "CIS implementation group target",
+          "type": "select",
+          "required": false,
+          "options": [
+            "IG1",
+            "IG2",
+            "IG3"
+          ]
+        },
+        {
+          "name": "evidence_location",
+          "label": "Evidence location",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "last_assessment_date",
+          "label": "Last assessment",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "next_assessment_date",
+          "label": "Next assessment",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "relates_to": [
+        "endpoint_security",
+        "standards_exception",
+        "dr_test_log"
+      ]
+    }
+  ]
+}
