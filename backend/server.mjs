@@ -27,10 +27,14 @@ function loadOpsGraph() {
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
 import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
-import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph } from "./msp-doc-core.mjs";
-import { listProcedures, getProcedure, saveProcedure, inspectAccessibilityTree, snapshotAccessibilityTree, replayProcedure, runInstantCommand, readScreenHandsAudit } from "./screen-hands.mjs";
+import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph, askDocCore } from "./msp-doc-core.mjs";
+import { listProcedures, getProcedure, saveProcedure, inspectAccessibilityTree, snapshotAccessibilityTree, replayProcedure, runInstantCommand, readScreenHandsAudit, listRecordingSessions, startRecordingSession, appendSessionStep, promoteSessionToProcedure } from "./screen-hands.mjs";
 import { probeBoxHealth, runBoxSyntheticRoundTrip } from "./box-bridge.mjs";
 import { MspEventBus } from "./msp-sse-bus.mjs";
+import { getKbMetrics, getKbFeed, getKbGrowth, getKbProcesses } from "./kb-telemetry.mjs";
+import { buildUnifiedBrainGraph } from "./graph-builder.mjs";
+import { listTotpEntries, registerTotpEntry, generateTotpCode, deleteTotpEntry } from "./totp-vault.mjs";
+import { getOutwardStatus, runOutwardCheck } from "./outward-window.mjs";
 
 const mspWriteLimiter = createWriteRateLimiter();
 const mspEventBus = new MspEventBus({ maxBuffer: 200 });
@@ -42,6 +46,11 @@ const SYNTHETIC_DUMPS_FILE = process.env.BRAIN_SYNTHETIC_DUMPS_FILE || nodePath.
 const DOC_STORE_FILE = process.env.BRAIN_DOC_STORE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/msp-doc-store.json");
 const SCREEN_HANDS_PROCEDURES_FILE = process.env.BRAIN_SCREEN_HANDS_PROCEDURES_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/screen-hands-procedures.json");
 const SCREEN_HANDS_AUDIT_FILE = process.env.BRAIN_SCREEN_HANDS_AUDIT_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/screen-hands-audit.jsonl");
+const SCREEN_HANDS_SESSIONS_FILE = process.env.BRAIN_SCREEN_HANDS_SESSIONS_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/screen-hands-sessions.json");
+const TOTP_VAULT_FILE = process.env.BRAIN_TOTP_VAULT_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/totp-vault.local.json");
+const OUTWARD_LOG_FILE = process.env.BRAIN_OUTWARD_LOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/outward-window.jsonl");
+const WATCHDOG_LOG_FILE = process.env.BRAIN_WATCHDOG_LOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/dev-all.log");
+const SERVER_BOOT_MS = Date.now();
 const APP_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8")).version || null; } catch (e) { return null; }
 })();
@@ -1245,7 +1254,7 @@ async function historyCatchupLine(baseBuf) {
 const server = http.createServer((req, res) => {
   let path = "/";
   try { path = new URL(req.url, "http://x").pathname; } catch (e) {}
-  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/");
+  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/");
   const reqStartMs = isMspPath ? Date.now() : 0;
   const reqId = isMspPath ? makeRequestId(req.headers["x-request-id"]) : "";
   if (isMspPath) {
@@ -1267,7 +1276,7 @@ const server = http.createServer((req, res) => {
   if (path === "/api/window-session" && windowOpen()) return portalWindowSession(req, res);
   if (req.method === "OPTIONS") {
     // Scoped CORS for /api/msp/*: local orb origin only, never wildcard '*'.
-    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/")) {
+    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/")) {
       const origin = mspCorsOrigin(req);
       if (!origin) {
         res.writeHead(403, mspSecurityHeaders(reqId, { "Content-Type": "application/json", "Vary": "Origin" }));
@@ -1275,7 +1284,7 @@ const server = http.createServer((req, res) => {
       }
       res.writeHead(204, mspSecurityHeaders(reqId, {
         "Access-Control-Allow-Origin": origin,
-        "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, x-msp-write-token",
         "Vary": "Origin"
       }));
@@ -1296,14 +1305,14 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path === "/api/msp/stream" || path === "/api/msp/events" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/")
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path === "/api/msp/stream" || path === "/api/msp/events" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/")
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
   // Gated routes echo an allowlisted Origin when auth is on; wildcard only in legacy mode.
   // /api/msp/* is ALWAYS scoped to local orb origins (never wildcard '*') + security headers.
   const acao = authEnabled() ? corsEcho(req) : "*";
-  const corsH = (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/"))
+  const corsH = isMspPath
     ? mspSecurityHeaders(reqId, mspCorsHeaders(req))
     : (acao ? { "Access-Control-Allow-Origin": acao, "Vary": "Origin" } : { "Vary": "Origin" });
   if (path === "/api/live-state" || path === "/live-state") {
@@ -1691,6 +1700,17 @@ const server = http.createServer((req, res) => {
         windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
         asOf: sp.has("asOf") ? sp.get("asOf") : undefined
       });
+      if (out.ok) {
+        const docOut = askDocCore({ storeFile: DOC_STORE_FILE, q: sp.get("q") || "", limit: 5 });
+        if (docOut.ok) {
+          out.docMatches = docOut.matches;
+          out.docMatchCount = docOut.totalMatches;
+          if ((!out.matches || out.matches.length === 0) && docOut.totalMatches > 0) {
+            out.answer = docOut.answer;
+            out.source = "msp+doc-core";
+          }
+        }
+      }
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
       res.end(JSON.stringify(out));
     });
@@ -1945,7 +1965,190 @@ const server = http.createServer((req, res) => {
         return out;
       });
     }
+    if (parts[0] === "sessions" && parts.length === 1) {
+      if (req.method === "GET") return sendJson(listRecordingSessions({ sessionsFile: SCREEN_HANDS_SESSIONS_FILE }));
+      if (req.method === "POST") return withWriteGuard((body) => {
+        const out = startRecordingSession({ sessionsFile: SCREEN_HANDS_SESSIONS_FILE, body });
+        if (out.ok) mspEventBus.emit("screen_hands.session_started", { entityId: out.sessionId, action: "session_start" });
+        return out;
+      });
+      return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+    }
+    if (parts[0] === "sessions" && parts.length === 3 && parts[2] === "steps") {
+      if (req.method !== "POST") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return withWriteGuard((body) => appendSessionStep({ sessionsFile: SCREEN_HANDS_SESSIONS_FILE, sessionId: parts[1], body }));
+    }
+    if (parts[0] === "sessions" && parts.length === 3 && parts[2] === "promote") {
+      if (req.method !== "POST") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return withWriteGuard((body) => {
+        const out = promoteSessionToProcedure({ sessionsFile: SCREEN_HANDS_SESSIONS_FILE, storeFile: SCREEN_HANDS_PROCEDURES_FILE, sessionId: parts[1], body });
+        if (out.ok) mspEventBus.emit("screen_hands.session_promoted", { entityId: out.procedureId, action: "session_promote", meta: { sessionId: parts[1] } });
+        return out;
+      });
+    }
     return sendJson({ ok: false, status: 404, error: "unknown_screen_hands_route" });
+  } else if (path.startsWith("/api/kb/")) {
+    const sendJson = (out) => {
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    };
+    if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+    const sp = new URL(req.url, "http://x").searchParams;
+    if (path === "/api/kb/metrics") {
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) return sendJson({ ok: false, status: 503, error: "synthetic graph unavailable" });
+        sendJson(getKbMetrics({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
+          dumpsFile: SYNTHETIC_DUMPS_FILE,
+          docStoreFile: DOC_STORE_FILE,
+          proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
+          auditFile: SCREEN_HANDS_AUDIT_FILE,
+          windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
+          asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+        }));
+      });
+      return;
+    }
+    if (path === "/api/kb/feed") {
+      return sendJson(getKbFeed({
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        dumpsFile: SYNTHETIC_DUMPS_FILE,
+        docStoreFile: DOC_STORE_FILE,
+        auditFile: SCREEN_HANDS_AUDIT_FILE,
+        limit: sp.has("limit") ? sp.get("limit") : undefined
+      }));
+    }
+    if (path === "/api/kb/growth") {
+      return sendJson(getKbGrowth({
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        dumpsFile: SYNTHETIC_DUMPS_FILE,
+        docStoreFile: DOC_STORE_FILE,
+        days: sp.has("days") ? sp.get("days") : undefined
+      }));
+    }
+    if (path === "/api/kb/processes") {
+      return sendJson(getKbProcesses({
+        startedAtMs: SERVER_BOOT_MS,
+        watchdogLogFile: WATCHDOG_LOG_FILE,
+        commit: APP_COMMIT,
+        sseClients: clients.size
+      }));
+    }
+    return sendJson({ ok: false, status: 404, error: "unknown_kb_route" });
+  } else if (path.startsWith("/api/graph/")) {
+    const sendJson = (out) => {
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    };
+    const sp = new URL(req.url, "http://x").searchParams;
+    if ((path === "/api/graph/unified" && req.method === "GET") || (path === "/api/graph/rebuild" && req.method === "POST")) {
+      if (req.method === "POST") {
+        const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+        if (!authCheck.ok) return sendJson({ ok: false, status: 401, error: authCheck.error });
+      }
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) return sendJson({ ok: false, status: 503, error: "synthetic graph unavailable" });
+        const incRev = sp.get("includeRevisions") === "true" || sp.get("includeRevisions") === "1";
+        const out = buildUnifiedBrainGraph({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
+          docStoreFile: DOC_STORE_FILE,
+          proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
+          includeRevisions: incRev,
+          windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
+          asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+        });
+        if (req.method === "POST" && out.ok) {
+          mspEventBus.emit("graph.rebuilt", { source: "unified-graph-builder", action: "rebuild", meta: { nodeCount: out.nodeCount, edgeCount: out.edgeCount, fingerprint: out.fingerprint } });
+        }
+        sendJson(out);
+      });
+      return;
+    }
+    return sendJson({ ok: false, status: 404, error: "unknown_graph_route" });
+  } else if (path.startsWith("/api/totp/")) {
+    const sendJson = (out) => {
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    };
+    const withWriteGuard = (handler) => {
+      const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+      if (!authCheck.ok) return sendJson({ ok: false, status: 401, error: authCheck.error });
+      const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+      if (!rl.ok) {
+        res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+      }
+      const MAX_BODY_BYTES = 4096;
+      const chunks = []; let size = 0; let tooLarge = false;
+      req.on("data", (c) => {
+        if (tooLarge) return;
+        size += c.length;
+        if (size > MAX_BODY_BYTES) {
+          tooLarge = true;
+          sendJson({ ok: false, status: 413, error: "payload_too_large", maxBytes: MAX_BODY_BYTES });
+          req.resume();
+        } else chunks.push(c);
+      });
+      req.on("end", () => {
+        if (tooLarge) return;
+        let data = null;
+        try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) {}
+        if (!data || typeof data !== "object" || Array.isArray(data)) return sendJson({ ok: false, status: 400, error: "invalid JSON body" });
+        sendJson(handler(data));
+      });
+    };
+    const sp = new URL(req.url, "http://x").searchParams;
+    const parts = path.slice("/api/totp/".length).split("/").map((p) => decodeURIComponent(p));
+    if (parts[0] === "entries" && parts.length === 1) {
+      if (req.method === "GET") return sendJson(listTotpEntries({ vaultFile: TOTP_VAULT_FILE, orgId: sp.get("orgId") || null }));
+      if (req.method === "POST") return withWriteGuard((body) => registerTotpEntry({ vaultFile: TOTP_VAULT_FILE, body }));
+      return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+    }
+    if (parts[0] === "entries" && parts.length === 3 && parts[2] === "code") {
+      if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return sendJson(generateTotpCode({ vaultFile: TOTP_VAULT_FILE, totpId: parts[1] }));
+    }
+    if (parts[0] === "entries" && parts.length === 2 && req.method === "DELETE") {
+      const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+      if (!authCheck.ok) return sendJson({ ok: false, status: 401, error: authCheck.error });
+      return sendJson(deleteTotpEntry({ vaultFile: TOTP_VAULT_FILE, totpId: parts[1] }));
+    }
+    return sendJson({ ok: false, status: 404, error: "unknown_totp_route" });
+  } else if (path.startsWith("/api/outward/")) {
+    const sendJson = (out) => {
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    };
+    if (path === "/api/outward/status" && req.method === "GET") {
+      return sendJson(getOutwardStatus({ logFile: OUTWARD_LOG_FILE }));
+    }
+    if (path === "/api/outward/check" && req.method === "POST") {
+      const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+      if (!rl.ok) {
+        res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+      }
+      const chunks = []; let size = 0; let tooLarge = false;
+      req.on("data", (c) => {
+        if (tooLarge) return;
+        size += c.length;
+        if (size > 4096) { tooLarge = true; sendJson({ ok: false, status: 413, error: "payload_too_large" }); req.resume(); }
+        else chunks.push(c);
+      });
+      req.on("end", () => {
+        if (tooLarge) return;
+        let data = null;
+        try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) {}
+        if (!data || typeof data !== "object" || Array.isArray(data)) return sendJson({ ok: false, status: 400, error: "invalid JSON body" });
+        sendJson(runOutwardCheck({ logFile: OUTWARD_LOG_FILE, body: data }));
+      });
+      return;
+    }
+    return sendJson({ ok: false, status: 404, error: "unknown_outward_route" });
   } else if (path.startsWith("/api/doc/")) {
     const sendJson = (out) => {
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
@@ -2012,6 +2215,10 @@ const server = http.createServer((req, res) => {
         if (out.ok) mspEventBus.emit("doc.onboard", { source: "msp-doc-core", entityId: out.orgId, action: "onboard", meta: out.created });
         return out;
       });
+    }
+    if (parts[0] === "ask" && parts.length === 1) {
+      if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return sendJson(askDocCore({ storeFile: DOC_STORE_FILE, q: sp.get("q") || "", orgId: sp.get("orgId") || null, limit: sp.get("limit") || 8 }));
     }
     if (parts[0] === "graph" && parts.length === 1) {
       if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });

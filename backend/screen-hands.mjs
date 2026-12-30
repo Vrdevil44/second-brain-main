@@ -436,3 +436,129 @@ export function readScreenHandsAudit({ auditFile, limit = 50 } = {}) {
   const all = indexed.map((x) => x.entry);
   return { ok: true, status: 200, source: "screen-hands", order: "newest-first", total: all.length, count: Math.min(all.length, cap), limit: cap, entries: all.slice(0, cap) };
 }
+
+// ---------- Share-Screen Dump Recording Sessions (Record -> Promote to Procedure) ----------
+function loadSessions(sessionsFile) {
+  if (!sessionsFile || !fs.existsSync(sessionsFile)) {
+    return { schemaVersion: "screen-hands-sessions.v1", sessions: [] };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(sessionsFile, "utf8"));
+    if (parsed && Array.isArray(parsed.sessions)) return parsed;
+  } catch {}
+  return { schemaVersion: "screen-hands-sessions.v1", sessions: [] };
+}
+
+export function listRecordingSessions({ sessionsFile } = {}) {
+  const store = loadSessions(sessionsFile);
+  const sessions = store.sessions.slice().reverse();
+  return { ok: true, status: 200, source: "screen-hands", count: sessions.length, sessions };
+}
+
+export function startRecordingSession({ sessionsFile, body } = {}) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, status: 400, error: "session body must be a JSON object" };
+  }
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const app = typeof body.app === "string" ? body.app.trim() : "";
+  if (!name || name.length > 120) return { ok: false, status: 400, error: "name required (1..120 chars)" };
+  if (!app || app.length > 120) return { ok: false, status: 400, error: "app required (1..120 chars)" };
+  const priv = scanPrivacy(`${name} ${app}`);
+  if (!priv.clean) return { ok: false, status: 422, error: "privacy_refused", patterns: priv.patterns };
+
+  const store = loadSessions(sessionsFile);
+  const existing = new Set(store.sessions.map((s) => s.sessionId));
+  let sessionId = `sess-${slugify(name)}`;
+  let n = 2;
+  while (existing.has(sessionId)) { sessionId = `sess-${slugify(name)}-${n}`; n++; }
+
+  const now = new Date().toISOString();
+  const session = {
+    sessionId,
+    name,
+    app,
+    windowTitle: typeof body.windowTitle === "string" && body.windowTitle.trim() ? body.windowTitle.trim().slice(0, 120) : app,
+    sourceKind: "share-screen-dump",
+    status: "recording",
+    steps: [],
+    promotedProcedureId: null,
+    createdAt: now,
+    updatedAt: now
+  };
+  store.sessions.push(session);
+  if (sessionsFile) writeJsonAtomic(sessionsFile, store);
+  return { ok: true, status: 201, source: "screen-hands", sessionId, session };
+}
+
+export function appendSessionStep({ sessionsFile, sessionId, body } = {}) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, status: 400, error: "step body must be a JSON object" };
+  }
+  const op = String(body.op || "").trim();
+  if (!ALLOWED_STEP_OPS.has(op)) {
+    return { ok: false, status: 400, error: "invalid_step_op", allowed: Array.from(ALLOWED_STEP_OPS) };
+  }
+  const target = typeof body.target === "string" ? body.target.trim().slice(0, 160) : "";
+  if (!target) return { ok: false, status: 400, error: "target required" };
+  if (PASSWORD_TARGET_RE.test(target)) {
+    return { ok: false, status: 422, error: "password_field_forbidden", note: "Password fields are never recorded or automated." };
+  }
+  const label = typeof body.label === "string" ? body.label.trim().slice(0, 160) : "";
+  const value = body.value !== undefined ? String(body.value).slice(0, 500) : undefined;
+  if (value) {
+    const priv = scanPrivacy(value);
+    if (!priv.clean) return { ok: false, status: 422, error: "privacy_refused", patterns: priv.patterns };
+  }
+
+  const store = loadSessions(sessionsFile);
+  const session = store.sessions.find((s) => s.sessionId === sessionId);
+  if (!session) return { ok: false, status: 404, error: `recording session not found: ${sessionId}` };
+  if (session.steps.length >= 50) return { ok: false, status: 400, error: "session step limit (50) reached" };
+
+  const step = {
+    stepIndex: session.steps.length,
+    at: new Date().toISOString(),
+    op,
+    target,
+    ...(label ? { label } : {}),
+    ...(value !== undefined ? { value } : {})
+  };
+  session.steps.push(step);
+  session.updatedAt = step.at;
+  if (sessionsFile) writeJsonAtomic(sessionsFile, store);
+  return { ok: true, status: 201, source: "screen-hands", sessionId, stepCount: session.steps.length, step };
+}
+
+export function promoteSessionToProcedure({ sessionsFile, storeFile, sessionId, body = {} } = {}) {
+  const store = loadSessions(sessionsFile);
+  const session = store.sessions.find((s) => s.sessionId === sessionId);
+  if (!session) return { ok: false, status: 404, error: `recording session not found: ${sessionId}` };
+  if (!Array.isArray(session.steps) || session.steps.length === 0) {
+    return { ok: false, status: 400, error: "cannot promote an empty recording session" };
+  }
+
+  const saved = saveProcedure({
+    storeFile,
+    body: {
+      name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : session.name,
+      app: session.app,
+      windowTitle: session.windowTitle,
+      fields: Array.isArray(body.fields) ? body.fields : [],
+      steps: session.steps.map(({ op, target, label, value }) => ({ op, target, ...(label ? { label } : {}), ...(value !== undefined ? { value } : {}) }))
+    }
+  });
+  if (!saved.ok) return saved;
+
+  session.status = "promoted";
+  session.promotedProcedureId = saved.procedureId;
+  session.updatedAt = new Date().toISOString();
+  if (sessionsFile) writeJsonAtomic(sessionsFile, store);
+  return {
+    ok: true,
+    status: 201,
+    source: "screen-hands",
+    sessionId,
+    procedureId: saved.procedureId,
+    procedure: saved.procedure
+  };
+}

@@ -1355,3 +1355,105 @@ export function buildDocBrainGraph({ storeFile, orgId = null, includeRevisions =
     edges
   };
 }
+
+// ---------- Deterministic Documentation Reader for Ask (No LLM, Zero Plaintext Secrets) ----------
+export function askDocCore({ storeFile, q, orgId = null, limit = 8 } = {}) {
+  const query = typeof q === "string" ? q.trim() : "";
+  if (!query || query.length > 200) {
+    return { ok: false, status: 400, error: "q must be a non-empty string (1..200 chars)" };
+  }
+  const priv = scanPrivacy(query);
+  if (!priv.clean) {
+    return { ok: false, status: 422, error: "privacy_refused", patterns: priv.patterns };
+  }
+  const cap = Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= 25 ? Number(limit) : 8;
+  const store = loadDocStore(storeFile);
+  const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+  const orgById = new Map(store.organizations.map((o) => [o.orgId, o]));
+
+  const scoreText = (text) => {
+    const lower = String(text || "").toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (lower.includes(tok)) score += 1;
+    }
+    return score;
+  };
+
+  const matches = [];
+  for (const d of store.documents) {
+    if (orgId && d.orgId !== orgId) continue;
+    const org = orgById.get(d.orgId);
+    const s = scoreText(`${d.title} ${d.domain} ${d.level} ${d.status} ${d.body} ${org ? org.name : ""}`);
+    if (s > 0) {
+      matches.push({
+        kind: "document",
+        id: d.docId,
+        orgId: d.orgId,
+        orgName: org ? org.name : d.orgId,
+        title: d.title,
+        domain: d.domain,
+        level: d.level,
+        status: d.status,
+        version: d.version,
+        snippet: String(d.body || "").slice(0, 180),
+        score: s + (scoreText(d.title) > 0 ? 2 : 0)
+      });
+    }
+  }
+  for (const c of store.configurations) {
+    if (orgId && c.orgId !== orgId) continue;
+    const org = orgById.get(c.orgId);
+    const s = scoreText(`${c.name} ${c.type} ${c.vendor} ${c.model} ${c.environment} ${c.notes} ${org ? org.name : ""}`);
+    if (s > 0) {
+      matches.push({
+        kind: "configuration",
+        id: c.cfgId,
+        orgId: c.orgId,
+        orgName: org ? org.name : c.orgId,
+        title: c.name,
+        domain: "configurations",
+        status: c.status,
+        snippet: `${c.type} (${c.environment})${c.vendor ? ` · ${c.vendor}` : ""}${c.model ? ` ${c.model}` : ""}`,
+        score: s + (scoreText(c.name) > 0 ? 2 : 0)
+      });
+    }
+  }
+  for (const p of store.passwords) {
+    if (orgId && p.orgId !== orgId) continue;
+    const org = orgById.get(p.orgId);
+    const s = scoreText(`${p.name} ${p.category} ${p.vaultProvider} ${p.notes} ${org ? org.name : ""}`);
+    if (s > 0) {
+      matches.push({
+        kind: "password-pointer",
+        id: p.pwId,
+        orgId: p.orgId,
+        orgName: org ? org.name : p.orgId,
+        title: p.name,
+        domain: "passwords",
+        status: p.vaultRef.includes("TBD") ? "needs-review" : "verified",
+        snippet: `Vault pointer (${p.vaultProvider}): ${p.vaultRef}`,
+        score: s + (scoreText(p.name) > 0 ? 2 : 0)
+      });
+    }
+  }
+
+  matches.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  const top = matches.slice(0, cap);
+
+  const answer = top.length > 0
+    ? `Found ${matches.length} documentation match(es) for "${query}". Top: ` +
+      top.slice(0, 3).map((m) => `${m.title} [${m.kind}, ${m.orgName}, ${m.status}]`).join("; ") + "."
+    : `No documentation records matched "${query}" across ${store.organizations.length} organization(s) and ${store.documents.length} document(s).`;
+
+  return {
+    ok: true,
+    status: 200,
+    source: "msp-doc-core",
+    query,
+    totalMatches: matches.length,
+    count: top.length,
+    answer,
+    matches: top
+  };
+}
