@@ -6,21 +6,20 @@ Local loopback backend (`http://127.0.0.1:3000`, `npm run dev:backend`). Serves 
 
 ---
 
-## 1. `GET /api/msp/graph` (3D Orb Bridge)
+## 1. `GET /api/msp/graph` (3D Orb Jaali Bridge)
 
-Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|target|type`) with live self-healing state attached to every client record node (`isClientRecord: true`), plus a reconciled `summary` block computed from the exact same logic as `GET /api/msp/summary`.
+Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|target|relation`) from synthetic records only, with live self-healing state (`status`, `stalenessDays`) attached to every node, guaranteed endpoint integrity (`source` and `target` always exist in `nodes`), plus `counts` and `summary` reconciling 1:1 with `GET /api/msp/summary`.
 
 ### Query Parameters
 | Param | Type | Default | Validation |
 | :--- | :--- | :--- | :--- |
-| `windowDays` | integer (`1..3650`) | `30` | Invalid value → `HTTP 400` `{ ok: false, status: 400, error }` |
-| `asOf` | `YYYY-MM-DD` | Today (UTC) | Invalid format/date → `HTTP 400` `{ ok: false, status: 400, error }` |
+| `windowDays` | integer (`1..3650`) | `30` | Invalid value → `HTTP 400` `{ ok: false, status: 400, error }` (zero state change) |
+| `asOf` | `YYYY-MM-DD` (valid calendar date) | Today (UTC) | Invalid format/calendar date → `HTTP 400` `{ ok: false, status: 400, error }` (zero state change) |
 
-### Client Node State Semantics
-- `state: "fresh"` — no staleness or missing-info reasons (`openQuestionField: null`, `openQuestionId: null`)
-- `state: "stale"` — `ageDays === null` or `ageDays > windowDays`
-- `state: "missing-info"` — within freshness window, but missing compliance confirmation or legacy `ARCH-08` migration plan
-- `hasMissingInfo: boolean` — true whenever any missing-info reason applies (reconciles 1:1 with `summary.missingInfo`)
+### Node & Edge Shape (Orb Jaali)
+- **Every node:** `id`, `name` (also mirrored as `label`), `domain`, `status` (`"fresh" | "stale" | "missing-info"` for client records, `"reference"` for synthetic reference nodes), `stalenessDays` (integer days or `null` when undated, mirrored as `ageDays` on client records), plus `isClientRecord`, `state`, `hasMissingInfo`, `lastVerified`, `reasons`, `openQuestionField`, `openQuestionId`.
+- **Every edge:** `source`, `target`, `relation` (also mirrored as `type`), `weight`. Derived from synthetic dataset links plus deterministic `record.relations` matching; unresolved targets are skipped so **every edge endpoint exists in `nodes`**.
+- **Top-level counts:** `counts: { totalRecords, fresh, stale, missingInfo, openQuestions, changelogTotal }` reconciles 1:1 with `GET /api/msp/summary` (also returned in `summary`).
 
 ### Trimmed Example Response (`HTTP 200`)
 ```json
@@ -30,6 +29,14 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
   "source": "synthetic-msp-copy",
   "windowDays": 30,
   "asOf": "2026-12-29",
+  "counts": {
+    "totalRecords": 10,
+    "fresh": 2,
+    "stale": 8,
+    "missingInfo": 5,
+    "openQuestions": 8,
+    "changelogTotal": 2
+  },
   "summary": {
     "source": "synthetic-msp-copy",
     "windowDays": 30,
@@ -46,8 +53,11 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
   "nodes": [
     {
       "id": "client-cl-001",
+      "name": "CL-001 · Rossi Fabrication",
       "label": "CL-001 · Rossi Fabrication",
       "domain": "projects",
+      "status": "fresh",
+      "stalenessDays": 0,
       "kind": "project",
       "size": 10,
       "gravity": 0.62,
@@ -60,31 +70,10 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
       "reasons": [],
       "openQuestionField": null,
       "openQuestionId": null
-    },
-    {
-      "id": "client-cl-003",
-      "label": "CL-003 · Rossi Foundation",
-      "domain": "projects",
-      "kind": "project",
-      "size": 10,
-      "gravity": 0.78,
-      "factCount": 4,
-      "isClientRecord": true,
-      "state": "stale",
-      "hasMissingInfo": true,
-      "ageDays": 35,
-      "lastVerified": "2026-11-24",
-      "reasons": [
-        "stale_past_30d_window",
-        "missing_compliance_confirmation",
-        "legacy_arch08_migration_unconfirmed"
-      ],
-      "openQuestionField": "lastVerified",
-      "openQuestionId": "Q-client-cl-003"
     }
   ],
   "edges": [
-    { "source": "client-cl-001", "target": "msp-aldercrest", "type": "SERVED_BY", "weight": 1.5 }
+    { "source": "client-cl-001", "target": "msp-aldercrest", "relation": "SERVED_BY", "type": "SERVED_BY", "weight": 1.5 }
   ]
 }
 ```
@@ -160,4 +149,4 @@ CORS on `/api/msp/*` allows `GET, POST, PATCH, OPTIONS` and headers `Content-Typ
 - **Backup & Restore Drill:** `npm run backup` writes a timestamped snapshot + `.sha256` sidecar to gitignored `backups/`, verifies checksums on write, and rotates to keep the newest `5` (`MSP_BACKUP_KEEP`). `npm run restore-drill` imports the latest backup into an isolated temp state and verifies `summary`/`meta` reconciliation + changelog survival without touching live state.
 - **Corrupt / missing fallback:** If the state file is missing or contains invalid JSON, the backend logs a `[msp-self-healing] corrupt state file ... falling back to synthetic seed` warning and re-seeds cleanly from `portal/graph.json` without crashing.
 
-> **FOR-CLAUDE:** State is now durable across backend restarts on `127.0.0.1:3000`. The orb UI does **not** need its own `localStorage` cache for record states—simply fetch `GET /api/msp/graph` and `GET /api/msp/summary` on mount and after any `POST /api/msp/answer`, `PATCH /api/msp/records/:id`, or `POST /api/msp/records` mutation, and the UI will always stay in sync across reloads, restarts, and `dev:reset`. For the **Edit Record UI** in `ui/orb`, `PATCH /api/msp/records/:id` now accepts the full allow-list (`name`, `domain`, `relations`, `notes`, `lastVerified`, `complianceReviewed`, `migrationPlanConfirmed`, `status`), returns updated `record` + `summary` immediately, and returns clean `400`/`401`/`404`/`409`/`413`/`422`/`429` error objects. For the **Create Record UI**, send `{ name, domain?, relations?, notes?, status?, lastVerified? }` to `POST /api/msp/records` (with `x-msp-write-token` when `health.writeAuth === "enabled"`). For the **Focus History UI**, fetch `GET /api/msp/records/:id` (returns `record` + reconciled `summary`, calm `404` on unknown id) and `GET /api/msp/changelog?limit=20` (newest-first, `limit` `1..200`, `400` on invalid limit, explicit `action` in `create`/`patch`/`answer`/`import`, sanitized synthetic fields only, plus reconciled `summary`).
+> **FOR-CLAUDE:** State is now durable across backend restarts on `127.0.0.1:3000`. The orb UI does **not** need its own `localStorage` cache for record states—simply fetch `GET /api/msp/graph` and `GET /api/msp/summary` on mount and after any `POST /api/msp/answer`, `PATCH /api/msp/records/:id`, or `POST /api/msp/records` mutation, and the UI will always stay in sync across reloads, restarts, and `dev:reset`. For the **Orb Jaali Graph**, `GET /api/msp/graph?windowDays=30&asOf=YYYY-MM-DD` returns deterministic `nodes[]` (`id`, `name`, `domain`, `status`, `stalenessDays`, plus backward-compatible `label`/`state`/`ageDays`), `edges[]` (`source`, `target`, `relation`, `type`, `weight` — guaranteed valid endpoints in `nodes[]`, including edges derived from `record.relations`), and `counts` + `summary` reconciling 1:1 with `/api/msp/summary`. For the **Edit Record UI** in `ui/orb`, `PATCH /api/msp/records/:id` accepts the full allow-list (`name`, `domain`, `relations`, `notes`, `lastVerified`, `complianceReviewed`, `migrationPlanConfirmed`, `status`), returns updated `record` + `summary` immediately, and returns clean `400`/`401`/`404`/`409`/`413`/`422`/`429` error objects. For the **Create Record UI**, send `{ name, domain?, relations?, notes?, status?, lastVerified? }` to `POST /api/msp/records` (with `x-msp-write-token` when `health.writeAuth === "enabled"`). For the **Focus History UI**, fetch `GET /api/msp/records/:id` (returns `record` + reconciled `summary`, calm `404` on unknown id) and `GET /api/msp/changelog?limit=20` (newest-first, `limit` `1..200`, `400` on invalid limit, explicit `action` in `create`/`patch`/`answer`/`import`, sanitized synthetic fields only, plus reconciled `summary`).

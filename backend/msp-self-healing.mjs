@@ -345,12 +345,50 @@ export function validateWindowAndAsOf({ windowDays, asOf } = {}) {
   let d = todayUtcDate();
   if (asOf !== undefined && asOf !== null && asOf !== "") {
     const s = String(asOf).trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s + "T00:00:00Z"))) {
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(s + "T00:00:00Z") : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== s) {
       return { ok: false, status: 400, error: "asOf must be a valid YYYY-MM-DD date" };
     }
     d = s;
   }
   return { ok: true, windowDays: w, asOf: d };
+}
+
+function resolveRelationEdge(sourceId, rawRel, sortedNodes) {
+  const text = String(rawRel || "").trim();
+  if (!text) return null;
+
+  let relation = "RELATED_TO";
+  let targetQuery = text;
+  const typedMatch = text.match(/^([A-Z][A-Z0-9_]{1,31})\s+(.+)$/);
+  if (typedMatch) {
+    relation = typedMatch[1];
+    targetQuery = typedMatch[2].trim();
+  }
+
+  const qLower = targetQuery.toLowerCase();
+  let targetNode = sortedNodes.find((n) => n.id.toLowerCase() === qLower);
+  if (!targetNode) {
+    const archMatch = targetQuery.match(/\b(ARCH-\d{2})\b/i);
+    if (archMatch) {
+      const archId = `pattern-${archMatch[1].toLowerCase()}`;
+      targetNode = sortedNodes.find((n) => n.id.toLowerCase() === archId);
+      if (targetNode && relation === "RELATED_TO") relation = "RUNS_STACK";
+    }
+  }
+  if (!targetNode) {
+    targetNode = sortedNodes.find(
+      (n) => n.name.toLowerCase() === qLower || n.name.toLowerCase().includes(qLower)
+    );
+  }
+  if (!targetNode || targetNode.id === sourceId) return null;
+  return {
+    source: sourceId,
+    target: targetNode.id,
+    relation,
+    type: relation,
+    weight: 1.2
+  };
 }
 
 export function buildSyntheticOrbGraph({
@@ -372,45 +410,55 @@ export function buildSyntheticOrbGraph({
   const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
   const staticIds = new Set(rawNodes.map((n) => n && n.id).filter(Boolean));
   const state = loadSyntheticState({ graph, stateFile });
+  const stateById = new Map(state.records.map((r) => [r.clientId, r]));
 
   const mappedNodes = rawNodes.map((n) => {
-      const ev = evalById.get(n.id);
-      if (!ev) {
-        return {
-          id: n.id,
-          label: n.label,
-          domain: n.domain,
-          kind: n.kind,
-          size: n.size,
-          gravity: n.gravity,
-          factCount: n.factCount || 0,
-          isClientRecord: false
-        };
-      }
-      const isStale = ev.flagged && (ev.ageDays === null || ev.ageDays > w);
-      const hasMissingInfo =
-        ev.reasons.includes("missing_verified_date") ||
-        ev.reasons.includes("missing_compliance_confirmation") ||
-        ev.reasons.includes("legacy_arch08_migration_unconfirmed");
-      const stateVal = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
+    const ev = evalById.get(n.id);
+    const rec = stateById.get(n.id);
+    if (!ev) {
       return {
         id: n.id,
+        name: n.label,
         label: n.label,
         domain: n.domain,
+        status: "reference",
+        stalenessDays: 0,
         kind: n.kind,
         size: n.size,
         gravity: n.gravity,
         factCount: n.factCount || 0,
-        isClientRecord: true,
-        state: stateVal,
-        hasMissingInfo,
-        ageDays: ev.ageDays,
-        lastVerified: ev.lastVerified,
-        reasons: ev.reasons,
-        openQuestionField: ev.flagged ? primaryFieldForReasons(ev.reasons) : null,
-        openQuestionId: ev.flagged ? `Q-${ev.clientId}` : null
+        isClientRecord: false
       };
-    });
+    }
+    const isStale = ev.flagged && (ev.ageDays === null || ev.ageDays > w);
+    const hasMissingInfo =
+      ev.reasons.includes("missing_verified_date") ||
+      ev.reasons.includes("missing_compliance_confirmation") ||
+      ev.reasons.includes("legacy_arch08_migration_unconfirmed");
+    const stateVal = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
+    const resolvedName = (rec && rec.label) || n.label;
+    const resolvedDomain = (rec && rec.domain) || n.domain;
+    return {
+      id: n.id,
+      name: resolvedName,
+      label: resolvedName,
+      domain: resolvedDomain,
+      status: stateVal,
+      stalenessDays: ev.ageDays,
+      kind: n.kind,
+      size: n.size,
+      gravity: n.gravity,
+      factCount: (rec && rec.factCount) || n.factCount || 0,
+      isClientRecord: true,
+      state: stateVal,
+      hasMissingInfo,
+      ageDays: ev.ageDays,
+      lastVerified: ev.lastVerified,
+      reasons: ev.reasons,
+      openQuestionField: ev.flagged ? primaryFieldForReasons(ev.reasons) : null,
+      openQuestionId: ev.flagged ? `Q-${ev.clientId}` : null
+    };
+  });
 
   // Include newly created synthetic records from local working state so graph reconciles 1:1 with summary
   const extraEdges = [];
@@ -426,8 +474,11 @@ export function buildSyntheticOrbGraph({
     const stateVal = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
     mappedNodes.push({
       id: rec.clientId,
+      name: rec.label,
       label: rec.label,
       domain: rec.domain || "projects",
+      status: stateVal,
+      stalenessDays: ev.ageDays,
       kind: "project",
       size: 10,
       gravity: 0.62,
@@ -442,20 +493,56 @@ export function buildSyntheticOrbGraph({
       openQuestionId: ev.flagged ? `Q-${ev.clientId}` : null
     });
     if (staticIds.has("msp-aldercrest")) {
-      extraEdges.push({ source: rec.clientId, target: "msp-aldercrest", type: "SERVED_BY", weight: 1.5 });
+      extraEdges.push({
+        source: rec.clientId,
+        target: "msp-aldercrest",
+        relation: "SERVED_BY",
+        type: "SERVED_BY",
+        weight: 1.5
+      });
     }
   }
 
   const nodes = mappedNodes.sort((a, b) => a.id.localeCompare(b.id));
+  const nodeIds = new Set(nodes.map((n) => n.id));
 
-  const edges = [...rawEdges, ...extraEdges]
-    .map((e) => ({
-      source: e.source,
-      target: e.target,
-      type: e.type,
-      weight: e.weight
-    }))
-    .sort((a, b) => `${a.source}|${a.target}|${a.type}`.localeCompare(`${b.source}|${b.target}|${b.type}`));
+  // Derive deterministic edges from synthetic record relations (only when both endpoints exist)
+  for (const rec of state.records) {
+    if (!Array.isArray(rec.relations) || !nodeIds.has(rec.clientId)) continue;
+    for (const rel of rec.relations) {
+      const resolved = resolveRelationEdge(rec.clientId, rel, nodes);
+      if (resolved) extraEdges.push(resolved);
+    }
+  }
+
+  const edgeByKey = new Map();
+  for (const e of [...rawEdges, ...extraEdges]) {
+    if (!e || !nodeIds.has(e.source) || !nodeIds.has(e.target)) continue;
+    const relation = e.relation || e.type || "RELATED_TO";
+    const key = `${e.source}|${e.target}|${relation}`;
+    if (!edgeByKey.has(key)) {
+      edgeByKey.set(key, {
+        source: e.source,
+        target: e.target,
+        relation,
+        type: e.type || relation,
+        weight: typeof e.weight === "number" ? e.weight : 1
+      });
+    }
+  }
+
+  const edges = Array.from(edgeByKey.values()).sort((a, b) =>
+    `${a.source}|${a.target}|${a.relation}`.localeCompare(`${b.source}|${b.target}|${b.relation}`)
+  );
+
+  const counts = {
+    totalRecords: summary.totalRecords,
+    fresh: summary.fresh,
+    stale: summary.stale,
+    missingInfo: summary.missingInfo,
+    openQuestions: summary.openQuestions,
+    changelogTotal: summary.changelogTotal
+  };
 
   return {
     ok: true,
@@ -463,6 +550,7 @@ export function buildSyntheticOrbGraph({
     source: "synthetic-msp-copy",
     windowDays: w,
     asOf: d,
+    counts,
     summary,
     nodeCount: nodes.length,
     edgeCount: edges.length,
