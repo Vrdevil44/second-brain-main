@@ -57,10 +57,24 @@ function writeJsonAtomic(filePath, data) {
   fs.renameSync(tmp, filePath);
 }
 
+function sanitizeAuditEntry(entry) {
+  const clean = {};
+  for (const [k, v] of Object.entries(entry || {})) {
+    if (v === null || v === undefined) continue;
+    clean[k] = v;
+  }
+  if (typeof clean.at !== "string" || !clean.at.trim()) clean.at = new Date().toISOString();
+  if (typeof clean.action !== "string" || !clean.action.trim()) clean.action = "unknown";
+  if (typeof clean.ok !== "boolean") clean.ok = !/refus|block|error|fail/i.test(clean.action);
+  if (typeof clean.elapsedMs !== "number" || !Number.isFinite(clean.elapsedMs)) clean.elapsedMs = 0;
+  return clean;
+}
+
 function appendAudit(auditFile, entry) {
   if (!auditFile) return;
   fs.mkdirSync(path.dirname(auditFile), { recursive: true });
-  fs.appendFileSync(auditFile, JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n", "utf8");
+  const clean = sanitizeAuditEntry({ at: new Date().toISOString(), ...entry });
+  fs.appendFileSync(auditFile, JSON.stringify(clean) + "\n", "utf8");
 }
 
 export function loadProcedures(storeFile) {
@@ -396,14 +410,29 @@ export function readScreenHandsAudit({ auditFile, limit = 50 } = {}) {
     cap = n;
   }
   if (!auditFile || !fs.existsSync(auditFile)) {
-    return { ok: true, status: 200, source: "screen-hands", total: 0, count: 0, limit: cap, entries: [] };
+    return { ok: true, status: 200, source: "screen-hands", order: "newest-first", total: 0, count: 0, limit: cap, entries: [] };
   }
-  const all = fs.readFileSync(auditFile, "utf8")
+  const indexed = fs.readFileSync(auditFile, "utf8")
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .map((l) => { try { return JSON.parse(l); } catch { return null; } })
-    .filter(Boolean)
-    .reverse();
-  return { ok: true, status: 200, source: "screen-hands", total: all.length, count: Math.min(all.length, cap), limit: cap, entries: all.slice(0, cap) };
+    .map((l, idx) => {
+      try {
+        const parsed = JSON.parse(l);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+        return { idx, entry: sanitizeAuditEntry(parsed) };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+  // Strictly newest-first by ISO timestamp (descending), falling back to reverse file order on ties.
+  indexed.sort((a, b) => {
+    const ta = Date.parse(a.entry.at);
+    const tb = Date.parse(b.entry.at);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+    return b.idx - a.idx;
+  });
+  const all = indexed.map((x) => x.entry);
+  return { ok: true, status: 200, source: "screen-hands", order: "newest-first", total: all.length, count: Math.min(all.length, cap), limit: cap, entries: all.slice(0, cap) };
 }

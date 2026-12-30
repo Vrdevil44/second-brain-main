@@ -27,7 +27,7 @@ function loadOpsGraph() {
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
 import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
-import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, onboardClient, buildDocBrainGraph } from "./msp-doc-core.mjs";
+import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph } from "./msp-doc-core.mjs";
 import { listProcedures, getProcedure, saveProcedure, inspectAccessibilityTree, snapshotAccessibilityTree, replayProcedure, runInstantCommand, readScreenHandsAudit } from "./screen-hands.mjs";
 import { probeBoxHealth, runBoxSyntheticRoundTrip } from "./box-bridge.mjs";
 import { MspEventBus } from "./msp-sse-bus.mjs";
@@ -2033,18 +2033,43 @@ const server = http.createServer((req, res) => {
       const [, orgId, sub] = parts;
       if (sub === "documents") {
         if (req.method === "GET") return sendJson(listDocuments({ storeFile: DOC_STORE_FILE, orgId, level: sp.get("level") || undefined, domain: sp.get("domain") || undefined, status: sp.get("status") || undefined }));
-        if (req.method === "POST") return withWriteGuard((body) => createDocument({ storeFile: DOC_STORE_FILE, orgId, body }));
+        if (req.method === "POST") return withWriteGuard((body) => {
+          const out = createDocument({ storeFile: DOC_STORE_FILE, orgId, body });
+          if (out.ok) mspEventBus.emit("doc.document_created", { source: "msp-doc-core", entityId: out.docId, action: "create_document", meta: { orgId } });
+          return out;
+        });
       } else if (sub === "passwords") {
         if (req.method === "GET") return sendJson(listPasswords({ storeFile: DOC_STORE_FILE, orgId }));
-        if (req.method === "POST") return withWriteGuard((body) => createPasswordPointer({ storeFile: DOC_STORE_FILE, orgId, body }));
+        if (req.method === "POST") return withWriteGuard((body) => {
+          const out = createPasswordPointer({ storeFile: DOC_STORE_FILE, orgId, body });
+          if (out.ok) mspEventBus.emit("doc.password_created", { source: "msp-doc-core", entityId: out.pwId, action: "create_password_pointer", meta: { orgId } });
+          return out;
+        });
       } else if (sub === "configurations") {
         if (req.method === "GET") return sendJson(listConfigurations({ storeFile: DOC_STORE_FILE, orgId }));
-        if (req.method === "POST") return withWriteGuard((body) => createConfiguration({ storeFile: DOC_STORE_FILE, orgId, body }));
+        if (req.method === "POST") return withWriteGuard((body) => {
+          const out = createConfiguration({ storeFile: DOC_STORE_FILE, orgId, body });
+          if (out.ok) mspEventBus.emit("doc.configuration_created", { source: "msp-doc-core", entityId: out.cfgId, action: "create_configuration", meta: { orgId } });
+          return out;
+        });
+      } else if (sub === "menu" && req.method === "GET") {
+        return sendJson(getOrganizationMenu({ storeFile: DOC_STORE_FILE, orgId }));
       } else if (sub === "graph" && req.method === "GET") {
         const incRev = sp.get("includeRevisions") === "true" || sp.get("includeRevisions") === "1";
         return sendJson(buildDocBrainGraph({ storeFile: DOC_STORE_FILE, orgId, includeRevisions: incRev }));
       }
       return sendJson({ ok: false, status: 404, error: "unknown_doc_route" });
+    }
+    if (parts[0] === "orgs" && parts.length === 4 && parts[2] === "templates" && parts[3] === "apply") {
+      if (req.method !== "POST") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      const orgId = parts[1];
+      return withWriteGuard((body) => {
+        const out = applyTemplatesToOrg({ storeFile: DOC_STORE_FILE, orgId, body });
+        if (out.ok && out.appliedCount > 0) {
+          mspEventBus.emit("doc.template_applied", { source: "msp-doc-core", entityId: orgId, action: "apply_templates", meta: { appliedCount: out.appliedCount, skippedCount: out.skippedCount } });
+        }
+        return out;
+      });
     }
     if (parts[0] === "documents" && parts.length === 2) {
       const docId = parts[1];
@@ -2113,6 +2138,7 @@ const server = http.createServer((req, res) => {
           windowDays: data.windowDays !== undefined ? data.windowDays : DEFAULT_WINDOW_DAYS,
           asOf: data.asOf || undefined
         });
+        if (out.ok) mspEventBus.emit("msp.dump", { entityId: out.dumpId, action: "dump", summary: out.summary, meta: { linkedClients: out.linkedClients, updatedClients: out.updatedClients } });
         res.writeHead(out.status || 201, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
         res.end(JSON.stringify(out));
       });

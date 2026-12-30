@@ -247,15 +247,20 @@ export function listTemplates({ storeFile, level, condition, category } = {}) {
     label: c.label,
     count: store.templates.filter((t) => t.category === c.id).length
   }));
+  const coreOnboardCount = items.filter((t) => Boolean(t.defaultOnboard)).length;
+  const optionalCount = items.length - coreOnboardCount;
   return {
     ok: true,
     status: 200,
     source: "msp-doc-core",
     standardContentStatus: "itdock-standard-populated",
     templateStandardUrl: "https://itdock.io/resources/it-documentation-templates/",
+    totalCatalogCount: store.templates.length,
     categoryCount: categories.length,
     categories,
     count: items.length,
+    coreOnboardCount,
+    optionalCount,
     templates: items
   };
 }
@@ -870,16 +875,32 @@ export function onboardClient({ storeFile, body } = {}) {
   };
 
   // 1) Instantiate adaptive core documents from templates matching identityModel, m365Enabled, and multi-site footprint.
-  // Optional templates (`defaultOnboard: false`) stay available in /api/doc/templates so every client isn't bloated uniformly.
+  // Optional templates (`defaultOnboard: false`) stay available in /api/doc/templates and can be added either
+  // during onboarding (`includeOptional: true` or `templateIds: [...]`) or later via POST /api/doc/orgs/:orgId/templates/apply.
   const isMultiSite = Array.isArray(org.sites) && org.sites.length > 1;
+  const includeOptional = Boolean(body && body.includeOptional);
+  const requestedTemplateIds = new Set(
+    Array.isArray(body && body.templateIds) ? body.templateIds.map((id) => String(id).trim()).filter(Boolean) : []
+  );
+  const eligibleTemplates = store.templates.filter((tpl) => {
+    if (!Array.isArray(tpl.conditions) || !tpl.conditions.includes(org.identityModel)) return false;
+    if (!org.m365Enabled && tpl.domain === "microsoft-365") return false;
+    return true;
+  });
+  const eligibleCoreCount = eligibleTemplates.filter((t) => Boolean(t.defaultOnboard) || (isMultiSite && t.templateId === "tpl-gov-multisite")).length;
+  const eligibleOptionalCount = eligibleTemplates.length - eligibleCoreCount;
+
   const createdDocs = [];
   const createdRevisions = [];
+  const availableOptionalTemplateIds = [];
   const docIds = new Set(store.documents.map((d) => d.docId));
-  for (const tpl of store.templates) {
-    if (!Array.isArray(tpl.conditions) || !tpl.conditions.includes(org.identityModel)) continue;
-    if (!org.m365Enabled && tpl.domain === "microsoft-365") continue;
-    const include = Boolean(tpl.defaultOnboard) || (isMultiSite && tpl.templateId === "tpl-gov-multisite");
-    if (!include) continue;
+  for (const tpl of eligibleTemplates) {
+    const isCore = Boolean(tpl.defaultOnboard) || (isMultiSite && tpl.templateId === "tpl-gov-multisite");
+    const include = isCore || includeOptional || requestedTemplateIds.has(tpl.templateId);
+    if (!include) {
+      availableOptionalTemplateIds.push(tpl.templateId);
+      continue;
+    }
 
     const docId = uniqueId("doc", `${slug}-${slugify(tpl.title)}`, docIds);
     docIds.add(docId);
@@ -995,8 +1016,223 @@ export function onboardClient({ storeFile, body } = {}) {
       passwords: createdPasswords.length,
       configurations: createdConfigs.length
     },
+    templateSummary: {
+      identityModel: org.identityModel,
+      eligibleCount: eligibleTemplates.length,
+      coreOnboardCount: eligibleCoreCount,
+      optionalCount: eligibleOptionalCount,
+      appliedCount: createdDocs.length,
+      skippedOptionalCount: availableOptionalTemplateIds.length,
+      availableOptionalTemplateIds
+    },
     openQuestions: summary.openQuestions,
     graphSummary: { nodeCount: graph.nodeCount, edgeCount: graph.edgeCount }
+  };
+}
+
+// ---------- Apply Optional Templates to Existing Organization ----------
+export function applyTemplatesToOrg({ storeFile, orgId, body } = {}) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, status: 400, error: "apply body must be a JSON object" };
+  }
+  const secretCheck = checkNoForbiddenKeys(body);
+  if (!secretCheck.ok) return secretCheck;
+
+  let rawIds = [];
+  if (typeof body.templateId === "string" && body.templateId.trim()) {
+    rawIds = [body.templateId.trim()];
+  } else if (Array.isArray(body.templateIds)) {
+    rawIds = body.templateIds.map((x) => (typeof x === "string" ? x.trim() : "")).filter(Boolean);
+  }
+  const uniqueTemplateIds = Array.from(new Set(rawIds));
+  if (uniqueTemplateIds.length === 0) {
+    return { ok: false, status: 400, error: "templateId or non-empty templateIds array is required" };
+  }
+  if (uniqueTemplateIds.length > 60) {
+    return { ok: false, status: 400, error: "cannot apply more than 60 templates in one request" };
+  }
+
+  const store = loadDocStore(storeFile);
+  const org = store.organizations.find((o) => o.orgId === orgId);
+  if (!org) return { ok: false, status: 404, error: `organization not found: ${orgId}` };
+
+  const tplById = new Map(store.templates.map((t) => [t.templateId, t]));
+  const missingTemplateIds = uniqueTemplateIds.filter((id) => !tplById.has(id));
+  if (missingTemplateIds.length > 0) {
+    return { ok: false, status: 404, error: "template_not_found", missingTemplateIds };
+  }
+
+  const existingOrgTemplateIds = new Set(
+    store.documents.filter((d) => d.orgId === orgId && d.templateId).map((d) => d.templateId)
+  );
+  const docIds = new Set(store.documents.map((d) => d.docId));
+  const slug = orgId.replace(/^org-/, "");
+  const vars = {
+    orgName: org.name,
+    identityModel: org.identityModel,
+    mfaProvider: org.mfaProvider,
+    backupPlatform: org.backupPlatform,
+    userCount: org.userCount,
+    sites: (org.sites || ["HQ"]).join(", ")
+  };
+
+  const createdDocs = [];
+  const createdRevisions = [];
+  const skipped = [];
+
+  for (const tid of uniqueTemplateIds) {
+    if (existingOrgTemplateIds.has(tid)) {
+      skipped.push({ templateId: tid, reason: "already_applied" });
+      continue;
+    }
+    const tpl = tplById.get(tid);
+    const docId = uniqueId("doc", `${slug}-${slugify(tpl.title)}`, docIds);
+    docIds.add(docId);
+    existingOrgTemplateIds.add(tid);
+    const now = new Date().toISOString();
+    const doc = {
+      docId,
+      orgId,
+      title: tpl.title,
+      level: tpl.level,
+      domain: tpl.domain,
+      conditions: Array.isArray(tpl.conditions) ? tpl.conditions.slice() : [org.identityModel],
+      status: "draft",
+      templateId: tpl.templateId,
+      contentSource: tpl.contentSource,
+      body: fillTemplate(tpl.bodyTemplate, vars),
+      version: 1,
+      lastVerified: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    store.documents.push(doc);
+    createdDocs.push(doc);
+    createdRevisions.push(appendRevision(store, doc, { reason: `template_applied:${tpl.templateId}` }));
+  }
+
+  if (createdDocs.length > 0) {
+    saveDocStore(storeFile, store);
+  }
+  const summary = summarizeOrg(store, org);
+  return {
+    ok: true,
+    status: createdDocs.length > 0 ? 201 : 200,
+    source: "msp-doc-core",
+    orgId,
+    appliedCount: createdDocs.length,
+    skippedCount: skipped.length,
+    documents: createdDocs,
+    revisions: createdRevisions,
+    skipped,
+    counts: {
+      documents: summary.documentsCount,
+      revisions: summary.revisionsCount,
+      passwords: summary.passwordsCount,
+      configurations: summary.configurationsCount,
+      verifiedDocs: summary.verifiedDocs,
+      draftDocs: summary.draftDocs,
+      openQuestions: summary.openQuestionsCount
+    }
+  };
+}
+
+// ---------- Generic MSP Organization Menu (6 Functional Groups + Live Badge Counts) ----------
+export function getOrganizationMenu({ storeFile, orgId } = {}) {
+  const store = loadDocStore(storeFile);
+  const org = store.organizations.find((o) => o.orgId === orgId);
+  if (!org) return { ok: false, status: 404, error: `organization not found: ${orgId}` };
+
+  const s = summarizeOrg(store, org);
+  const docs = store.documents.filter((d) => d.orgId === orgId);
+  const pws = store.passwords.filter((p) => p.orgId === orgId);
+  const cfgs = store.configurations.filter((c) => c.orgId === orgId);
+  const tplCatById = new Map(store.templates.map((t) => [t.templateId, t.category]));
+  const docCat = (d) => (d.templateId ? tplCatById.get(d.templateId) : null) || "";
+
+  const countDocsByCat = (cats) => docs.filter((d) => cats.includes(docCat(d))).length;
+  const countCfgsByTypes = (types) => cfgs.filter((c) => types.includes(c.type)).length;
+
+  const groups = [
+    {
+      id: "client-contact-sites",
+      label: "Client Contact & Sites",
+      items: [
+        { id: "sites", label: "Locations & Sites", count: Array.isArray(org.sites) ? org.sites.length : 0, filter: { kind: "sites" } },
+        { id: "contacts-governance", label: "Stakeholders & Governance", count: countDocsByCat(["governance", "onboarding-offboarding"]), filter: { category: "governance" } },
+        { id: "user-profiles", label: "User Profiles & Access", count: docs.filter((d) => d.level === "user-profile").length, filter: { level: "user-profile" } }
+      ]
+    },
+    {
+      id: "core-documentation",
+      label: "Core Documentation",
+      items: [
+        { id: "all-documents", label: "Documents & SOPs", count: docs.length, filter: { kind: "documents" } },
+        { id: "passwords", label: "Passwords (Vault Pointers)", count: pws.length, filter: { kind: "passwords" } },
+        { id: "configurations", label: "Configurations & Assets", count: cfgs.length, filter: { kind: "configurations" } },
+        { id: "open-questions", label: "Open Review Questions", count: s.openQuestionsCount, filter: { kind: "openQuestions" } }
+      ]
+    },
+    {
+      id: "hardware-quick-view",
+      label: "Hardware Quick View",
+      items: [
+        { id: "servers", label: "Servers & Domain Controllers", count: countCfgsByTypes(["server", "domain-controller"]), filter: { cfgTypes: ["server", "domain-controller"] } },
+        { id: "workstations", label: "Workstations", count: countCfgsByTypes(["workstation"]), filter: { cfgTypes: ["workstation"] } },
+        { id: "network-gear", label: "Firewalls, Switches & APs", count: countCfgsByTypes(["firewall", "switch", "ap", "network"]), filter: { cfgTypes: ["firewall", "switch", "ap", "network"] } },
+        { id: "backup-appliances", label: "Backup Appliances", count: countCfgsByTypes(["backup-appliance"]), filter: { cfgTypes: ["backup-appliance"] } }
+      ]
+    },
+    {
+      id: "networking",
+      label: "Networking",
+      items: [
+        { id: "network-docs", label: "Network, DNS, DHCP & ISP", count: countDocsByCat(["network"]), filter: { category: "network" } },
+        { id: "network-hardware-docs", label: "Firewall, Switch & Wireless Docs", count: countDocsByCat(["network-hardware"]), filter: { category: "network-hardware" } },
+        { id: "security-docs", label: "Security & VPN Posture", count: docs.filter((d) => d.domain === "security").length, filter: { domain: "security" } }
+      ]
+    },
+    {
+      id: "apps-services",
+      label: "Apps & Services",
+      items: [
+        { id: "m365-entra", label: "Microsoft 365 & Entra ID", count: docs.filter((d) => d.domain === "microsoft-365").length + countCfgsByTypes(["tenant"]), filter: { domain: "microsoft-365" } },
+        { id: "mfa", label: "MFA & Conditional Access", count: docs.filter((d) => d.domain === "mfa").length, filter: { domain: "mfa" } },
+        { id: "saas-apps", label: "SaaS & Cloud Services", count: countCfgsByTypes(["saas-app"]) + docs.filter((d) => d.templateId === "tpl-srv-cloud-inv").length, filter: { cfgTypes: ["saas-app"] } }
+      ]
+    },
+    {
+      id: "backup-solutions",
+      label: "Backup Solutions",
+      items: [
+        { id: "backup-dr-docs", label: "Backup & Disaster Recovery Docs", count: countDocsByCat(["backup-dr"]), filter: { category: "backup-dr" } },
+        { id: "backup-targets", label: "Backup Targets & Appliances", count: countCfgsByTypes(["backup-appliance"]), filter: { cfgTypes: ["backup-appliance"] } },
+        { id: "backup-vault-refs", label: "Backup Vault Pointers", count: pws.filter((p) => p.category === "backup").length, filter: { passwordCategory: "backup" } }
+      ]
+    }
+  ].map((g) => ({
+    ...g,
+    totalCount: g.items.reduce((acc, it) => acc + it.count, 0)
+  }));
+
+  return {
+    ok: true,
+    status: 200,
+    source: "msp-doc-core",
+    orgId: org.orgId,
+    organizationName: org.name,
+    identityModel: org.identityModel,
+    groupCount: groups.length,
+    groups,
+    counts: {
+      documents: s.documentsCount,
+      revisions: s.revisionsCount,
+      passwords: s.passwordsCount,
+      configurations: s.configurationsCount,
+      verifiedDocs: s.verifiedDocs,
+      draftDocs: s.draftDocs,
+      openQuestions: s.openQuestionsCount
+    }
   };
 }
 

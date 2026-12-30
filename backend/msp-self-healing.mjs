@@ -8509,23 +8509,32 @@ export function submitSyntheticDump({
   const at = new Date().toISOString();
   const dumpId = `DUMP-${createHash("sha256").update(`${at}|${cleanText}`).digest("hex").slice(0, 10)}`;
 
-  if (targetRec) {
-    targetRec.notes = cleanText.slice(0, MAX_PATCH_NOTES_LEN);
-    targetRec.hasOperationalNote = true;
-    targetRec.factCount = (targetRec.factCount || 0) + 1;
-    if (!Array.isArray(targetRec.updates)) targetRec.updates = [];
-    targetRec.updates.push({ at, asOf: d, action: "dump", dumpId });
-    if (stateFile) writeJsonAtomic(stateFile, state);
+  const updatedClients = [];
+  const targetsToUpdate = targetRec
+    ? [targetRec]
+    : linkedClients.map((cid) => state.records.find((r) => r.clientId === cid)).filter(Boolean);
+  for (const rec of targetsToUpdate) {
+    rec.notes = cleanText.slice(0, MAX_PATCH_NOTES_LEN);
+    rec.hasOperationalNote = true;
+    rec.factCount = (rec.factCount || 0) + 1;
+    if (!Array.isArray(rec.updates)) rec.updates = [];
+    rec.updates.push({ at, asOf: d, action: "dump", dumpId });
+    updatedClients.push(rec.clientId);
+  }
+  if (targetsToUpdate.length > 0 && stateFile) {
+    writeJsonAtomic(stateFile, state);
   }
 
   const dumpRecord = {
     dumpId,
     at,
     source: "synthetic-msp-copy",
+    ingested: true,
     title: cleanTitle,
     text: cleanText,
-    clientId: targetRec ? targetRec.clientId : null,
-    linkedClients
+    clientId: targetRec ? targetRec.clientId : (updatedClients[0] || null),
+    linkedClients,
+    updatedClients
   };
 
   if (dumpsFile) {
@@ -8553,9 +8562,11 @@ export function submitSyntheticDump({
     ok: true,
     status: 201,
     source: "synthetic-msp-copy",
+    ingested: true,
     dumpId,
     dump: dumpRecord,
     linkedClients,
+    updatedClients,
     summary,
     logEntry
   };
