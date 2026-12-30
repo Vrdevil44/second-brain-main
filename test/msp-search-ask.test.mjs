@@ -443,6 +443,63 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.doesNotMatch(yukiLead.answer,
     /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
 
+  // Hindi/Hinglish aggregate asks answer like their English equivalents,
+  // not as a no-match or stray token search.
+  const kitne = ask('kitne clients hain?');
+  assert.notEqual(kitne.aggregate, null);
+  assert.equal(kitne.aggregate.totalRecords, 10);
+  assert.equal(kitne.aggregate.nodeCount, 45);
+  assert.equal(kitne.aggregate.factCount, 81);
+  assert.equal(kitne.aggregate.relationCount, 90);
+  assert.match(kitne.answer, /10 client records/);
+  assert.match(kitne.answer, /45 things/);
+  assert.match(kitne.answer, /81 facts/);
+  assert.match(kitne.answer, /90 relations/);
+  assert.doesNotMatch(kitne.answer, /No synthetic MSP records matched/);
+
+  const sabClients = ask('sab clients dikhao');
+  assert.equal(sabClients.aggregate.exclusive, true);
+  assert.match(sabClients.answer, /Clients \(10\): CL-001 · Rossi Fabrication; CL-002/);
+  assert.match(sabClients.answer, /CL-010 · Johansson Property Management\./);
+  assert.doesNotMatch(sabClients.answer, /Matched \d+ synthetic MSP record/);
+
+  const sabsePurana = ask('kaun sa record sabse purana hai?');
+  assert.equal(sabsePurana.aggregate.exclusive, true);
+  assert.match(sabsePurana.answer, /Oldest record: CL-001/);
+  assert.doesNotMatch(sabsePurana.answer, /No synthetic MSP records matched/);
+
+  const dhyaan = ask('dhyaan kis par dena hai?');
+  assert.equal(dhyaan.aggregate.exclusive, true);
+  assert.match(dhyaan.answer, /Needs attention \(10 flagged/);
+  assert.doesNotMatch(dhyaan.answer, /Matched \d+ synthetic MSP record/);
+
+  const madad = ask('madad karo');
+  assert.equal(madad.aggregate.exclusive, true);
+  assert.match(madad.answer, /Ask me about/);
+  assert.doesNotMatch(madad.answer, /No synthetic MSP records matched/);
+
+  // Person-scoped Hindi asks stay off the aggregate path, like English.
+  const luciaKeClients = ask('Lucia ke clients dikhao');
+  assert.equal(luciaKeClients.aggregate, null);
+  assert.match(luciaKeClients.answer, luciaManaged);
+  assert.doesNotMatch(luciaKeClients.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+  assert.equal(ask('who manages Rossi?').aggregate, null);
+
+  // Compare asks naming two client IDs scope to both records, in
+  // English or Hinglish; a single ID still scopes to that one record.
+  for (const q of ['compare CL-001 vs CL-002', 'CL-001 aur CL-002 compare karo']) {
+    const compare = ask(q);
+    assert.equal(compare.matchedCount, 2, q);
+    assert.match(compare.answer, /CL-001 · Rossi Fabrication/, q);
+    assert.match(compare.answer, /CL-002 · Alder Manufacturing/, q);
+    assert.doesNotMatch(compare.answer, /Matched 1 synthetic/, q);
+  }
+  const singleId = ask('why is CL-001 stale?');
+  assert.equal(singleId.matchedCount, 1);
+  assert.match(singleId.answer, /CL-001 · Rossi Fabrication/);
+  assert.doesNotMatch(singleId.answer, /CL-002/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

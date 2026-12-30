@@ -1606,8 +1606,53 @@ const AGGREGATE_VOCAB = new Set([
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
+// Vibhu asks in Hindi/Hinglish ("kitne clients hain?", "sab clients
+// dikhao", "kaun sa record sabse purana hai?"); those answered no-match
+// while the English equivalents answer direct. Map Hinglish question
+// words onto the English aggregate vocabulary before intent matching.
+// Filler words (hai/hain/ke/ka/par/karo...) map to null and drop out,
+// the same role ASK_STOPWORDS plays for English. Named entities are
+// untouched, so "Lucia ke clients dikhao" still resolves the person.
+const HINGLISH_TOKENS = new Map([
+  ["kitne", "many"], ["kitna", "many"], ["kitni", "many"],
+  ["sab", "all"], ["saare", "all"], ["sabhi", "all"],
+  ["dikhao", "list"], ["dikha", "list"], ["batao", "give"], ["bata", "give"],
+  ["kaun", "which"], ["kis", "which"], ["kiske", "which"],
+  ["kya", "what"], ["kab", "when"], ["kahan", "where"],
+  ["kyun", "why"], ["kaise", "how"],
+  ["sabse", "most"], ["zyada", "most"], ["jyada", "most"], ["kam", "fewest"],
+  ["purana", "oldest"], ["purane", "oldest"], ["purani", "oldest"],
+  ["naya", "newest"], ["naye", "newest"], ["nayi", "newest"],
+  ["dhyaan", "attention"], ["dhyan", "attention"],
+  ["madad", "help"], ["chahiye", "needs"], ["karna", "action"],
+  ["zaroori", "urgent"], ["jaroori", "urgent"],
+  ["jaankari", "information"], ["jankari", "information"],
+  ["adhura", "incomplete"], ["adhure", "incomplete"],
+  ["pura", "complete"], ["poora", "complete"],
+  ["sawaal", "questions"], ["sawal", "questions"], ["khule", "open"],
+  ["badlaav", "changes"], ["badlav", "changes"],
+  ["haal", "status"], ["agla", "next"], ["pehle", "first"],
+  ["log", "people"], ["jagah", "places"],
+  ["namaste", "hello"], ["shukriya", "thanks"],
+  ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
+  ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
+  ["hai", null], ["hain", null], ["tha", null], ["thi", null],
+  ["the", null], ["sa", null], ["se", null], ["par", null],
+  ["ke", null], ["ka", null], ["ki", null], ["ko", null],
+  ["mein", null], ["aur", null], ["ya", null], ["bhi", null],
+  ["toh", null], ["karo", null], ["kar", null], ["dena", null],
+  ["de", null], ["wala", null], ["wale", null], ["wali", null],
+  ["paas", null], ["aaj", null], ["abhi", null]
+]);
+
+function normalizeAskTokens(cleanQ) {
+  return cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+    .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
+    .filter(Boolean);
+}
+
 function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
-  const tokens = cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+  const tokens = normalizeAskTokens(cleanQ);
   const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
   if (!meaningful.length || !meaningful.every((t) => AGGREGATE_VOCAB.has(t))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
@@ -2005,7 +2050,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
 function buildPersonClientsAnswer(graph, cleanQ) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
-  const tokens = cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+  const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
   const wantsManaged = has("manages", "manage", "managed", "manager");
   const wantsTechLead = has("tech", "lead", "leads", "tech-lead");
@@ -2076,8 +2121,26 @@ export function askSyntheticRecords({
   let nodeMatches = nodeSearch.results;
   // An explicit client ID scopes the answer to that record: "why is
   // CL-001 stale?" must not list every stale record the word matched.
-  const explicitId = search.q.match(/\bCL-\d{3}\b/i)?.[0]?.toUpperCase();
-  if (explicitId) {
+  // Two or more distinct IDs ("compare CL-001 vs CL-002", "CL-001 aur
+  // CL-002 compare karo") scope to exactly those records and answer
+  // side by side; before this only the first ID was kept and the
+  // second client silently vanished from the answer.
+  const explicitIds = [...new Set(
+    [...search.q.matchAll(/\bCL-\d{3}\b/gi)].map((m) => m[0].toUpperCase())
+  )];
+  const explicitId = explicitIds[0] || null;
+  let compare = null;
+  if (explicitIds.length > 1) {
+    const scoped = explicitIds
+      .map((id) => matches.find((m) => String(m.label).toUpperCase().startsWith(id)))
+      .filter(Boolean);
+    if (scoped.length > 1) {
+      matches = scoped;
+      nodeMatches = [];
+      compare = { clientIds: scoped.map((m) => String(m.label).split(" ")[0]) };
+    }
+  }
+  if (!compare && explicitId) {
     const scoped = matches.filter((m) => String(m.label).toUpperCase().startsWith(explicitId));
     if (scoped.length) {
       matches = scoped;
@@ -2150,8 +2213,34 @@ export function askSyntheticRecords({
     runStalenessCheck({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }).records
   );
 
+  // Side-by-side compare text: state, age, open question, and the role
+  // relations (manager / tech lead / location / stack) for each named
+  // client, straight from the graph edges.
+  let compareAnswer = "";
+  if (compare) {
+    const labelById = new Map((graph?.nodes || []).map((n) => [n.id, String(n.label || n.id)]));
+    const relOf = (clientId, type) => {
+      const edge = (graph?.edges || []).find((e) => e?.type === type && e?.source === clientId);
+      return edge ? (labelById.get(edge.target) || edge.target) : null;
+    };
+    const lines = matches.map((m) => {
+      const agePart = m.ageDays === null ? "unverified" : `${m.ageDays}d since ${m.lastVerified}`;
+      const qPart = m.openQuestionField ? `open question on ${m.openQuestionField}` : "all checks clear";
+      const rels = [
+        ["manager", relOf(m.clientId, "MANAGED_BY")],
+        ["tech lead", relOf(m.clientId, "TECH_LEAD")],
+        ["located in", relOf(m.clientId, "LOCATED_IN")],
+        ["stack", relOf(m.clientId, "RUNS_STACK")]
+      ].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("; ");
+      return `${m.label} [${m.state}, ${agePart}, ${qPart}${rels ? `; ${rels}` : ""}].`;
+    });
+    compareAnswer = `Comparing ${compare.clientIds.join(" vs ")}: ${lines.join(" ")}`;
+  }
+
   let answer;
-  if (personClients) {
+  if (compare) {
+    answer = compareAnswer;
+  } else if (personClients) {
     answer = personClients.text;
   } else if (aggregate?.exclusive) {
     answer = aggregate.text;
@@ -2187,6 +2276,7 @@ export function askSyntheticRecords({
     staleSummary,
     openQuestions,
     aggregate,
+    compare,
     matches,
     nodeMatches,
     answer
