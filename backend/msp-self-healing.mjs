@@ -1621,7 +1621,10 @@ const AGGREGATE_VOCAB = new Set([
   // Difference asks ("how many more stale than fresh clients?",
   // "clients that are stale or fresh"): without more/than/that the
   // ask fell out of the vocabulary into a stray node card.
-  "more", "than", "fewer", "less", "that"
+  "more", "than", "fewer", "less", "that",
+  // Top-N ranking asks ("top 3 managers by client count"): without
+  // top/by the ask fell out of the vocabulary into a stray node card.
+  "top", "by"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1688,7 +1691,8 @@ function normalizeAskTokens(cleanQ) {
 function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const tokens = normalizeAskTokens(cleanQ);
   const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
-  if (!meaningful.length || !meaningful.every((t) => AGGREGATE_VOCAB.has(t))) return null;
+  if (!meaningful.length
+    || !meaningful.every((t) => AGGREGATE_VOCAB.has(t) || /^\d+$/.test(t))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const factCount = nodes.reduce((sum, n) => sum + (Array.isArray(n?.facts) ? n.facts.length : 0), 0);
@@ -1816,9 +1820,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "industries", "industry", "stacks", "stack", "archetypes",
       "archetype", "standards", "standard", "compliance", "frameworks",
       "framework", "percentage", "percent", "proportion"].includes(t));
+  // Top-N ranking ("top 3 managers by client count", "top 2 tech
+  // leads") wants the first N of the ranking, ties at the cutoff
+  // shown rather than silently picking one tied holder.
+  const topAt = meaningful.indexOf("top");
+  const topN = topAt >= 0 && /^\d+$/.test(meaningful[topAt + 1] || "")
+    ? Number(meaningful[topAt + 1]) : null;
+  const topSlice = (ranking) => {
+    if (!topN || ranking.length <= topN) return ranking;
+    const cutoff = ranking[topN - 1].count;
+    return ranking.filter((r, i) => i < topN || r.count === cutoff);
+  };
   const wantsManagerRanking = wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
-    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts"].includes(t)));
+    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top"].includes(t)));
   // Shared-role asks ("which clients share the same manager?", "clients
   // grouped by tech lead") want holders with 2+ clients grouped; token
   // search matched one stray record whose facts contain "same".
@@ -1958,7 +1973,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     managerRanking = [...byManager.entries()]
       .map(([manager, clients]) => ({ manager, count: clients.length, clients: clients.sort() }))
       .sort((a, b) => (b.count - a.count) || a.manager.localeCompare(b.manager));
-    if (managerRanking.length && wantsSharedManager && !wantsManagerRanking) {
+    if (managerRanking.length && topN && wantsManagerRanking) {
+      const shown = topSlice(managerRanking);
+      const tieNote = shown.length > topN
+        ? ` (${shown.length} shown: tie at the cutoff)` : "";
+      parts.push(`Top ${topN} managers by client count${tieNote}: ${shown.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+    } else if (managerRanking.length && wantsSharedManager && !wantsManagerRanking) {
       const shared = managerRanking.filter((r) => r.count > 1);
       parts.push(shared.length
         ? `Clients sharing a manager: ${shared.map((r) => `${r.manager} (${r.count}): ${r.clients.join(", ")}`).join("; ")}.`
@@ -1992,7 +2012,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     techLeadRanking = [...byLead.entries()]
       .map(([lead, clients]) => ({ lead, count: clients.length, clients: clients.sort() }))
       .sort((a, b) => (b.count - a.count) || a.lead.localeCompare(b.lead));
-    if (techLeadRanking.length && wantsSharedTechLead && !wantsTechLeadList) {
+    if (techLeadRanking.length && topN && wantsTechLeadList) {
+      const shown = topSlice(techLeadRanking);
+      const tieNote = shown.length > topN
+        ? ` (${shown.length} shown: tie at the cutoff)` : "";
+      parts.push(`Top ${topN} tech leads by client count${tieNote}: ${shown.map((r) => `${r.lead} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+    } else if (techLeadRanking.length && wantsSharedTechLead && !wantsTechLeadList) {
       const shared = techLeadRanking.filter((r) => r.count > 1);
       parts.push(shared.length
         ? `Clients sharing a tech lead: ${shared.map((r) => `${r.lead} (${r.count}): ${r.clients.join(", ")}`).join("; ")}.`
@@ -2997,7 +3022,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
   const wantsManaged = has("manages", "manage", "managed", "manager");
-  const wantsTechLead = has("tech", "lead", "leads", "tech-lead");
+  const wantsTechLead = has("tech", "lead", "leads", "tech-lead", "tech-led");
   if (!has("clients", "client") && !wantsManaged && !wantsTechLead) return null;
   // Person negation and the Hinglish remaining form ("Lucia ke alawa
   // baaki clients dikhao" = show the remaining clients besides
@@ -3031,6 +3056,100 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   let managed = clientsFor("MANAGED_BY");
   let techLead = clientsFor("TECH_LEAD");
   const label = String(person.label || person.id);
+  // Two named people: role intersection ("clients managed by Lucia
+  // and also tech-led by Yuki") wants the clients in BOTH lists, and
+  // a person-person difference ("how many more clients does Lucia
+  // manage than Kevin?") wants the count gap. Before this only the
+  // first person answered and the second name was silently dropped.
+  if (!exclusion && !explicitIds.length && !tokens.includes("or")) {
+    const namedPeople = people
+      .map((p) => {
+        const parts = String(p.label || "").toLowerCase()
+          .split(/[^a-z0-9-]+/).filter(Boolean)
+          .filter((part) => namePartCount.get(part) === 1);
+        const hits = parts.map((part) => tokens.indexOf(part))
+          .filter((i) => i >= 0);
+        return { person: p, at: hits.length ? Math.min(...hits) : -1 };
+      })
+      .filter((x) => x.at >= 0)
+      .sort((a, b) => a.at - b.at);
+    if (namedPeople.length === 2) {
+      const clientsOf = (type, targetId) => edges
+        .filter((e) => e?.type === type && e?.target === targetId
+          && typeof e?.source === "string" && e.source.startsWith("client-"))
+        .map((e) => ({ id: e.source, label: labelById.get(e.source) || String(e.source) }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const base = {
+        personId: namedPeople[0].person.id,
+        personIds: namedPeople.map((x) => x.person.id),
+        state: null,
+        excludedIds: [],
+        excludedState: null,
+        unknownIds: [],
+        notHeldIds: [],
+        targetIds: [],
+        targetTypes: [],
+        targetNegated: false,
+        negatedTargetIds: [],
+        notInTargetIds: []
+      };
+      const wantsDifference = tokens.includes("than")
+        && has("more", "fewer", "less");
+      if (wantsDifference && (wantsManaged || wantsTechLead)) {
+        const type = wantsTechLead && !wantsManaged ? "TECH_LEAD" : "MANAGED_BY";
+        const verb = type === "TECH_LEAD" ? "tech-leads" : "manages";
+        const [first, second] = namedPeople.map((x) => ({
+          label: String(x.person.label || x.person.id),
+          clients: clientsOf(type, x.person.id)
+        }));
+        const diff = first.clients.length - second.clients.length;
+        const gap = diff === 0
+          ? `${first.label} and ${second.label} ${verb} the same number of clients (${first.clients.length} each)`
+          : diff > 0
+            ? `${first.label} ${verb} ${diff} more client${diff === 1 ? "" : "s"} than ${second.label} (${first.clients.length} vs ${second.clients.length})`
+            : `${first.label} ${verb} ${-diff} fewer client${diff === -1 ? "" : "s"} than ${second.label} (${first.clients.length} vs ${second.clients.length})`;
+        return {
+          ...base,
+          clientIds: [...first.clients, ...second.clients]
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          text: `${gap}: ${first.label} (${first.clients.length}): ${first.clients.map((c) => c.label).join("; ") || "none"}. ${second.label} (${second.clients.length}): ${second.clients.map((c) => c.label).join("; ") || "none"}.`
+        };
+      }
+      if (wantsManaged && wantsTechLead) {
+        // Assign each person the role whose cue sits closest to
+        // their name ("managed by Lucia ... tech-led by Yuki",
+        // "Lucia manages ... Yuki tech-leads"); same-role or
+        // cueless forms fall through to the single-person answer.
+        const cueAt = (words) => tokens
+          .map((t, i) => (words.includes(t) ? i : -1))
+          .filter((i) => i >= 0);
+        const managedCues = cueAt(["manages", "manage", "managed", "manager"]);
+        const techCues = cueAt(["tech", "lead", "leads", "tech-lead", "tech-led"]);
+        // A cue before the name ("tech-led by Yuki") outranks an
+        // equally near cue after it that belongs to the next person.
+        const nearest = (cues, at) => cues.length
+          ? Math.min(...cues.map((c) => Math.abs(c - at) - (c < at ? 0.5 : 0)))
+          : Infinity;
+        const roles = namedPeople.map((x) =>
+          nearest(managedCues, x.at) <= nearest(techCues, x.at)
+            ? "MANAGED_BY" : "TECH_LEAD");
+        if (roles[0] !== roles[1]) {
+          const manager = namedPeople[roles.indexOf("MANAGED_BY")].person;
+          const lead = namedPeople[roles.indexOf("TECH_LEAD")].person;
+          const leadIds = new Set(clientsOf("TECH_LEAD", lead.id).map((c) => c.id));
+          const both = clientsOf("MANAGED_BY", manager.id)
+            .filter((c) => leadIds.has(c.id));
+          return {
+            ...base,
+            clientIds: both.map((c) => String(c.label).split(" ")[0]).sort(),
+            text: both.length
+              ? `Clients managed by ${manager.label} and tech-led by ${lead.label} (${both.length}): ${both.map((c) => c.label).join("; ")}.`
+              : `Clients managed by ${manager.label} and tech-led by ${lead.label} (0): none.`
+          };
+        }
+      }
+    }
+  }
   // Target intersection: a named place/industry/compliance/stack
   // filters the person's own list; negation ("not in Seattle",
   // "except Seattle") is the complement inside that list, never the

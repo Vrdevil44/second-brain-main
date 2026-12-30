@@ -3689,3 +3689,85 @@ test('22) ask person/target OR unions and state difference counts answer direct'
       /Stale records \(|Missing information \(|Decision Record/, c.q);
   }
 });
+
+test('23) ask role intersection, person difference and top-N ranking answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-role-diff-topn-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // QA-derived from graph.json edges: Lucia manages
+  // CL-001/003/005/006, Yuki tech-leads CL-001/002/006/008,
+  // Kevin manages CL-002, Emily tech-leads CL-003/005/007.
+  // Managers: Lucia 4, Harpreet 4, Kevin 1, Tom 1. Tech leads:
+  // Yuki 4, Emily 3, Marcus/Aisha/Chris 1 each. Before this the
+  // second named person was dropped, the difference never
+  // printed, and "top 3 managers" matched a stray node card.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic'
+  };
+
+  // Role intersection lists only clients in both lists, either
+  // name order; an empty intersection answers honest none.
+  for (const q of [
+    'clients managed by Lucia and also tech-led by Yuki',
+    'clients tech-led by Yuki and managed by Lucia',
+    'which clients does Lucia manage and Yuki tech-lead'
+  ]) {
+    const r = ask(q);
+    assert.equal(r.ok, true, q);
+    assert.deepEqual(r.personClients.clientIds, ['CL-001', 'CL-006'], q);
+    assert.match(r.answer,
+      /Clients managed by Lucia Fernandez and tech-led by Yuki Tanabe \(2\)/, q);
+    assert.ok(r.answer.includes(labels['CL-001']), q);
+    assert.ok(r.answer.includes(labels['CL-006']), q);
+    assert.ok(!r.answer.includes(labels['CL-003']), q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+  const empty = ask('clients managed by Kevin and tech-led by Emily');
+  assert.deepEqual(empty.personClients.clientIds, []);
+  assert.match(empty.answer, /\(0\): none\./);
+
+  // Person-person difference reports the gap and both counts.
+  for (const c of [
+    { q: 'how many more clients does Lucia manage than Kevin',
+      matches: [/Lucia Fernandez manages 3 more clients than Kevin Nakamura \(4 vs 1\)/] },
+    { q: 'how many fewer clients does Kevin manage than Lucia',
+      matches: [/Kevin Nakamura manages 3 fewer clients than Lucia Fernandez \(1 vs 4\)/] },
+    { q: 'how many more clients does Yuki tech-lead than Emily',
+      matches: [/Yuki Tanabe tech-leads 1 more client than Emily Sorensen \(4 vs 3\)/] }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    for (const pattern of c.matches) assert.match(r.answer, pattern, c.q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+
+  // Top-N ranking slices the ranking and shows ties at the
+  // cutoff instead of silently picking one tied holder: top 3
+  // managers is a two-way tie at rank 3, so 4 names print.
+  const topManagers = ask('top 3 managers by client count');
+  assert.equal(topManagers.ok, true);
+  assert.match(topManagers.answer,
+    /Top 3 managers by client count \(4 shown: tie at the cutoff\)/);
+  for (const name of ['Lucia Fernandez 4', 'Harpreet Gill 4',
+    'Kevin Nakamura 1', 'Tom Becker 1']) {
+    assert.ok(topManagers.answer.includes(name), `top managers missing ${name}`);
+  }
+  const topLeads = ask('top 2 tech leads by client count');
+  assert.match(topLeads.answer, /Top 2 tech leads by client count:/);
+  assert.ok(topLeads.answer.includes('Yuki Tanabe 4'));
+  assert.ok(topLeads.answer.includes('Emily Sorensen 3'));
+  assert.ok(!topLeads.answer.includes('Marcus Whitfield 1'),
+    'top 2 tech leads must not list the tied 1-count leads');
+  const topOne = ask('top 1 manager by client count');
+  assert.match(topOne.answer,
+    /Top 1 managers by client count \(2 shown: tie at the cutoff\)/);
+});
