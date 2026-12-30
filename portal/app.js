@@ -1087,11 +1087,14 @@ function expandQueryVariants(q, groups) {
     const baseEdges = (base.edges || []).filter((e) => !(e.docWorld));
     const nodes = baseNodes.slice(); const edges = baseEdges.slice();
     nodes.push({ id: 'core', name: 'Core intelligence', label: 'Core intelligence: soul + memory', domain: 'core', kind: 'core', size: 24, gravity: 1, factCount: 0, docWorld: true });
-    for (const n of baseNodes) if (n.isClientRecord) edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 1, docWorld: true });
+    // Hierarchy: core -> the MSP company (e.g. Aldercrest) -> its clients. Without a company node, core links to the clients.
+    const companies = baseNodes.filter((n) => /^msp-/.test(String(n.id)));
+    if (companies.length) for (const c of companies) edges.push({ source: 'core', target: c.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 2, docWorld: true });
+    else for (const n of baseNodes) if (n.isClientRecord) edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 1, docWorld: true });
     for (const n of (doc && doc.nodes) || []) {
       const isOrg = n.kind === 'organization'; const hub = n.kind === 'domain-hub';
       nodes.push({ id: n.id, name: n.name || n.label || n.id, label: n.label || n.name || n.id, domain: isOrg ? 'client-docs' : (n.domain || 'documents'), kind: n.kind, size: isOrg ? 12 : hub ? 6 : 3.5, gravity: isOrg ? 0.8 : 0.4, factCount: 0, status: n.status, orgId: n.orgId || (isOrg ? n.id : null), docWorld: true });
-      if (isOrg) edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 1, docWorld: true });
+      if (isOrg) edges.push({ source: companies.length ? companies[0].id : 'core', target: n.id, relation: companies.length ? 'SERVED_BY' : 'REMEMBERS', type: companies.length ? 'SERVED_BY' : 'REMEMBERS', weight: 1, docWorld: true });
     }
     for (const e of (doc && doc.edges) || []) edges.push({ source: e.source, target: e.target, relation: e.relation, type: e.relation || 'PART_OF', weight: 1, docWorld: true });
     return Object.assign({}, base, { nodes, edges });
@@ -1107,13 +1110,20 @@ function expandQueryVariants(q, groups) {
       return true;
     } catch { return false; }
   }
-  async function refreshHead() {
-    try {
-      const h = await mspGet('/api/msp/health'); const sub = $('#vitals-strip'); if (!sub) return;
-      let chip = $('#head-chip'); if (!chip) { chip = document.createElement('span'); chip.id = 'head-chip'; chip.className = 'head-chip'; sub.insertBefore(chip, sub.firstChild); }
-      chip.textContent = 'HEAD ' + (h.commit || 'unknown'); chip.title = 'The backend on this machine is running commit ' + (h.commit || 'unknown') + '. If this is not the newest, pull and restart.';
-    } catch { const chip = $('#head-chip'); if (chip) chip.textContent = 'HEAD offline'; }
+  let headText = '', headTitle = '';
+  function paintHead() {
+    const sub = $('#vitals-strip'); if (!sub || !headText) return;
+    let chip = $('#head-chip');
+    if (!chip) { chip = document.createElement('span'); chip.id = 'head-chip'; chip.className = 'head-chip'; sub.insertBefore(chip, sub.firstChild); }
+    else if (chip.parentNode !== sub) sub.insertBefore(chip, sub.firstChild);
+    if (chip.textContent !== headText) chip.textContent = headText; chip.title = headTitle;
   }
+  async function refreshHead() {
+    try { const h = await mspGet('/api/msp/health'); headText = 'HEAD ' + (h.commit || 'unknown'); headTitle = 'The backend on this machine is running commit ' + (h.commit || 'unknown') + '. If this is not the newest, pull and restart.'; }
+    catch { headText = 'HEAD offline'; headTitle = 'The backend is not answering.'; }
+    paintHead();
+  }
+  setInterval(paintHead, 1000); // the vitals strip is redrawn by other code: put the chip back whenever it is dropped
   setTimeout(refreshHead, 2500); setInterval(refreshHead, 30000);
   setInterval(async () => { if (graphData && await loadDocWorld(true)) { const view = window.BrainUniverse && BrainUniverse.getView ? BrainUniverse.getView() : null; await rebuildGraphView(); if (view && BrainUniverse.setView) for (let k = 1; k <= 30; k++) setTimeout(() => BrainUniverse.setView(view), k * 300); renderGraphMeta(); try { if (window.BrainUniverse && BrainUniverse.syncDone) BrainUniverse.syncDone(1, []); } catch { /* scene not ready */ } } }, 8000);
 
@@ -2927,6 +2937,11 @@ function expandQueryVariants(q, groups) {
     } catch { toast('Export failed: the backend is not answering.', 'err'); }
   }
   { const b = $('#open-export'); if (b) b.addEventListener('click', localExport); }
+  { const b = $('#open-replay'); if (b) b.addEventListener('click', () => {
+    if (!window.BrainUniverse || !BrainUniverse.replayGrowth) { toast('Replay needs the 3D view.', 'err'); return; }
+    BrainUniverse.onReplay((n, total, done) => { b.textContent = done ? 'Replay' : n + '/' + total; b.disabled = !done; });
+    if (!BrainUniverse.replayGrowth()) toast('Replay is already running.');
+  }); }
   // Ask: the local deterministic answer (no LLM, synthetic records + graph nodes).
   async function localAsk() {
     const input = $('#askbar-input'), q = input.value.trim(); if (!q) return;
@@ -2955,6 +2970,12 @@ function expandQueryVariants(q, groups) {
         if (ids.length && window.BrainUniverse && BrainUniverse.markFresh) { try { BrainUniverse.markFresh(ids); } catch { /* scene not ready */ } }
         const dm = (Array.isArray(r.docMatches) ? r.docMatches : []).slice(0, 5);
         if (dm.length) { const box = $('#askbar-cites'); for (const d of dm) { const li = document.createElement('li'); const link = document.createElement('a'); link.href = 'docs.html#org=' + encodeURIComponent(d.orgId); link.textContent = d.title + ' · ' + d.orgName + ' (' + d.kind + ')'; li.append(link); box.append(li); } } }
+      // Ingested notes (Dump): the backend ask does not search them yet, so match them here by shared words.
+      try {
+        const dj = await mspGet('/api/msp/dumps'); const words = q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+        const hits = (dj.dumps || []).map((d) => ({ d, n: words.filter((w) => String(d.text || '').toLowerCase().includes(w)).length })).filter((x) => x.n >= Math.min(2, words.length) && x.n > 0).sort((x, y) => y.n - x.n).slice(0, 3);
+        for (const { d } of hits) { const li = document.createElement('li'); li.textContent = 'Ingested note ' + d.dumpId + ' (' + String(d.at).slice(0, 10) + '): ' + String(d.text).slice(0, 160) + (d.linkedClients && d.linkedClients.length ? ' · linked: ' + d.linkedClients.join(', ') : ''); $('#askbar-cites').append(li); }
+      } catch { /* dumps unavailable: skip */ }
       $('#askbar-cites').append(...[...(Array.isArray(r.nodeMatches) ? r.nodeMatches : []), ...(Array.isArray(r.matches) ? r.matches : [])].map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || m.id || ''); return li; }));
     } catch { ans.textContent = 'The local backend is offline. Ask needs it.'; }
   }

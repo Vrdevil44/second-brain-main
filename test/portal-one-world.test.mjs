@@ -28,3 +28,11 @@ test('purple theme restored, HEAD chip, camera kept on live rebuild, counters in
   assert.match(uni, /getView\(\)/); assert.match(uni, /setView\(v\)/);
   assert.match(app, /clients · /);
 });
+
+test('audit fixes: HEAD chip is re-placed, gravity slider, growth replay, core links to the company, no literal null', () => {
+  const hands = readFileSync('portal/hands.js', 'utf8');
+  assert.match(app, /setInterval\(paintHead, 1000\)/);
+  assert.match(uni, /u-gravity-range/); assert.match(uni, /replayGrowth\(\)/);
+  assert.match(html, /id="open-replay"/); assert.match(app, /\/\^msp-\//);
+  assert.doesNotMatch(hands, /abortedByEsc \? el\([^)]*\) : null/);
+});

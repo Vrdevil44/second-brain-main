@@ -46,7 +46,7 @@
       if (!lastRun || lastRun.id !== p.procedureId) { runBox.append(el('span', { class: 'dx-muted', text: 'No run yet in this session.' })); return; }
       const j = lastRun.res;
       const state = j.requiresApproval ? 'PAUSED: approval needed for ' + j.unapprovedRisks.join(', ') : j.ok ? (lastRun.dry ? 'DRY RUN OK: nothing was clicked or typed' : 'RAN') : (j.execution && /ENOENT/.test(j.execution.error || '') ? 'EXECUTOR UNAVAILABLE: Screen Hands runs on Windows (UI Automation). The safety gate passed here, nothing ran.' : 'FAILED: ' + (j.error || (j.execution && j.execution.error) || 'unknown'));
-      runBox.append(el('div', {}, pill(j.ok ? 'fresh' : j.requiresApproval ? 'stale' : 'missing', lastRun.dry ? 'dry run' : 'run'), ' ' + state), j.abortedByEsc ? el('div', { class: 'dx-note err', text: 'Stopped by Esc before the next step.' }) : null);
+      runBox.append(el('div', {}, pill(j.ok ? 'fresh' : j.requiresApproval ? 'stale' : 'missing', lastRun.dry ? 'dry run' : 'run'), ' ' + state), ...(j.abortedByEsc ? [el('div', { class: 'dx-note err', text: 'Stopped by Esc before the next step.' })] : []));
     };
     const run = async (dry, approved) => { const res = await api('/replay', { method: 'POST', body: { procedureId: p.procedureId, dryRun: dry, approvedRisks: approved } }); lastRun = { id: p.procedureId, dry, res }; render(); };
     const approveBox = el('div', { class: 'dx-card dx-inner' });

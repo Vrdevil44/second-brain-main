@@ -1689,6 +1689,11 @@ function matchScore(text, query) {
     S.resetViewBtn.type = 'button';
     S.resetViewBtn.addEventListener('click', resetView3D);
     controls.append(S.resetViewBtn);
+    const gwrap = h('label', 'u-gravity'); gwrap.title = 'Gravity: how strongly nodes are pulled toward the core. More facts pull harder.';
+    gwrap.append(h('span', 'u-gravity-label', 'Gravity'));
+    const grange = document.createElement('input'); grange.type = 'range'; grange.min = '0'; grange.max = '2'; grange.step = '0.1'; grange.value = '1'; grange.id = 'u-gravity-range'; grange.setAttribute('aria-label', 'Gravity toward the core');
+    grange.addEventListener('input', () => { if (!S) return; S.gravityK = Number(grange.value); try { S.graph.d3ReheatSimulation(); } catch (e) {} });
+    gwrap.append(grange); controls.append(gwrap);
     // No Live button — there is no mode to enter. The single view is alive
     // (his call 2026-10-13): the ambient systems start with the scene.
 
@@ -1856,7 +1861,8 @@ function matchScore(text, query) {
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (n.id === 'core') continue; // core is pinned at center
-        const g = typeof n.gravity === 'number' ? n.gravity : 0.10;
+        const g0 = typeof n.gravity === 'number' ? n.gravity : 0.10;
+        const g = Math.min(0.98, g0 + 0.3 * Math.min(1, (n.factCount || 0) / 8)); // fact weight: more facts, closer to the core
         // DEFECT-6: the gravity shell is the node's OUTER anchor, not its exact
         // radius — a stable per-node hash spreads targets through the volume
         // beneath the shell, so the settled cloud is a filled ball instead of
@@ -1869,7 +1875,7 @@ function matchScore(text, query) {
         const targetR = floorR + (shellR - floorR) * fill;
         const x = n.x || 0, y = n.y || 0, z = n.z || 0;
         const r = Math.sqrt(x * x + y * y + z * z) || 0.001;
-        const pull = ((r - targetR) / r) * alpha * 0.5;
+        const pull = ((r - targetR) / r) * alpha * 0.5 * (S.gravityK == null ? 1 : S.gravityK);
         n.vx = (n.vx || 0) - x * pull;
         n.vy = (n.vy || 0) - y * pull;
         n.vz = (n.vz || 0) - z * pull;
@@ -3116,6 +3122,28 @@ function matchScore(text, query) {
   window.BrainUniverse = {
     init,
     destroy,
+    // Growth replay: the brain redraws itself from the core outward (breadth first from core), then returns to the full graph.
+    replayGrowth() {
+      if (!S || !S.graph || S.replaying) return false;
+      const data = S.graph.graphData(); const nodes = data.nodes.slice(); const links = data.links.slice();
+      const id = (e) => String(e && typeof e === 'object' ? e.id : e);
+      const adj = new Map(); for (const l of links) { const a = id(l.source), b = id(l.target); (adj.get(a) || adj.set(a, []).get(a)).push(b); (adj.get(b) || adj.set(b, []).get(b)).push(a); }
+      const start = nodes.find((n) => String(n.id) === 'core') || nodes[0]; const order = []; const seen = new Set([String(start.id)]); const q = [String(start.id)];
+      while (q.length) { const c = q.shift(); order.push(c); for (const nb of adj.get(c) || []) if (!seen.has(nb)) { seen.add(nb); q.push(nb); } }
+      for (const n of nodes) if (!seen.has(String(n.id))) order.push(String(n.id));
+      const byId = new Map(nodes.map((n) => [String(n.id), n])); const total = order.length; const step = Math.max(1, Math.ceil(total / 45)); let i = step;
+      S.replaying = true;
+      const tick = () => {
+        if (!S || !S.graph) return;
+        const keep = new Set(order.slice(0, i));
+        S.graph.graphData({ nodes: order.slice(0, i).map((k) => byId.get(k)), links: links.filter((l) => keep.has(id(l.source)) && keep.has(id(l.target))) });
+        if (S.onReplay) S.onReplay(Math.min(i, total), total);
+        if (i >= total) { S.graph.graphData({ nodes, links }); S.replaying = false; if (S.onReplay) S.onReplay(total, total, true); return; }
+        i += step; S.replayTimer = setTimeout(tick, 150);
+      };
+      tick(); return true;
+    },
+    onReplay(fn) { if (S) S.onReplay = fn; },
     // Keep the camera across a live rebuild: read before, restore after.
     getView() { try { const p = S.graph.cameraPosition(); const t = S.graph.controls && S.graph.controls().target; return { pos: { x: p.x, y: p.y, z: p.z }, look: t ? { x: t.x, y: t.y, z: t.z } : { x: 0, y: 0, z: 0 } }; } catch (e) { return null; } },
     setView(v) { try { if (v && S && S.graph) { S.userMovedCamera = true; S.fitOnStop = false; stopRotation(); S.graph.cameraPosition(v.pos, v.look, 0); } } catch (e) {} },

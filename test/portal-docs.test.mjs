@@ -36,5 +36,5 @@ test('org page has a grouped sidebar (documents by category, records, review)', 
 
 test('templates tab applies backend templates to a client; onboarding states counts honestly', () => {
   const js = readFileSync('portal/docs.js', 'utf8');
-  assert.match(js, /Apply to client/); assert.match(js, /does not fit a/); assert.match(js, /exact counts are shown/);
+  assert.match(js, /Apply to client/); assert.match(js, /does not fit a/); assert.match(js, /Will create/);
 });
