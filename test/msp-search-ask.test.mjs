@@ -6653,3 +6653,51 @@ test('75) ask bare-last state + top-N footprint/state/open-questions', (t) => {
   assert.match(ask('list the top 2 managers by workload').answer,
     /Top 2 managers by client count: Harpreet Gill 4/);
 });
+
+test('76) ask Hinglish top-N state + window-share slice + ratio group slices', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-topn-ratio-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, Hinglish top/bottom-N state asks without a clients
+  // token ("sabse zyada stale wale 2 manager") fell to the
+  // client-count ranking, top/bottom-N window-share asks
+  // ignored the N and listed every group, and top/bottom-N
+  // ratio group asks (manager, city, Hinglish) ignored the N
+  // and direction, the highest headline answering a bottom
+  // ask. Expected values from the full rankings in graph.json:
+  // stale per manager Harpreet/Lucia 4, Kevin/Tom 1; missing
+  // info Harpreet/Lucia 3; not-verified-in-30d shares
+  // Harpreet/Lucia 40.0% (4 of 10), Kevin/Tom 10.0% (1 of 10);
+  // manager devices-per-user Kevin 1.68, Harpreet 1.49, Lucia
+  // 1.46, Tom 1.45; city Seattle 1.71, Calgary 1.63.
+  assert.match(ask('sabse zyada stale wale 2 manager dikhao').answer,
+    /Top 2 managers by stale clients: Harpreet Gill 4; Lucia Fernandez 4\./);
+  assert.match(ask('sabse kam stale wale 2 manager dikhao').answer,
+    /Bottom 2 managers by stale clients: Kevin Nakamura 1; Tom Becker 1\./);
+  assert.match(ask('sabse zyada missing info wale 2 manager dikhao').answer,
+    /Top 2 managers by missing info clients: Harpreet Gill 3; Lucia Fernandez 3\./);
+  assert.doesNotMatch(ask('sabse zyada stale wale 2 manager dikhao').answer,
+    /by client count/);
+  assert.match(ask('show the top 2 managers by share of clients not verified in 30 days').answer,
+    /Top 2 managers by share of not verified in the last 30 days clients: Harpreet Gill 40\.0% \(4 of 10\); Lucia Fernandez 40\.0% \(4 of 10\)\./);
+  assert.match(ask('show the bottom 2 managers by share of clients not verified in 30 days').answer,
+    /Bottom 2 managers by share of not verified in the last 30 days clients: Kevin Nakamura 10\.0% \(1 of 10\); Tom Becker 10\.0% \(1 of 10\)\./);
+  assert.match(ask('show the top 2 managers by devices per user ratio').answer,
+    /Top 2 managers by devices per user ratio: Kevin Nakamura 1\.68 \(276 devices, 164 users, 1 client\); Harpreet Gill 1\.49 \(128 devices, 86 users, 4 clients\)\./);
+  assert.match(ask('show the bottom 2 managers by devices per user ratio').answer,
+    /Bottom 2 managers by devices per user ratio: Tom Becker 1\.45 \(272 devices, 187 users, 1 client\); Lucia Fernandez 1\.46 \(187 devices, 128 users, 4 clients\)\./);
+  assert.match(ask('show the top 2 cities by devices per user ratio').answer,
+    /Top 2 locations by devices per user ratio: Seattle, WA 1\.71 \(36 devices, 21 users, 1 client\); Calgary, AB 1\.63 \(338 devices, 207 users, 2 clients\)\./);
+  assert.match(ask('sabse zyada devices per user ratio wale 2 manager dikhao').answer,
+    /Top 2 managers by devices per user ratio: Kevin Nakamura 1\.68/);
+  // Guards: bare share, highest ratio and ordinal forms unchanged.
+  assert.doesNotMatch(ask('what share of clients not verified in 30 days does each manager hold?').answer,
+    /Top 2 managers by share/);
+  assert.match(ask('which manager has the highest devices per user ratio?').answer,
+    /Highest devices per user ratio by manager: Kevin Nakamura \(1\.68 devices per user/);
+  assert.match(ask('which client has the highest devices per user ratio?').answer,
+    /Highest devices per user: CL-008/);
+});

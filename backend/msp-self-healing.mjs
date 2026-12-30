@@ -2352,6 +2352,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // ordinal before last, is unambiguous like the ordinal
       // form; before, those answered the generic matched list.
       reverseOrdinal(stateGroupKinds[0].words) !== null ||
+      // Hinglish top/bottom-N state slice without a clients
+      // token ("sabse zyada stale wale 2 manager dikhao",
+      // "sabse kam missing info wale 2 manager"): most/fewest
+      // plus the digit directly before the group noun is
+      // unambiguous; before, those fell to the client-count
+      // ranking and named the wrong headline (and, for
+      // missing-info, the wrong order).
+      (meaningful.some((t) => ["most", "fewest", "least",
+          "lowest"].includes(t)) &&
+        meaningful.some((t, j) => /^\d+$/.test(t) &&
+          stateGroupKinds[0].words.includes(meaningful[j + 1]))) ||
       meaningful.some((t) => ["second", "third", "fourth", "fifth",
         "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
         "twelfth", "thirteenth", "fourteenth", "fifteenth",
@@ -2547,10 +2558,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const sliceAt = meaningful.findIndex((t, i) =>
         ["top", "bottom", "last"].includes(t) &&
         /^\d+$/.test(meaningful[i + 1] || ""));
-      const sliceHeadline = sliceAt >= 0 && !byShare && !ordinalHeadline
+      // Hinglish slice ("sabse zyada stale wale 2 manager",
+      // "sabse kam stale wale 2 manager"): digit before the
+      // group noun; sabse normalizes to most in both forms,
+      // so a fewest/least/lowest word decides bottom.
+      const hinglishSliceAt = sliceAt >= 0 ? -1
+        : meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
+            stateGroupAsk.words.includes(meaningful[j + 1]));
+      const sliceHeadline = (sliceAt >= 0 || hinglishSliceAt >= 0) &&
+          !byShare && !ordinalHeadline
         ? (() => {
-            const n = Number(meaningful[sliceAt + 1]);
-            const isBottom = meaningful[sliceAt] !== "top";
+            const n = sliceAt >= 0
+              ? Number(meaningful[sliceAt + 1])
+              : Number(meaningful[hinglishSliceAt]);
+            const isBottom = sliceAt >= 0
+              ? meaningful[sliceAt] !== "top"
+              : wantsFewest;
             const ranked = isBottom
               ? [...rows].sort((a, b) => (a.count - b.count) ||
                 a.name.localeCompare(b.name))
@@ -2862,8 +2885,39 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           `(${levels.map((n) => sharePct(n)).join(", ")}). `;
       }
     }
+    // Top/bottom-N window-share slice ("top 2 managers by
+    // share of clients not verified in 30 days", "bottom 2
+    // ...") wants that slice of the share ranking, ties at
+    // the cutoff shown; before, the N was ignored and only
+    // the full share list answered. Only top/bottom carry
+    // the N here: "last" belongs to the window phrase
+    // itself ("last 30 days") and must never slice.
+    const windowSliceAt = meaningful.findIndex((t, i) =>
+      ["top", "bottom"].includes(t) &&
+      /^\d+$/.test(meaningful[i + 1] || ""));
+    let sliceHeadline = "";
+    if (windowSliceAt >= 0 && !ordinalHeadline &&
+        pool.length > 0 && rows.length) {
+      const n = Number(meaningful[windowSliceAt + 1]);
+      const isBottom = meaningful[windowSliceAt] === "bottom";
+      const ranked = isBottom
+        ? [...rows].sort((a, b) =>
+            (a.clients.length - b.clients.length) ||
+            a.name.localeCompare(b.name))
+        : rows;
+      const shown = ranked.length <= n ? ranked
+        : ranked.filter((r, i) => i < n ||
+            r.clients.length === ranked[n - 1].clients.length);
+      const tieNote = shown.length > n
+        ? ` (${shown.length} shown: tie at the cutoff)` : "";
+      sliceHeadline = `${isBottom ? "Bottom" : "Top"} ${n} ` +
+        `${windowGroupShareAsk.plural} by share of ${poolLabel} ` +
+        `clients${tieNote}: ${shown.map((r) =>
+          `${r.name} ${sharePct(r.clients.length)} ` +
+          `(${r.clients.length} of ${pool.length})`).join("; ")}. `;
+    }
     parts.push(pool.length > 0
-      ? `${ordinalHeadline}Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: ${rows.map((r) => `${r.name} ${(Math.round((r.clients.length / pool.length) * 1000) / 10).toFixed(1)}% (${r.clients.length} of ${pool.length}: ${r.clients.join(", ")})`).join("; ")}${shareNote}.`
+      ? `${ordinalHeadline}${sliceHeadline}Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: ${rows.map((r) => `${r.name} ${(Math.round((r.clients.length / pool.length) * 1000) / 10).toFixed(1)}% (${r.clients.length} of ${pool.length}: ${r.clients.join(", ")})`).join("; ")}${shareNote}.`
       : `Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: no ${poolLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${windowGroupShareAsk.noun}.`);
   }
   // Region-compare asks ("average users in BC vs Alberta",
@@ -3841,6 +3895,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             } else {
               ratioHeadline = `${capWord} distinct level by ${unit} ratio per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.map(fmtRatio).join(", ")}).`;
             }
+          } else if (topN || bottomN) {
+            // Top/bottom-N group-ratio slice ("top 2 cities by
+            // devices per user ratio", "bottom 2 stacks by
+            // ratio") wants that slice, ties at the cutoff
+            // shown; before, the N and direction were ignored
+            // and the highest headline answered a bottom ask.
+            const n = bottomN || topN;
+            const ranked = bottomN
+              ? [...ratioRows].sort((a, b) => (a.ratio - b.ratio) ||
+                  a.name.localeCompare(b.name))
+              : ratioRows;
+            const shown = ranked.length <= n ? ranked
+              : ranked.filter((r, i) => i < n ||
+                  Math.abs(r.ratio - ranked[n - 1].ratio) < 1e-9);
+            const tieNote = shown.length > n
+              ? ` (${shown.length} shown: tie at the cutoff)` : "";
+            ratioHeadline = `${bottomN ? "Bottom" : "Top"} ${n} ${group.label.toLowerCase()} by ${unit} ratio${tieNote}: ${shown.map((r) => `${r.name} ${fmtRatio(r.ratio)} (${r.numTotal} ${groupRatioPair.num}, ${r.denTotal} ${groupRatioPair.den}, ${r.clients} client${r.clients === 1 ? "" : "s"})`).join("; ")}.`;
           }
           parts.push(`${ratioHeadline} ${group.label} by ${unit} ratio: ${ordered.map((r) => `${r.name} ${fmtRatio(r.ratio)} (${r.numTotal} ${groupRatioPair.num}, ${r.denTotal} ${groupRatioPair.den}, ${r.clients} client${r.clients === 1 ? "" : "s"})`).join("; ")}.`);
           continue;
@@ -4535,6 +4606,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             } else {
               headline = `${capWord} distinct level by ${unit} ratio per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.map(fmt).join(", ")}).`;
             }
+          } else if (topN || bottomN) {
+            // Top/bottom-N holder-ratio slice ("top 2 managers
+            // by devices per user ratio", "bottom 2 managers
+            // by ratio", Hinglish "sabse zyada devices per
+            // user ratio wale 2 manager") wants that slice,
+            // ties at the cutoff shown; before, the N and
+            // direction were ignored and the highest headline
+            // answered a bottom ask.
+            const n = bottomN || topN;
+            const ranked = bottomN
+              ? [...holders].sort((a, b) => (a.ratio - b.ratio) ||
+                  a.holder.localeCompare(b.holder))
+              : holders;
+            const shown = ranked.length <= n ? ranked
+              : ranked.filter((h, i) => i < n ||
+                  Math.abs(h.ratio - ranked[n - 1].ratio) < 1e-9);
+            const tieNote = shown.length > n
+              ? ` (${shown.length} shown: tie at the cutoff)` : "";
+            headline = `${bottomN ? "Bottom" : "Top"} ${n} ${group.plural.toLowerCase()} by ${unit} ratio${tieNote}: ${shown.map((h) => `${h.holder} ${fmt(h.ratio)} (${h.numTotal} ${ratioPair.num}, ${h.denTotal} ${ratioPair.den}, ${h.clients.length} client${h.clients.length === 1 ? "" : "s"})`).join("; ")}.`;
           } else {
             const lead = ordered[0];
             headline = `${wantsFewest ? "Lowest" : "Highest"} ${unit} ratio by ${group.noun}: ${lead.holder} (${fmt(lead.ratio)} ${unit}, ${lead.numTotal} ${ratioPair.num} / ${lead.denTotal} ${ratioPair.den} across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}).`;
