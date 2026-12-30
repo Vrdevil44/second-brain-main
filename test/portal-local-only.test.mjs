@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 
 const app = readFileSync('portal/app.js', 'utf8');
 const html = readFileSync('portal/index.html', 'utf8');
+const universe = readFileSync('portal/universe.js', 'utf8');
+const styles = readFileSync('portal/styles.css', 'utf8');
 
 test('portal never targets GitHub, the personal repo or the tailnet', () => {
   assert.ok(!/api\.github\.com/.test(app.replace(/\/\/.*$/gm, '')), 'no api.github.com in code');
@@ -103,4 +105,18 @@ test('File this and attachment filing save locally, never ask for a token', () =
   assert.match(app, /kind: 'synthetic-local-filing'/);
   assert.match(app, /Saved on this device\. Nothing was sent anywhere\./);
   assert.ok(!/Attach files to file into the brain/.test(html), 'attach copy is local truth');
+});
+
+test('no inline style attributes anywhere the CSP would drop them', () => {
+  // style-src 'self' (no unsafe-inline): style="..." in markup or innerHTML
+  // is silently refused, so legend swatches / settings / search rows lost
+  // their styling. Classes in styles.css carry those declarations instead.
+  for (const [name, src] of [['index.html', html], ['app.js', app], ['universe.js', universe]]) {
+    assert.ok(!src.includes('style="'), `${name} must not contain inline style attributes`);
+  }
+  for (const cls of ['legend-spark-event', 'legend-spark-wanderer', 'settings-subhead', 'settings-btn-row', 'search-result-main', 'search-empty']) {
+    assert.ok(styles.includes('.' + cls), `styles.css defines .${cls}`);
+  }
+  // Search/Ask bar is open by default, so the toggle must say so.
+  assert.match(html, /id="onebar-toggle"[^>]*aria-expanded="true"/);
 });

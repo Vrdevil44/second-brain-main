@@ -105,8 +105,8 @@
     <!-- LIVE1-B: the two spark species, named in the 2D legend too (brand
          §3.8). Fixed spec colours (brief §5.1); syncLegend2d leaves rows
          without a data-kind alone. -->
-    <span class="legend-item legend-spark"><i class="line" style="background:#9fd3ff"></i>Event spark</span>
-    <span class="legend-item legend-spark"><i class="line" style="background:#8d99b3"></i>Wanderer</span>
+    <span class="legend-item legend-spark legend-spark-event"><i class="line"></i>Event spark</span>
+    <span class="legend-item legend-spark legend-spark-wanderer"><i class="line"></i>Wanderer</span>
   </aside>
 
   <!-- Bottom-anchored stack: beat bar (HUD, injected by universe.js) + latest updates.
@@ -349,8 +349,8 @@
 
       <!-- Mobile: view and sync controls (hidden from topbar on mobile) -->
       <div class="mobile-settings-extras" id="mobile-settings-extras" hidden>
-        <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-3);margin:16px 0 8px;">View & Sync</h3>
-        <div style="display:flex;gap:8px;">
+        <h3 class="settings-subhead">View & Sync</h3>
+        <div class="settings-btn-row">
           <button class="btn" type="button" id="settings-view-toggle">Switch to 2D</button>
           <button class="btn" type="button" id="settings-sync-now">
             <span>Sync now</span>
@@ -422,7 +422,7 @@
   <!-- S4:end -->
 
   <!-- S7:begin -->
-  <button id="onebar-toggle" class="onebar-toggle" type="button" aria-label="Open search and ask" aria-expanded="false" hidden>
+  <button id="onebar-toggle" class="onebar-toggle" type="button" aria-label="Open search and ask" aria-expanded="true" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
   </button>
   <!-- S7:end -->

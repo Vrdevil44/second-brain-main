@@ -4744,7 +4744,7 @@ function expandQueryVariants(q, groups) {
       for (const m of matches.slice(0, 20)) {
         const div = document.createElement('div');
         div.style.cssText = 'padding:10px 14px;border-bottom:1px solid var(--border);cursor:pointer;';
-        div.innerHTML = '<div style="font-weight:600;font-size:14px;"></div><div class="muted" style="font-size:12px;"></div>';
+        div.innerHTML = '<div class="search-result-main"></div><div class="muted search-result-sub"></div>';
         div.querySelector('div').textContent = m.label || m.id;
         div.querySelector('.muted').textContent = m.id;
         div.addEventListener('click', () => {
@@ -4761,7 +4761,7 @@ function expandQueryVariants(q, groups) {
         for (const r of relMatches) {
           const div = document.createElement('div');
           div.style.cssText = 'padding:10px 14px;border-bottom:1px solid var(--border);cursor:pointer;';
-          div.innerHTML = '<div style="font-size:13px;"></div><div class="muted" style="font-size:12px;margin-top:2px;"></div>';
+          div.innerHTML = '<div class="search-result-rel-main"></div><div class="muted search-result-rel-sub"></div>';
           div.querySelector('div').innerHTML = '';
           const s1 = document.createElement('span'); s1.textContent = (r.fromLabel || r.from).slice(0, 40);
           const tp = document.createElement('span');
@@ -4778,7 +4778,7 @@ function expandQueryVariants(q, groups) {
         }
       }
       if (matches.length === 0 && relMatches.length === 0) {
-        results.innerHTML = '<div class="muted" style="padding:16px;text-align:center;">No matches</div>';
+        results.innerHTML = '<div class="muted search-empty">No matches</div>';
       }
     });
 
@@ -9711,6 +9711,7 @@ function expandQueryVariants(q, groups) {
     const toggle = $('#onebar-toggle');
     const input = $('#askbar-input');
     if (!toggle || !input || !$('#onebar-results')) return;
+    toggle.setAttribute('aria-expanded', document.body.classList.contains('onebar-collapsed') ? 'false' : 'true');
     toggle.addEventListener('click', () => {
       oneBar.setOpen(document.body.classList.contains('onebar-collapsed'));
     });

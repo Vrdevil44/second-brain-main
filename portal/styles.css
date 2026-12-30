@@ -2304,3 +2304,17 @@ body::before {
 }
 .updates-toggle::after { content: " ✦"; color: #ff7ab8; }
 .btn-primary, .askbar-go { background: linear-gradient(135deg, #3fe0cf, #b78cff 55%, #ff7ab8); color: #05060b; }
+
+/* CSP-clean classes (2026-12-29): the page CSP is style-src 'self' with no
+   unsafe-inline, so inline style attributes were silently dropped — legend
+   spark swatches rendered colourless and the mobile settings heading lost
+   its layout. These classes carry exactly those declarations. */
+.legend-spark-event .line { background: #9fd3ff; }
+.legend-spark-wanderer .line { background: #8d99b3; }
+.settings-subhead { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin: 16px 0 8px; }
+.settings-btn-row { display: flex; gap: 8px; }
+.search-result-main { font-weight: 600; font-size: 14px; }
+.search-result-sub { font-size: 12px; }
+.search-result-rel-main { font-size: 13px; }
+.search-result-rel-sub { font-size: 12px; margin-top: 2px; }
+.search-empty { padding: 16px; text-align: center; }
