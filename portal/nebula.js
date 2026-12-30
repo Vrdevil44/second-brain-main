@@ -1,15 +1,28 @@
-/* Nebula layer: tinted dust clouds behind the core, following it on screen. Pure CSS layers, moved with transforms only (cheap).
- * The cloud grows with what the brain holds: more clients and documents make a thicker atmosphere. */
+/* Atmosphere layer: a faint hollow shell around the core, thin orbits, and real counts written along the orbits.
+ * Position and size follow the camera every frame (transforms only), so zooming and diving stay smooth. */
 (() => {
   'use strict';
   const host = document.createElement('div'); host.id = 'nebula'; host.setAttribute('aria-hidden', 'true');
   for (const c of ['n-halo', 'n-cloud n-a', 'n-cloud n-b', 'n-cloud n-c', 'n-dust', 'n-orbit n-o1', 'n-orbit n-o2']) { const d = document.createElement('div'); d.className = 'n-l ' + c; host.append(d); }
+  // HUD labels on the orbit ends: [key, caption, orbit tilt deg, orbit half-width factor, side]
+  const HUD = [['things', 'THINGS', -18, 1.25, -1], ['relations', 'RELATIONS', -18, 1.25, 1], ['facts', 'FACTS', 24, 1.15, -1], ['asks', 'OPEN ASKS', 24, 1.15, 1]];
+  const labels = HUD.map((h) => { const d = document.createElement('div'); d.className = 'n-hud'; d.innerHTML = '<b></b><i>' + h[1] + '</i>'; host.append(d); return d; });
   document.body.prepend(host);
-  let last = '';
-  const tick = () => {
-    const U = window.BrainUniverse; const p = U && U.coreScreen ? U.coreScreen() : null;
-    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { const t = 'translate(' + Math.round(p.x) + 'px,' + Math.round(p.y) + 'px)'; if (t !== last) { host.style.transform = t; last = t; } if (p.r) host.style.setProperty('--r', Math.round(p.r) + 'px'); host.classList.add('on'); }
+  const read = () => {
+    let v = {}; try { v = (window.__brainVitals && window.__brainVitals.read && window.__brainVitals.read()) || {}; } catch { /* vitals not ready */ }
+    const chip = document.getElementById('nodes-chip'); const m = chip && /(\d[\d,]*)\s*nodes/.exec(chip.textContent || '');
+    return { things: m ? m[1] : '', relations: v.relations, facts: v.facts, asks: v.demands };
   };
-  setInterval(tick, 120);
-  document.addEventListener('visibilitychange', tick);
+  let lastR = 0, lastRead = 0, vals = {};
+  const frame = (t) => {
+    const U = window.BrainUniverse; const p = U && U.coreScreen ? U.coreScreen() : null;
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      host.style.transform = 'translate3d(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px,0)';
+      if (Math.abs(p.r - lastR) > 0.5) { lastR = p.r; host.style.setProperty('--r', p.r.toFixed(1) + 'px'); HUD.forEach((h, i) => { const a = p.r * h[3], rad = h[2] * Math.PI / 180; labels[i].style.transform = 'translate3d(' + (h[4] * a * Math.cos(rad)).toFixed(1) + 'px,' + (h[4] * a * Math.sin(rad) * 1).toFixed(1) + 'px,0)'; }); }
+      host.classList.add('on');
+    }
+    if (t - lastRead > 500) { lastRead = t; vals = read(); labels.forEach((l, i) => { const v = vals[HUD[i][0]]; l.firstChild.textContent = v == null || v === '' ? '' : String(v); l.style.display = v == null || v === '' ? 'none' : ''; }); }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
 })();

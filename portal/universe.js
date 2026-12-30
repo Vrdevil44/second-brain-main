@@ -3234,9 +3234,22 @@ function matchScore(text, query) {
     markFresh,
     eventPacket: (edge) => fireEventPacket(edge),
     // Screen position of the core, so the nebula layer can sit behind it.
-    coreScreen: () => { try { if (!S || !S.graph) return null; const c = S.graph.graphData().nodes.find((n) => n.id === 'core'); if (!c) return null; const p = S.graph.graph2ScreenCoords(c.x || 0, c.y || 0, c.z || 0); const r = S.graph.renderer().domElement.getBoundingClientRect();
-        const now = Date.now(); if (!S._shellAt || now - S._shellAt > 1500) { S._shellAt = now; const ds = []; for (const n of S.graph.graphData().nodes) { if (n.x == null) continue; const q = S.graph.graph2ScreenCoords(n.x, n.y, n.z || 0); ds.push(Math.hypot(q.x - p.x, q.y - p.y)); } ds.sort((a, b) => a - b); S._shellR = ds.length ? Math.min(900, Math.max(180, ds[Math.floor(ds.length * 0.96)] * 1.12)) : 330; }
-        return { x: r.left + p.x, y: r.top + p.y, r: S._shellR }; } catch { return null; } },
+    coreScreen: () => {
+      try {
+        if (!S || !S.graph) return null;
+        const nodes = S.graph.graphData().nodes; const c = nodes.find((n) => n.id === 'core'); if (!c) return null;
+        const cam = S.graph.camera(); const rect = S.graph.renderer().domElement.getBoundingClientRect();
+        const cx = c.x || 0, cy = c.y || 0, cz = c.z || 0;
+        // World radius of the cloud (96th percentile), refreshed slowly; screen radius follows the camera every frame.
+        const now = Date.now();
+        if (!S._shellAt || now - S._shellAt > 2500) { S._shellAt = now; const ds = []; for (const n of nodes) if (n.x != null) ds.push(Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz)); ds.sort((a2, b2) => a2 - b2); S._shellW = ds.length ? ds[Math.floor(ds.length * 0.96)] * 1.1 : 120; }
+        const e = cam.matrixWorld.elements; // camera right vector = first column
+        const p0 = S.graph.graph2ScreenCoords(cx, cy, cz);
+        const p1 = S.graph.graph2ScreenCoords(cx + e[0] * S._shellW, cy + e[1] * S._shellW, cz + e[2] * S._shellW);
+        const r = Math.max(120, Math.min(1400, Math.hypot(p1.x - p0.x, p1.y - p0.y)));
+        return { x: rect.left + p0.x, y: rect.top + p0.y, r };
+      } catch { return null; }
+    },
     pulseNode: (id) => pulseNodeRelations(id, 4),
     // Core patrol: light the node and send packets along its relations and out of the core.
     visit: (id) => { if (!S || !S.graph) return false; markFresh([id]); pulseNodeRelations(id, 3, 400); pulseNodeRelations('core', 1, 400); return true; },

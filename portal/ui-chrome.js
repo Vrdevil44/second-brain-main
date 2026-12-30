@@ -39,3 +39,19 @@
   document.getElementById('toggle-legend')?.addEventListener('click', () => setTimeout(refresh, 50));
   setTimeout(refresh, 3000);
 })();
+
+/* Ask suggestions: three one-tap prompts above the composer while it is empty. They only fill the box; the person presses Ask. */
+(() => {
+  'use strict';
+  const bar = document.getElementById('askbar'); const input = document.getElementById('askbar-input'); if (!bar || !input) return;
+  const row = bar.querySelector('.askbar-row'); if (!row || bar.querySelector('.ask-chips')) return;
+  const chips = document.createElement('div'); chips.className = 'ask-chips';
+  for (const q of ['What is stale?', 'What changed this week?', 'Which clients are missing info?']) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = q;
+    b.addEventListener('click', () => { input.value = q; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); });
+    chips.append(b);
+  }
+  row.before(chips);
+  const sync = () => { chips.hidden = input.value.trim() !== ''; };
+  input.addEventListener('input', sync); sync();
+})();

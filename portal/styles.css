@@ -2401,24 +2401,51 @@ a.dr-row:hover { background: rgba(154, 134, 255, .14); }
 #nebula.on { opacity: 1; }
 .n-l { position: absolute; border-radius: 50%; width: calc(var(--r) * 2); height: calc(var(--r) * 2); left: calc(var(--r) * -1); top: calc(var(--r) * -1); }
 /* fresnel: faint tint only hugging the inside of the rim, centre stays empty */
-.n-halo { background: radial-gradient(circle closest-side, transparent 0, transparent 80%, rgba(120, 100, 240, .07) 92%, rgba(150, 130, 255, .22) 99%, rgba(150, 130, 255, 0) 100%); animation: nbreath 9s ease-in-out infinite; }
+.n-halo { background: radial-gradient(circle closest-side, transparent 0, transparent 80%, rgba(120, 100, 240, .02) 92%, rgba(150, 130, 255, .07) 99%, rgba(150, 130, 255, 0) 100%); animation: nbreath 9s ease-in-out infinite; }
 /* the rim itself: hairline plus a soft outer bloom */
-.n-a { width: calc(var(--r) * 2.1); height: calc(var(--r) * 2.1); left: calc(var(--r) * -1.05); top: calc(var(--r) * -1.05); background: radial-gradient(circle closest-side, transparent 0, transparent 93%, rgba(130, 200, 255, .16) 95.5%, rgba(160, 140, 255, .3) 95.9%, rgba(130, 120, 255, .08) 97.5%, transparent 100%); }
+.n-a { width: calc(var(--r) * 2.1); height: calc(var(--r) * 2.1); left: calc(var(--r) * -1.05); top: calc(var(--r) * -1.05); background: radial-gradient(circle closest-side, transparent 0, transparent 93%, rgba(130, 200, 255, .04) 95.5%, rgba(160, 140, 255, .09) 95.9%, rgba(130, 120, 255, .02) 97.5%, transparent 100%); }
 /* the light: one bright arc on the rim, upper right, drifting slowly */
-.n-b { background: conic-gradient(from 20deg, transparent 0 58%, rgba(190, 215, 255, .35) 68%, rgba(255, 255, 255, .95) 73%, rgba(255, 190, 150, .4) 78%, transparent 88% 100%);
+.n-b { background: conic-gradient(from 20deg, transparent 0 58%, rgba(190, 215, 255, .12) 68%, rgba(255, 255, 255, .42) 73%, rgba(255, 190, 150, .14) 78%, transparent 88% 100%);
   -webkit-mask: radial-gradient(circle closest-side, transparent 0, transparent 97.6%, #000 98.6%, #000 99.4%, transparent 100%); mask: radial-gradient(circle closest-side, transparent 0, transparent 97.6%, #000 98.6%, #000 99.4%, transparent 100%); animation: nspin 90s linear infinite; }
 /* reflection: a wide soft sheen over the rim on the lit side */
-.n-c { background: conic-gradient(from 20deg, transparent 0 60%, rgba(170, 190, 255, .16) 72%, transparent 86% 100%);
+.n-c { background: conic-gradient(from 20deg, transparent 0 60%, rgba(170, 190, 255, .05) 72%, transparent 86% 100%);
   -webkit-mask: radial-gradient(circle closest-side, transparent 0, transparent 90%, #000 99%, transparent 100%); mask: radial-gradient(circle closest-side, transparent 0, transparent 90%, #000 99%, transparent 100%); animation: nspin 90s linear infinite; }
-.n-dust { width: calc(var(--r) * 2.6); height: calc(var(--r) * 2.6); left: calc(var(--r) * -1.3); top: calc(var(--r) * -1.3); background: radial-gradient(circle at 20% 30%, rgba(255,255,255,.25) 0 1px, transparent 2px), radial-gradient(circle at 70% 20%, rgba(185,168,255,.3) 0 1px, transparent 2px), radial-gradient(circle at 55% 78%, rgba(126,224,245,.25) 0 1px, transparent 2px), radial-gradient(circle at 85% 65%, rgba(255,190,150,.25) 0 1px, transparent 2px); background-size: 210px 190px, 260px 230px, 330px 300px, 280px 250px; opacity: .45; -webkit-mask: radial-gradient(circle closest-side, transparent 0, transparent 60%, #000 80%, transparent 100%); mask: radial-gradient(circle closest-side, transparent 0, transparent 60%, #000 80%, transparent 100%); }
+.n-dust { width: calc(var(--r) * 2.6); height: calc(var(--r) * 2.6); left: calc(var(--r) * -1.3); top: calc(var(--r) * -1.3); background: radial-gradient(circle at 20% 30%, rgba(255,255,255,.25) 0 1px, transparent 2px), radial-gradient(circle at 70% 20%, rgba(185,168,255,.3) 0 1px, transparent 2px), radial-gradient(circle at 55% 78%, rgba(126,224,245,.25) 0 1px, transparent 2px), radial-gradient(circle at 85% 65%, rgba(255,190,150,.25) 0 1px, transparent 2px); background-size: 210px 190px, 260px 230px, 330px 300px, 280px 250px; opacity: .22; -webkit-mask: radial-gradient(circle closest-side, transparent 0, transparent 60%, #000 80%, transparent 100%); mask: radial-gradient(circle closest-side, transparent 0, transparent 60%, #000 80%, transparent 100%); }
 /* orbits: thin ellipses with a moon each */
-.n-orbit { border: 1px solid rgba(160, 170, 255, .22); border-radius: 50%; width: calc(var(--r) * 2.5); height: calc(var(--r) * 0.9); left: calc(var(--r) * -1.25); top: calc(var(--r) * -.45); transform: rotate(var(--tilt)); }
+.n-orbit { border: 1px solid rgba(160, 170, 255, .10); border-radius: 50%; width: calc(var(--r) * 2.5); height: calc(var(--r) * 0.9); left: calc(var(--r) * -1.25); top: calc(var(--r) * -.45); transform: rotate(var(--tilt)); }
 .n-o1 { --tilt: -18deg; --moon: #7ee0f5; --spd: 46s; }
 .n-o2 { --tilt: 24deg; --moon: #ffb08a; --spd: 63s; width: calc(var(--r) * 2.3); left: calc(var(--r) * -1.15); }
 @keyframes nspin { to { transform: rotate(360deg); } }
 @keyframes nbreath { 50% { opacity: .65; } }
-@media (prefers-reduced-motion: reduce) { .n-l, @media (max-width: 640px) { .n-a, .n-c, .n-dust, .n-orbit { display: none; } }
+@media (prefers-reduced-motion: reduce) { .n-l { animation: none !important; } }
+@media (max-width: 640px) { .n-a, .n-c, .n-dust, .n-orbit { display: none; } }
 
 /* Audit P0 (2026-12-30): one right-hand stack. The status card shrinks to its two chips while a node panel is open, so they never overprint. */
 body:has(#node-panel:not([hidden])) #vitals-strip { top: 8px !important; opacity: .0; pointer-events: none; }
 body.view-2d .u-legend { max-width: min(560px, calc(100vw - 460px)); }
+
+/* HUD numbers on the orbits: small caps, hairline, quiet */
+.n-hud { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; font: 500 10px/1.2 var(--font); letter-spacing: .12em; color: rgba(205, 210, 240, .62); text-shadow: 0 0 8px rgba(7, 8, 13, .9); will-change: transform; margin: -14px 0 0 -30px; }
+.n-hud b { font-weight: 600; font-size: 15px; letter-spacing: .02em; color: rgba(235, 238, 255, .88); font-variant-numeric: tabular-nums; }
+.n-hud i { font-style: normal; }
+/* the counts now live on the orbits: slim the status card to its two chips */
+#vitals-strip > span:not([id]) { display: none !important; }
+@media (max-width: 900px) { .n-hud { display: none; } }
+
+/* ---------- Premium skin (2026-12-30): glass cards, soft light edge, one type scale, 40px targets ---------- */
+:root { --glass: linear-gradient(160deg, rgba(26, 28, 46, .72), rgba(12, 13, 22, .78)); --fx-edge: inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 0 0 1px rgba(160, 165, 255, .10); }
+.brand, .askbar-row, .updates-log, #vitals-strip, .patrol-card, .dr-extra { background: var(--glass) !important; box-shadow: var(--fx-edge), 0 14px 40px rgba(0, 0, 0, .35) !important; border: 0 !important; border-radius: 16px !important; backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); }
+.panel { top: 76px; bottom: 12px; right: 12px; border: 0; border-radius: 18px; background: var(--glass); box-shadow: var(--fx-edge), 0 24px 70px rgba(0, 0, 0, .5); }
+.modal { border: 0; border-radius: 20px; background: linear-gradient(160deg, rgba(28, 30, 50, .96), rgba(13, 14, 24, .98)); box-shadow: var(--fx-edge), 0 30px 90px rgba(0, 0, 0, .6); }
+.topbar-actions .btn-icon { width: 40px; height: 40px; border-radius: 12px; background: rgba(20, 22, 36, .6); box-shadow: var(--fx-edge); border: 0; }
+.topbar-actions .btn-icon:hover { background: rgba(60, 55, 120, .45); }
+.btn:focus-visible, .btn-icon:focus-visible, button:focus-visible { outline: 2px solid #b9a8ff; outline-offset: 2px; }
+.askbar-row:focus-within { box-shadow: var(--fx-edge), 0 0 0 1px rgba(160, 140, 255, .5), 0 0 34px rgba(130, 110, 255, .25), 0 14px 40px rgba(0, 0, 0, .35) !important; }
+.askbar-input { background: transparent !important; border-color: transparent !important; }
+.askbar-go { border-radius: 12px; background: linear-gradient(135deg, #8e7bff, #5f4fe0); box-shadow: 0 6px 18px rgba(110, 90, 240, .4); }
+.ask-chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.ask-chips[hidden] { display: none; }
+.ask-chips button { font: 500 12px/1 var(--font); color: rgba(220, 224, 250, .8); padding: 8px 12px; border-radius: 999px; border: 0; background: rgba(24, 26, 44, .7); box-shadow: var(--fx-edge); cursor: pointer; transition: background .15s, color .15s; }
+.ask-chips button:hover { background: rgba(80, 70, 160, .5); color: #fff; }
+.askbar-hint { display: none; }
+.brand-title, .brand h1 { letter-spacing: .01em; }
