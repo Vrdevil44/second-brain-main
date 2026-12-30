@@ -3102,7 +3102,7 @@ function matchScore(text, query) {
     try { paintLiveHalos(S.graph.graphData().nodes); } catch (e) { /* never break the frame */ }
     try { updateFormationRings(); } catch (e) { /* never break the frame */ }
     try {
-      if (!S.live.hold && now - S.live.lastAmbient > 20000) { S.live.lastAmbient = now; ambientPulse(); }
+      if (!S.live.hold && now - S.live.lastAmbient > 6000) { S.live.lastAmbient = now; ambientPulse(); }
       if (!S.live.hold && now - S.live.lastBreath > 2000) { S.live.lastBreath = now; breatheDomain(); }
     } catch (e) { /* ambient never breaks the frame */ }
     S.live.raf = requestAnimationFrame(liveTick);
@@ -3639,7 +3639,7 @@ function matchScore(text, query) {
   // Owner decision 2026-11-22 restores a bounded wanderer floor (6-8 sparks) on top of the event
   // sparks. It supersedes the Phase 7 events-only retirement for this floor only; the Nov 20 law is
   // unchanged: no sparks where nothing is drawn (an empty drawn set never spawns wanderers).
-  const AMBIENT_CAP = 8;
+  const AMBIENT_CAP = 20;
   const HOVER_PACKET_COOLDOWN_MS = 4000; // per-relation quiet period for hover packets (events keep 60 s)
   const BOLT_GAP_MIN_MS = 600;    // storm: one bolt event every 600-1200 ms
   const BOLT_GAP_MAX_MS = 1200;   // (each event fires 2-3 staggered bolts)

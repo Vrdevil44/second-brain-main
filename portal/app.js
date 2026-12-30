@@ -1173,6 +1173,7 @@ function expandQueryVariants(q, groups) {
       if (data !== body) hashText = JSON.stringify(data, null, 2) + '\n';
       graphData = data; // decrypted graph stays in memory only
       await loadKindRegistry(); // before first paint: both renderers colour from it
+      docWorldSig = ''; // graphData was just replaced by the baked graph: the documentation world must merge again (Sync used to drop it, 630 nodes fell to 45)
       await loadDocWorld(false);
       // Knowledge Base is its own page now (kb.html), fed by /api/kb/*; knowledge-base.json is never loaded.
       await renderView();

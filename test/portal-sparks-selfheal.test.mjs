@@ -177,7 +177,7 @@ test('constants: ambient cap is 8 (wanderer floor, owner 2026-11-22) and trail s
   // lane (owner 2026-11-19 real-sparks requirement supersedes the
   // 2026-11-17 interim ambient allowance), so the ambient cap is 0.
   // Coordinator amendment, owner decision 2026-11-22: ambient wanderer floor (6-8) restored on top of event sparks; the events-only retirement is superseded for this floor only.
-  assert.match(UNI, /const AMBIENT_CAP = 8;/, 'AMBIENT_CAP must be 8 (wanderer floor)');
+  assert.match(UNI, /const AMBIENT_CAP = 20;/, 'AMBIENT_CAP must be 20 (wanderer floor, raised 2026-12-30 for ambient life)');
   assert.match(UNI, /const SPARKS_TRAIL_WORLD = 90;/, 'SPARKS_TRAIL_WORLD must be 90');
 });
 
