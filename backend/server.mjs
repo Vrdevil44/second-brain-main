@@ -26,7 +26,7 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
-import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary } from "./msp-self-healing.mjs";
+import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph } from "./msp-self-healing.mjs";
 
 const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
 const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
@@ -1234,7 +1234,7 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary"
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph"
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
@@ -1390,6 +1390,24 @@ const server = http.createServer((req, res) => {
       const asOf = sp.get("asOf") || undefined;
       const out = getSyntheticSummary({ graph: JSON.parse(buf.toString("utf8")), stateFile: SYNTHETIC_STATE_FILE, changelogFile: SYNTHETIC_CHANGELOG_FILE, windowDays, asOf });
       res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    });
+  } else if (path === "/api/msp/graph") {
+    if (req.method !== "GET") { res.writeHead(405, { "Content-Type": "application/json", "Allow": "GET" }); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
+    showMaster("portal/graph.json").then((buf) => {
+      if (!buf) {
+        res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+      }
+      const sp = new URL(req.url, "http://x").searchParams;
+      const out = buildSyntheticOrbGraph({
+        graph: JSON.parse(buf.toString("utf8")),
+        stateFile: SYNTHETIC_STATE_FILE,
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
+        asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+      });
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
       res.end(JSON.stringify(out));
     });
   } else if (path === "/api/msp/changelog") {

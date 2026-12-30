@@ -11,7 +11,8 @@ import {
   generateMissingInfoQuestions,
   applyConversationalUpdate,
   readChangelog,
-  getSyntheticSummary
+  getSyntheticSummary,
+  buildSyntheticOrbGraph
 } from '../backend/msp-self-healing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -246,4 +247,48 @@ test('7) getSyntheticSummary returns fresh, stale, missingInfo, and changelogTot
   assert.equal(after.stale, 9);
   assert.equal(after.openQuestions, 9);
   assert.equal(after.changelogTotal, 1);
+});
+
+test('8) buildSyntheticOrbGraph reconciles 1:1 with summary, flips answered client to fresh, and validates params', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-heal-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const changelogFile = path.join(tmp, 'changelog.jsonl');
+  const graph = loadSyntheticGraph();
+
+  // Determinism + 1:1 reconciliation with summary
+  const g1 = buildSyntheticOrbGraph({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  const g2 = buildSyntheticOrbGraph({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(g1.ok, true);
+  assert.equal(JSON.stringify(g1), JSON.stringify(g2), 'graph output must be deterministic');
+
+  const summaryBefore = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  const clientsBefore = g1.nodes.filter((n) => n.isClientRecord);
+  assert.equal(clientsBefore.length, summaryBefore.totalRecords);
+  assert.equal(clientsBefore.filter((n) => n.state === 'fresh').length, summaryBefore.fresh);
+  assert.equal(clientsBefore.filter((n) => n.state === 'stale').length, summaryBefore.stale);
+  assert.equal(clientsBefore.filter((n) => n.hasMissingInfo).length, summaryBefore.missingInfo);
+  assert.equal(clientsBefore.filter((n) => n.openQuestionField !== null).length, summaryBefore.openQuestions);
+
+  // Answer CL-001 -> flips to fresh in graph and reconciles with updated summary
+  applyConversationalUpdate({
+    graph, stateFile, changelogFile, clientId: 'client-cl-001', answer: 'Verified CL-001.', windowDays: 30, asOf: '2026-12-29'
+  });
+  const gAfter = buildSyntheticOrbGraph({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  const summaryAfter = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  const cl1 = gAfter.nodes.find((n) => n.id === 'client-cl-001');
+  assert.equal(cl1.state, 'fresh');
+  assert.equal(cl1.ageDays, 0);
+  assert.equal(cl1.openQuestionField, null);
+  assert.equal(cl1.hasMissingInfo, false);
+  assert.equal(gAfter.nodes.filter((n) => n.isClientRecord && n.state === 'fresh').length, summaryAfter.fresh);
+  assert.equal(gAfter.nodes.filter((n) => n.isClientRecord && n.state === 'stale').length, summaryAfter.stale);
+
+  // Edge params: invalid windowDays / asOf return clean 400; omitted uses documented defaults
+  assert.equal(buildSyntheticOrbGraph({ graph, stateFile, changelogFile, windowDays: 0 }).status, 400);
+  assert.equal(buildSyntheticOrbGraph({ graph, stateFile, changelogFile, windowDays: 'abc' }).status, 400);
+  assert.equal(buildSyntheticOrbGraph({ graph, stateFile, changelogFile, asOf: 'not-a-date' }).status, 400);
+  const defaults = buildSyntheticOrbGraph({ graph, stateFile, changelogFile });
+  assert.equal(defaults.status, 200);
+  assert.equal(defaults.windowDays, 30);
 });

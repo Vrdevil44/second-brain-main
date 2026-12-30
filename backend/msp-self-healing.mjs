@@ -186,6 +186,108 @@ export function generateMissingInfoQuestions({
   };
 }
 
+export function validateWindowAndAsOf({ windowDays, asOf } = {}) {
+  let w = DEFAULT_WINDOW_DAYS;
+  if (windowDays !== undefined && windowDays !== null && windowDays !== "") {
+    const n = Number(windowDays);
+    if (!Number.isInteger(n) || n < 1 || n > 3650) {
+      return { ok: false, status: 400, error: "windowDays must be an integer between 1 and 3650" };
+    }
+    w = n;
+  }
+  let d = todayUtcDate();
+  if (asOf !== undefined && asOf !== null && asOf !== "") {
+    const s = String(asOf).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s + "T00:00:00Z"))) {
+      return { ok: false, status: 400, error: "asOf must be a valid YYYY-MM-DD date" };
+    }
+    d = s;
+  }
+  return { ok: true, windowDays: w, asOf: d };
+}
+
+export function buildSyntheticOrbGraph({
+  graph,
+  stateFile,
+  changelogFile,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  const staleness = runStalenessCheck({ graph, stateFile, windowDays: w, asOf: d });
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
+  const evalById = new Map(staleness.records.map((r) => [r.clientId, r]));
+
+  const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
+
+  const nodes = rawNodes
+    .map((n) => {
+      const ev = evalById.get(n.id);
+      if (!ev) {
+        return {
+          id: n.id,
+          label: n.label,
+          domain: n.domain,
+          kind: n.kind,
+          size: n.size,
+          gravity: n.gravity,
+          factCount: n.factCount || 0,
+          isClientRecord: false
+        };
+      }
+      const isStale = ev.flagged && (ev.ageDays === null || ev.ageDays > w);
+      const hasMissingInfo =
+        ev.reasons.includes("missing_verified_date") ||
+        ev.reasons.includes("missing_compliance_confirmation") ||
+        ev.reasons.includes("legacy_arch08_migration_unconfirmed");
+      const state = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
+      return {
+        id: n.id,
+        label: n.label,
+        domain: n.domain,
+        kind: n.kind,
+        size: n.size,
+        gravity: n.gravity,
+        factCount: n.factCount || 0,
+        isClientRecord: true,
+        state,
+        hasMissingInfo,
+        ageDays: ev.ageDays,
+        lastVerified: ev.lastVerified,
+        reasons: ev.reasons,
+        openQuestionField: ev.flagged ? primaryFieldForReasons(ev.reasons) : null,
+        openQuestionId: ev.flagged ? `Q-${ev.clientId}` : null
+      };
+    })
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  const edges = rawEdges
+    .map((e) => ({
+      source: e.source,
+      target: e.target,
+      type: e.type,
+      weight: e.weight
+    }))
+    .sort((a, b) => `${a.source}|${a.target}|${a.type}`.localeCompare(`${b.source}|${b.target}|${b.type}`));
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    windowDays: w,
+    asOf: d,
+    summary,
+    nodeCount: nodes.length,
+    edgeCount: edges.length,
+    nodes,
+    edges
+  };
+}
+
 export function getSyntheticSummary({
   graph,
   stateFile,
