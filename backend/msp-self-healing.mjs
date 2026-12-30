@@ -1727,7 +1727,14 @@ const AGGREGATE_VOCAB = new Set([
   // noise or a no-match instead of the users metric / an honest
   // zero-client region answer.
   "seat", "seats", "ontario", "manitoba", "saskatchewan",
-  "quebec", "california", "texas", "new", "york"
+  "quebec", "california", "texas", "new", "york",
+  // Natural follow-up asks ("which clients have not been
+  // verified in the last 30 days?", "who should I call first
+  // about stale documentation?", "list clients by last
+  // verified date oldest first"): without been/call/date the
+  // asks fell out of the vocabulary into node cards that never
+  // named the queue the user asked about.
+  "been", "call", "date", "dates"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1878,9 +1885,27 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     ["attention", "overdue", "urgent", "priority", "pending", "unanswered",
      "waiting", "flagged", "action", "actions", "next"].includes(t));
   const wantsQuestions = meaningful.includes("questions") || meaningful.includes("question");
-  const wantsOldest = meaningful.includes("oldest");
+  // "Who should I call first about stale documentation?" wants
+  // the head of the flagged queue, not a taxonomy card.
+  const wantsCallFirst = meaningful.includes("call") &&
+    meaningful.some((t) => ["first", "next", "priority"].includes(t));
+  // "List clients by last verified date, oldest first" wants
+  // the roster in verified-date order, not the generic client
+  // list plus a separate oldest headline.
+  const wantsVerifiedRoster = meaningful.includes("verified") &&
+    meaningful.some((t) => ["list", "sort", "sorted", "order",
+      "ordered", "date", "dates"].includes(t)) &&
+    meaningful.some((t) => ["oldest", "newest", "first", "last"].includes(t));
+  // "Which client has the most open questions?" ranks clients
+  // by their own open-question count; before, the who-has-most
+  // -clients manager ranking answered a different question.
+  const wantsMostOpenQuestions = wantsQuestions &&
+    meaningful.some((t) => ["most", "fewest", "least"].includes(t)) &&
+    meaningful.some((t) => ["client", "clients", "record",
+      "records"].includes(t));
+  const wantsOldest = meaningful.includes("oldest") && !wantsVerifiedRoster;
   // "list all clients" wants the roster itself, not token matches on "all".
-  const wantsClientList =
+  const wantsClientList = !wantsVerifiedRoster &&
     meaningful.some((t) => ["list", "all", "summary", "sort", "sorted",
       "alphabetically", "alphabetical"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
@@ -2100,7 +2125,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "many"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "tech", "lead", "leads"].includes(t));
-  const wantsStatusList =
+  const wantsStatusList = !wantsCallFirst &&
     !stateGroupAsk && !stateGroupFootprintAsk && !wantsPercentage && !combinedStates && !wantsStateDifference &&
     !wantsStateFootprintTotal &&
     meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
@@ -2162,7 +2187,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "average", "total"].includes(t))
     && meaningful.some((t) => ["users", "user", "devices", "device",
       "clients", "client"].includes(t));
-  const wantsLastVerified = !wantsVerifiedWindow &&
+  const wantsLastVerified = !wantsVerifiedWindow && !wantsVerifiedRoster &&
     meaningful.includes("verified") &&
     meaningful.some((t) => ["last", "recent", "recently", "longest",
       "ago", "each"].includes(t)) &&
@@ -2200,6 +2225,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "devices", "device", "biggest", "largest", "smallest",
       // A named grouping owns the ranking: "which city/industry/stack
       // has the most clients?" is the edge-group answer, not managers.
+      // "which client has the most open questions?" ranks clients
+      // by question count, not holders by client count.
+      "questions", "question", "open",
       "locations", "location", "cities", "city", "regions", "region",
       "industries", "industry", "stacks", "stack", "archetypes",
       "archetype", "standards", "standard", "compliance", "frameworks",
@@ -3616,7 +3644,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsVerifiedRoster || wantsMostOpenQuestions;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -3735,7 +3763,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       if (verifiedWindowMatch) {
         const days = Number(verifiedWindowMatch[1]);
         const inside = dated.filter((r) => r.ageDays !== null && r.ageDays <= days);
-        parts.push(`Verified in the last ${days} days: ${inside.length} of ${oldestFirst.length} clients${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified} (${r.ageDays}d ago)`).join("; ")}` : ""}. ${oldestFirst.length - inside.length} not verified in that window${dated.length && inside.length < dated.length ? ` (oldest verified ${dated[0].lastVerified}, ${dated[0].ageDays}d ago)` : ""}.`);
+        if (meaningful.includes("not")) {
+          // "Which clients have not been verified in the last 30
+          // days?" wants the outside-window roster named, not
+          // only the inside count.
+          const outside = oldestFirst.filter((r) => !inside.includes(r));
+          parts.push(outside.length
+            ? `Not verified in the last ${days} days: ${outside.length} of ${oldestFirst.length} clients: ${outside.map((r) => r.lastVerified ? `${r.label} ${r.lastVerified} (${r.ageDays}d ago)` : `${r.label} (no verified date)`).join("; ")}.`
+            : `Not verified in the last ${days} days: none, every client was verified inside that window.`);
+        } else {
+          parts.push(`Verified in the last ${days} days: ${inside.length} of ${oldestFirst.length} clients${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified} (${r.ageDays}d ago)`).join("; ")}` : ""}. ${oldestFirst.length - inside.length} not verified in that window${dated.length && inside.length < dated.length ? ` (oldest verified ${dated[0].lastVerified}, ${dated[0].ageDays}d ago)` : ""}.`);
+        }
       } else if (verifiedMonthMatch) {
         const [, dir, monthName, year] = verifiedMonthMatch;
         const monthStart = `${year}-${String(MONTHS[monthName]).padStart(2, "0")}-01`;
@@ -3809,6 +3847,38 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(flagged.length
         ? `Open questions (${flagged.length}, oldest first): ${flagged.slice(0, 10).map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
         : "No open questions: every record is fresh and complete.");
+    }
+    if (wantsMostOpenQuestions) {
+      const fewest = meaningful.some((t) => ["fewest", "least"].includes(t));
+      const counted = oldestFirst.map((r) => ({
+        label: r.label, count: r.flagged ? 1 : 0
+      }));
+      const target = fewest
+        ? Math.min(...counted.map((c) => c.count))
+        : Math.max(...counted.map((c) => c.count));
+      const tied = counted.filter((c) => c.count === target);
+      const noun = target === 1 ? "open question" : "open questions";
+      parts.push(tied.length === counted.length
+        ? `${fewest ? "Fewest" : "Most"} open questions: tie between all ${counted.length} clients (${target} ${noun} each).`
+        : `${fewest ? "Fewest" : "Most"} open questions: ${tied.map((c) => c.label).join("; ")} (${target} ${noun} each).`);
+    }
+    if (wantsCallFirst) {
+      const flagged = oldestFirst.filter((r) => r.flagged);
+      if (!flagged.length) {
+        parts.push("Call first: nobody, no record is flagged, so there is no stale-documentation queue.");
+      } else {
+        const headAge = flagged[0].ageDays;
+        const sameAge = flagged.filter((r) => r.ageDays === headAge);
+        parts.push(sameAge.length === flagged.length && flagged.length > 1
+          ? `Call first: ${flagged[0].label}, head of the flagged queue (${flagged.length} flagged, all last verified ${flagged[0].lastVerified}, ${headAge}d ago, so the queue order is by client ID, not age). Next in queue: ${flagged.slice(1, 4).map((r) => r.label).join("; ")}.`
+          : `Call first: ${describe(flagged[0])}, oldest of ${flagged.length} flagged records. Next in queue: ${flagged.slice(1, 4).map((r) => r.label).join("; ")}.`);
+      }
+    }
+    if (wantsVerifiedRoster) {
+      const newestFirstAsk = meaningful.includes("newest") &&
+        !meaningful.includes("oldest");
+      const roster = newestFirstAsk ? [...oldestFirst].reverse() : oldestFirst;
+      parts.push(`Clients by last verified date (${newestFirstAsk ? "newest" : "oldest"} first, ${roster.length}): ${roster.map((r) => r.lastVerified ? `${r.label} ${r.lastVerified} (${r.ageDays}d ago)` : `${r.label} (no verified date)`).join("; ")}.`);
     }
     for (const role of wantsClientCoverage) {
       const covered = new Set(edges.filter((e) => e?.type === role.type).map((e) => e.source));

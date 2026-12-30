@@ -5334,3 +5334,50 @@ test('47) ask combined-state count ranking, pool share and ordinal answer direct
   assert.match(ask('fresh clients per account manager?').answer,
     /Fresh clients per manager: Harpreet Gill 0 of 4 \(0%\); Lucia Fernandez 0 of 4 \(0%\)/);
 });
+
+test('48) ask not-verified window, call first, verified roster and most open questions answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Negated verified window names the outside-window roster;
+  // before, "been" fell out of the vocabulary and a decision
+  // record card answered. All 10 clients last verified
+  // 2026-11-24, 36 days before asOf, so all 10 are outside.
+  assert.match(ask('Which clients have not been verified in the last 30 days?').answer,
+    /Not verified in the last 30 days: 10 of 10 clients: CL-001 · Rossi Fabrication 2026-11-24 \(36d ago\);/);
+  assert.match(ask('Which clients have not been verified in the last 30 days?').answer,
+    /CL-010 · Johansson Property Management 2026-11-24 \(36d ago\)\./);
+  // Positive window form unchanged.
+  assert.match(ask('how many clients were verified in the last 30 days?').answer,
+    /Verified in the last 30 days: 0 of 10 clients\. 10 not verified in that window/);
+
+  // Call first names the head of the flagged queue and states
+  // the tie honestly: every flagged client shares one verified
+  // date, so queue order is by client ID, not age.
+  assert.match(ask('Who should I call first about stale documentation?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue \(10 flagged, all last verified 2026-11-24, 36d ago, so the queue order is by client ID, not age\)\./);
+
+  // Verified-date roster in oldest-first order; before, "date"
+  // fell out of the vocabulary and a decision record answered.
+  assert.match(ask('List clients by last verified date oldest first').answer,
+    /Clients by last verified date \(oldest first, 10\): CL-001 · Rossi Fabrication 2026-11-24 \(36d ago\); CL-002 · Alder Manufacturing/);
+
+  // Most/fewest open questions ranks clients by their own
+  // count (1 flagged question each, all tied); before, the
+  // who-has-most-clients manager ranking answered instead.
+  assert.match(ask('Which client has the most open questions?').answer,
+    /Most open questions: tie between all 10 clients \(1 open question each\)\./);
+  assert.doesNotMatch(ask('Which client has the most open questions?').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez/);
+  assert.match(ask('Which client has the fewest open questions?').answer,
+    /Fewest open questions: tie between all 10 clients \(1 open question each\)\./);
+
+  // Guards: manager ranking and stale list unchanged.
+  assert.match(ask('Which manager has the fewest clients?').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('stale clients').answer,
+    /Stale records \(10, oldest first\):/);
+});
