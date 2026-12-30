@@ -26,7 +26,7 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
-import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth } from "./msp-self-healing.mjs";
+import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken } from "./msp-self-healing.mjs";
 
 const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
 const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
@@ -1249,7 +1249,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(204, {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, x-msp-write-token",
         "Vary": "Origin"
       });
       return res.end();
@@ -1513,6 +1513,11 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify(out));
       });
     } else if (req.method === "PATCH") {
+      const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+      if (!authCheck.ok) {
+        res.writeHead(401, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 401, error: authCheck.error }));
+      }
       const MAX_BODY_BYTES = 16384;
       const chunks = []; let size = 0; let tooLarge = false;
       req.on("data", (c) => {
@@ -1566,6 +1571,11 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(out));
   } else if (path === "/api/msp/answer") {
     if (req.method !== "POST") { res.writeHead(405, { "Content-Type": "application/json", "Allow": "POST" }); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
+    const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+    if (!authCheck.ok) {
+      res.writeHead(401, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 401, error: authCheck.error }));
+    }
     const MAX_BODY_BYTES = 16384;
     const chunks = []; let size = 0; let tooLarge = false;
     req.on("data", (c) => {

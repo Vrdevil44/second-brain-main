@@ -101,7 +101,7 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
 | `POST /api/msp/answer` | `{ clientId, answer, questionId?, windowDays?, asOf? }` | `{ ok, status, clientId, before, after, remainingQuestions, logEntry }` | `400` empty/invalid, `404` unknown client, `413` >2000 chars or >16 KB body, `422` secret refused |
 | `GET /api/msp/changelog` | `?limit=50` (`1..200`) | `{ source, total, count, limit, entries[] }` (newest first) | `405` |
 | `GET /api/msp/records` | `?state=fresh\|stale\|missing-info&q=...&sort=oldest\|newest\|id&limit=50&offset=0&windowDays=30&asOf=YYYY-MM-DD` | `{ ok, status, source, windowDays, asOf, total, matched, count, limit, offset, sort, counts, records[] }` (`counts` reconciles 1:1 with `/api/msp/summary`) | `400` bad state/sort/limit/offset/q/date |
-| `GET /api/msp/health` | none | `{ ok, status, source, version, commit, datasetRecordCount, stateStatus, uptimeSeconds }` (no filesystem paths or secrets; `stateStatus`: `persisted` \| `seed-only` \| `corrupt-fallback`) | `405`, `503` |
+| `GET /api/msp/health` | none | `{ ok, status, source, version, commit, datasetRecordCount, stateStatus, writeAuth, uptimeSeconds }` (no filesystem paths, no secrets; `writeAuth`: `enabled` \| `disabled`) | `405`, `503` |
 | `GET /api/msp/records/:id` | `?windowDays=30&asOf=YYYY-MM-DD` | `{ ok, status, source, windowDays, asOf, record }` (`state`, `ageDays`, `openQuestionField`, `openQuestion`, `reasons`, editable field values) | `400` invalid params, `404` unknown id |
 | `PATCH /api/msp/records/:id` | JSON object with allow-listed fields only (`notes`, `lastVerified`, `complianceReviewed`, `migrationPlanConfirmed`, `status`) | `{ ok, status, source, clientId, patchedFields, before, after, record, logEntry }` (recomputes staleness, logs changelog, never mutates source files) | `400` empty/unknown field/wrong type/empty value/invalid date or enum, `404` unknown id, `413` `notes` >1000 chars or body >16 KB, `422` secret refused |
 
@@ -126,7 +126,12 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
 - Unknown id (`404`): `{ "ok": false, "status": 404, "error": "synthetic record not found: client-cl-999" }`
 - Secret refused (`422`): `{ "ok": false, "status": 422, "error": "privacy_refused", "field": "notes", "patterns": ["github-pat"] }`
 
-CORS on `/api/msp/*` allows `GET, POST, PATCH, OPTIONS` for local orb origins only (`http://127.0.0.1:4173`, `http://localhost:4173`, or `PORTAL_ORIGINS`).
+CORS on `/api/msp/*` allows `GET, POST, PATCH, OPTIONS` and headers `Content-Type, Authorization, x-msp-write-token` for local orb origins only (`http://127.0.0.1:4173`, `http://localhost:4173`, or `PORTAL_ORIGINS`).
+
+### Optional Write Token Guard (`MSP_WRITE_TOKEN`)
+- When `MSP_WRITE_TOKEN` is **unset** (default local dev), `GET /api/msp/health` reports `writeAuth: "disabled"` and write endpoints (`POST /api/msp/answer`, `PATCH /api/msp/records/:id`) work without a token header.
+- When `MSP_WRITE_TOKEN` is **set**, `GET /api/msp/health` reports `writeAuth: "enabled"` (never exposing the token) and both write endpoints require a matching `x-msp-write-token` header (timing-safe SHA-256 compare). Missing or wrong token returns `HTTP 401` `{ "ok": false, "status": 401, "error": "unauthorized_write" }` with zero state or changelog writes.
+- Both write endpoints enforce a `16 KB` HTTP body size cap (`HTTP 413` `payload_too_large`).
 
 ---
 

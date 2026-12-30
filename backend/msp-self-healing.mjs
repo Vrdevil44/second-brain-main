@@ -6,7 +6,25 @@
 // Hard rules: synthetic data only; never loads or touches portal/knowledge-base.json or real personal data.
 import fs from "node:fs";
 import path from "node:path";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { scanPrivacy } from "./ask-stub.mjs";
+
+export function isWriteAuthEnabled(token = process.env.MSP_WRITE_TOKEN) {
+  return typeof token === "string" && token.trim().length > 0;
+}
+
+export function verifyMspWriteToken(provided, expected = process.env.MSP_WRITE_TOKEN) {
+  if (!isWriteAuthEnabled(expected)) return { ok: true, enabled: false };
+  if (typeof provided !== "string" || !provided.trim()) {
+    return { ok: false, enabled: true, status: 401, error: "unauthorized_write" };
+  }
+  const a = createHash("sha256").update(provided.trim(), "utf8").digest();
+  const b = createHash("sha256").update(expected.trim(), "utf8").digest();
+  if (!timingSafeEqual(a, b)) {
+    return { ok: false, enabled: true, status: 401, error: "unauthorized_write" };
+  }
+  return { ok: true, enabled: true };
+}
 
 export const DEFAULT_WINDOW_DAYS = 30;
 export const MAX_ANSWER_LEN = 2000;
@@ -781,6 +799,7 @@ export function getSyntheticHealth({
   stateFile,
   version = null,
   commit = null,
+  writeAuth = isWriteAuthEnabled() ? "enabled" : "disabled",
   uptimeSeconds = Math.floor(process.uptime())
 }) {
   let stateStatus = "seed-only";
@@ -801,6 +820,7 @@ export function getSyntheticHealth({
     commit,
     datasetRecordCount,
     stateStatus,
+    writeAuth: writeAuth === "enabled" ? "enabled" : "disabled",
     uptimeSeconds: Math.max(0, Math.floor(Number(uptimeSeconds) || 0))
   };
 }
