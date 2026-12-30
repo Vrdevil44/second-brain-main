@@ -2,13 +2,14 @@ import type { QueueItem } from './summary';
 
 export interface Queue { render(items: QueueItem[], filtered?: boolean): void; toggle(): boolean; hide(): void; isOpen(): boolean; dispose(): void }
 
-const CSS = `.lb-queue{position:absolute;z-index:3;left:16px;top:64px;width:min(280px,calc(100% - 32px));max-height:calc(100% - 120px);overflow:auto;box-sizing:border-box;background:#070a13;border:1px solid #222a3e;border-radius:14px;padding:6px;font:15px system-ui,sans-serif;color:#c9d1e6;animation:lbin .2s ease-out}
+const CSS = `.lb-queue{position:absolute;z-index:3;left:16px;top:var(--lb-top,64px);width:min(280px,calc(100% - 32px));max-height:calc(100% - 120px);overflow:auto;box-sizing:border-box;background:#070a13;border:1px solid #222a3e;border-radius:14px;padding:6px;font:15px system-ui,sans-serif;color:#c9d1e6;animation:lbin .2s ease-out}
 .lb-queue[hidden]{display:none}.lb-queue ul{list-style:none;margin:0;padding:0}
 .lb-queue button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;border-radius:10px;padding:9px 10px;cursor:pointer}
 .lb-queue button:hover{background:#111628}.lb-queue :focus-visible{outline:2px solid #7fb0ff}
 .lb-queue .k{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lb-queue .a{font-size:13px;color:#ffb85a}
 .lb-queue li[data-state=missing] .a{color:#8fb0ff}.lb-queue .empty{padding:10px;color:#5fe0b8;display:flex;align-items:center;gap:8px}
-@keyframes lbin{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){.lb-queue{animation:none}}`;
+@keyframes lbin{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){.lb-queue{animation:none}}
+@media (max-width:560px){.lb-queue{left:8px;right:8px;width:auto;max-height:calc(100% - var(--lb-top,64px) - 8px)}}.lb-calm .lb-queue{animation:none}`;
 const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const CLOCK = 'M12 4a8 8 0 1 0 .1 0M12 7v5h4';
 const ASK = 'M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01M12 2a10 10 0 1 0 .1 0';

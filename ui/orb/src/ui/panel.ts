@@ -1,11 +1,13 @@
 import type { Answered, Fact, RecordDetail, RecordPatch, RecordStatus } from '../data/types';
 import { validatePatch } from '../data/validate';
+import { trapTab } from './a11y';
 
 export interface RecordApi {
   load(factId: number): Promise<RecordDetail | null>;
   save(factId: number, patch: RecordPatch): Promise<RecordDetail | null>;
 }
-export interface Panel { open(fact: Fact, question: string): void; close(): void; /** Lock the forms (data source changed) but keep what was typed on screen. */ freeze(message: string): void; dispose(): void }
+/** `opener` says where focus goes when the panel closes; by default it is whatever had focus when it opened. */
+export interface Panel { open(fact: Fact, question: string, opener?: () => HTMLElement | null): void; close(): void; /** Lock the forms (data source changed) but keep what was typed on screen. */ freeze(message: string): void; dispose(): void }
 
 const ICON = {
   close: 'M6 6l12 12M18 6L6 18',
@@ -39,7 +41,8 @@ const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:56px;width:min
 .lb-panel [data-edit][aria-pressed=true]{background:#18213a;border-color:#6ea8ff;color:#fff}
 .lb-panel :focus-visible{outline:2px solid #7fb0ff}.lb-panel .note{margin-top:10px;font-size:14px;line-height:1.6}
 .lb-panel .note div{color:#8d97b2}.lb-panel .note .after{color:#5fe0b8}
-@keyframes lbin{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){.lb-panel{animation:none}}`;
+@keyframes lbin{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){.lb-panel{animation:none}}.lb-calm .lb-panel{animation:none}
+@media (max-width:560px){.lb-panel{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:62%;overflow:auto}}`;
 
 const word = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const when = (d: number) => (d === 0 ? 'today' : `${d}d`);
@@ -75,6 +78,7 @@ export function createPanel(
   const input = $<HTMLInputElement>('input[name=a]'), note = $<HTMLElement>('.note'), editToggle = el.querySelector<HTMLButtonElement>('[data-edit]');
   const f = (n: string) => ed.elements.namedItem(n) as HTMLInputElement;
   const segs = [...el.querySelectorAll<HTMLButtonElement>('[data-status]')];
+  let returnTo: (() => HTMLElement | null) | null = null;
   let current: Fact | null = null, loaded: RecordDetail | null = null, editing = false, answered = false, frozen = false, status: RecordStatus | '' = '';
   const drafts = new Map<number, string>();   // typed answers survive Escape and stepping to another question
   const editDrafts = new Map<number, Draft>(); // so do half-made edits
@@ -98,9 +102,17 @@ export function createPanel(
   };
   const lock = (on: boolean) => { el.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, .go, [data-status]').forEach((c) => { c.disabled = on; }); };
 
-  const close = () => { if (current) stash(); el.hidden = true; current = null; loaded = null; editing = false; answered = false; frozen = false; onClose(); };
-  const open = (fact: Fact, question: string) => {
+  const close = () => {
+    if (current) stash();
+    const back = returnTo?.() ?? null; returnTo = null;
+    el.hidden = true; current = null; loaded = null; editing = false; answered = false; frozen = false; onClose();
+    // focus goes back to what opened the panel, so a keyboard user is not dropped at the top of the page
+    if (back && back.isConnected) back.focus();
+  };
+  const open = (fact: Fact, question: string, opener?: () => HTMLElement | null) => {
     stash();
+    if (el.hidden) { const prev = document.activeElement as HTMLElement | null; returnTo = opener ?? (() => (prev && prev !== document.body ? prev : null)); }
+    else if (opener) returnTo = opener; // stepping to another record keeps the original way back
     current = fact; loaded = null; editing = false; answered = false; frozen = false; lock(false);
     title.textContent = fact.key; paintState(fact.state, fact.daysSinceVerified, null);
     q.textContent = question; note.replaceChildren(); input.value = drafts.get(fact.id) ?? ''; showMode();
@@ -157,6 +169,7 @@ export function createPanel(
   });
 
   $<HTMLButtonElement>('[data-x]').addEventListener('click', close);
+  el.addEventListener('keydown', (e) => { trapTab(e, el); });
   const key = (e: KeyboardEvent) => { const tgt = (e.target as HTMLElement | null)?.dataset; if (tgt?.['search'] || tgt?.['token']) return; if (e.key === 'Escape' && !el.hidden) { e.preventDefault(); close(); } }; // capture: the panel closes first, the queue stays
   window.addEventListener('keydown', key, true);
   return {

@@ -105,7 +105,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
 .lb-mark b{position:absolute;left:23px;top:21px;font-weight:600;white-space:nowrap;text-shadow:0 0 4px #000}
 .lb-mark[data-state=missing]{width:18px;height:18px;margin:-9px 0 0 -9px;color:#bcd2ff}
 .lb-mark[data-state=missing] i{border:1px solid #8fb0ff;background:rgba(14,22,48,.92);box-shadow:none;font:600 12px/16px system-ui,sans-serif;font-style:normal;text-align:center}
-.lb-mark:hover i{background-color:rgba(255,184,90,.14)}
+.lb-mark:hover i{background-color:rgba(255,184,90,.14)}.lb-calm .lb-mark,.lb-calm .lb-mark i{transition:none;animation:none}
 .lb-mark:focus-visible{outline:none}.lb-mark:focus-visible i{outline:2px solid #7fb0ff;outline-offset:2px}`;
   const style = document.createElement('style'); style.textContent = STYLE; root.appendChild(style);
   const layer = document.createElement('div');

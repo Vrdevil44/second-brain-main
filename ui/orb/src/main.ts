@@ -4,6 +4,7 @@ import { MspAuth } from './data/msp';
 import { toGraph } from './data/graph';
 import type { BrainState, Fact, Health } from './data/types';
 import { createOrb } from './scene/orb';
+import { watchCalm } from './ui/a11y';
 import { createChanges } from './ui/changes';
 import { chipCounts, localMatch, visibleIds, type Chip } from './ui/filter';
 import { createKeys } from './ui/keys';
@@ -18,6 +19,8 @@ import { isAllClear, queueFromGraph, summarizeGraph, type QueueItem } from './ui
 async function boot() {
   const root = document.getElementById('app')!;
   root.style.position = 'relative';
+  watchCalm(root); // reduced motion: class on the page, the orb reads the same query itself
+  const narrow = window.matchMedia ? window.matchMedia('(max-width: 560px)') : null;
   const tokens = createTokenStore(); // session only: gone when the tab closes
   const src = createSource(() => tokens.get());
   let rejected = false, needed = false, lastHealth: Health | null = null;
@@ -53,14 +56,22 @@ async function boot() {
   const askToken = (e: unknown) => { if (e instanceof MspAuth) { rejected = e.rejected; needed = true; lock(); strip.focusLock(); } };
   // After any answer or save the strip, queue, orb and changes are rebuilt from a fresh read of the server.
   const reload = async () => { state = await src.loadState(); orb.setState(state); await recompute(); await loadChanges(); void health(); };
-  const pick = (f: Fact) => {
-    openId = f.id; lastIndex = items.findIndex((i) => i.factId === f.id);
-    orb.focus(f.id); orb.hold(true);
-    panel.open(f, state.asks.find((a) => a.factId === f.id)?.question ?? `Is ${f.key.toLowerCase()} still right?`);
+  // Where focus goes when the panel closes: the node that opened it, or the queue control. Looked up at close time, since nodes are rebuilt.
+  type Origin = 'marker' | 'queue' | 'keys';
+  const backTo = (id: number, origin: Origin): (() => HTMLElement | null) => () => {
+    const mark = origin === 'marker' ? document.querySelector<HTMLElement>(`.lb-mark[data-fact="${id}"]`) : null;
+    if (mark && mark.style.visibility !== 'hidden') return mark;
+    return strip.queueButton();
   };
-  const go = (id: number) => { const f = state.facts.find((x) => x.id === id); if (f) pick(f); };
+  const pick = (f: Fact, origin: Origin = 'marker') => {
+    openId = f.id; lastIndex = items.findIndex((i) => i.factId === f.id);
+    if (narrow?.matches) { queue.hide(); changes.hide(); } // on a small screen the panel takes the space
+    orb.focus(f.id); orb.hold(true);
+    panel.open(f, state.asks.find((a) => a.factId === f.id)?.question ?? `Is ${f.key.toLowerCase()} still right?`, backTo(f.id, origin));
+  };
+  const go = (id: number, origin: Origin = 'keys') => { const f = state.facts.find((x) => x.id === id); if (f) pick(f, origin); };
 
-  const queue = createQueue(root, (id) => { queue.hide(); go(id); }, () => paint());
+  const queue = createQueue(root, (id) => { queue.hide(); go(id, 'queue'); }, () => paint());
   const changes = createChanges(root, () => paint());
   const strip = createStrip(root, {
     onToken: (t) => { if (t === null) tokens.clear(); else if (!tokens.set(t)) return false; rejected = false; lock(); return true; },
@@ -83,7 +94,7 @@ async function boot() {
     load: (id) => src.getRecord(id),
     save: async (id, patch) => { try { const r = await src.patchRecord(id, patch); if (r) await reload(); return r; } catch (e) { askToken(e); throw e; } },
   });
-  const orb = createOrb(root, state, { onPick: pick });
+  const orb = createOrb(root, state, { onPick: (f) => pick(f, 'marker') });
   // The ids of one data source mean nothing to the other, so an open panel is locked (its text stays on screen) and the page reloads.
   src.onMode((m) => { strip.setMode(m); lock(); panel.freeze(m === 'mock' ? 'Backend offline. Showing sample data.' : 'Backend is back. Reopen the record.'); void reload(); });
   strip.setMode(src.mode); lock();

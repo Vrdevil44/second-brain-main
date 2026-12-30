@@ -1,5 +1,6 @@
 import type { Health } from '../data/types';
 import type { Chip } from './filter';
+import { summaryText } from './a11y';
 import { isAllClear, type Summary } from './summary';
 
 export type Mode = 'live' | 'mock';
@@ -16,7 +17,7 @@ export interface StripView {
 export type LockState = 'hidden' | 'none' | 'set' | 'needed' | 'rejected';
 export interface StripHandlers { /** A string saves the write token, null clears it. Returns false if the token was not accepted as a header value. */ onToken(token: string | null): boolean; onQueue(): void; onRetry(): void; onChanges(): void; onChip(c: Chip): void; onQuery(text: string): void }
 export interface Strip {
-  update(v: StripView): void; setMode(m: Mode): void; setHealth(h: Health): void; setLock(s: LockState): void; focusLock(): void;
+  /** The count chips' parent button for open questions: where focus returns after the panel closes. */ queueButton(): HTMLButtonElement; update(v: StripView): void; setMode(m: Mode): void; setHealth(h: Health): void; setLock(s: LockState): void; focusLock(): void;
   openSearch(): void; searchOpen(): boolean; query(): string; clearQuery(): void; clearFilter(): void; dispose(): void;
 }
 
@@ -51,7 +52,13 @@ export const healthLabel = (h: Health): string => {
 
 /** One slim icon-led strip: filter chips with counts, a proportion bar, queue, changes and search toggles, live/mock and health dots. */
 export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
-  const el = document.createElement('div');
+  const style = document.createElement('style');
+  style.textContent = `.lb-strip button:focus-visible,.lb-strip [role=img]:focus-visible{outline:2px solid #7fb0ff;outline-offset:2px}
+.lb-strip .lb-field:focus-within{border-color:#7fb0ff!important}
+.lb-calm .lb-strip *{transition:none!important;animation:none!important}
+@media (max-width:560px){.lb-strip{left:8px!important;max-width:calc(100% - 16px)!important}.lb-strip input{width:100%!important}}`;
+  root.appendChild(style);
+  const el = document.createElement('div'); el.className = 'lb-strip';
   el.style.cssText = 'position:absolute;left:16px;top:12px;z-index:2;display:flex;flex-direction:column;gap:6px;font:15px system-ui,sans-serif;color:#c9d1e6;width:max-content;max-width:calc(100% - 32px)';
   const row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap';
   const bar = document.createElement('div'); bar.setAttribute('aria-hidden', 'true'); bar.style.cssText = 'display:flex;height:3px;border-radius:2px;overflow:hidden;background:#151b2e';
@@ -68,31 +75,38 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
   const lockBtn = mk('Write token', ICON.unlock, () => toggleToken());
   row.append(counts, btn, hist, searchBtn, lockBtn, link, dot);
 
-  const sRow = document.createElement('div'); sRow.hidden = true; sRow.style.cssText = 'display:none;align-items:center;gap:6px;height:34px;padding:0 6px 0 10px;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;color:#8d97b2';
+  // one quiet sentence for screen readers (counts, filter, live or sample, health); only touched when its text changes
+  const live = document.createElement('div'); live.setAttribute('role', 'status'); live.setAttribute('aria-live', 'polite'); live.setAttribute('aria-atomic', 'true');
+  live.style.cssText = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0';
+  let cur: StripView | null = null, curMode: Mode = 'mock', curHealth: Health | null = null;
+  const announce = () => { if (!cur) return; const t = summaryText(cur.counts, cur.base, curMode, curHealth); if (live.textContent !== t) live.textContent = t; };
+  const fit = () => { root.style.setProperty('--lb-top', `${el.offsetHeight + 20}px`); }; // queue and changes open just under the strip, even when it wraps
+  const sRow = document.createElement('div'); sRow.className = 'lb-field'; sRow.hidden = true; sRow.style.cssText = 'display:none;align-items:center;gap:6px;height:34px;padding:0 6px 0 10px;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;color:#8d97b2';
   const input = document.createElement('input'); input.type = 'text'; input.dataset['search'] = '1'; input.setAttribute('aria-label', 'Search records'); input.placeholder = 'Search'; input.autocomplete = 'off';
   input.style.cssText = 'flex:1;min-width:0;width:180px;font:inherit;color:#c9d1e6;background:none;border:0;outline:none';
   const clear = document.createElement('button'); clear.type = 'button'; clear.title = 'Clear filter'; clear.setAttribute('aria-label', 'Clear filter'); clear.innerHTML = svg(ICON.close);
   clear.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;color:#8d97b2;background:none;border:0;border-radius:8px;cursor:pointer'; clear.hidden = true; clear.style.display = 'none';
   sRow.innerHTML = svg(ICON.search); sRow.append(input, clear);
   // write token field: password-style, one row, closes after saving so the token never stays in the page
-  const tRow = document.createElement('div'); tRow.hidden = true; tRow.style.cssText = 'display:none;align-items:center;gap:6px;height:34px;padding:0 6px 0 10px;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;color:#8d97b2';
+  const tRow = document.createElement('div'); tRow.className = 'lb-field'; tRow.hidden = true; tRow.style.cssText = 'display:none;align-items:center;gap:6px;height:34px;padding:0 6px 0 10px;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;color:#8d97b2';
   const tIn = document.createElement('input'); tIn.type = 'password'; tIn.dataset['token'] = '1'; tIn.setAttribute('aria-label', 'Write token'); tIn.autocomplete = 'off'; tIn.spellcheck = false; tIn.setAttribute('autocapitalize', 'off'); tIn.setAttribute('data-lpignore', 'true');
   tIn.style.cssText = 'flex:1;min-width:0;width:180px;font:inherit;color:#c9d1e6;background:none;border:0;outline:none';
   const tBtn = (label: string, icon: string, fn: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.innerHTML = svg(icon); b.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;color:#8d97b2;background:none;border:0;border-radius:8px;cursor:pointer'; b.addEventListener('click', fn); return b; };
   tRow.innerHTML = svg(ICON.lock);
-  el.append(row, sRow, tRow, bar); root.appendChild(el);
+  el.append(row, sRow, tRow, bar, live); root.appendChild(el);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(el);
 
   let view: StripView | null = null;
   const toggleSearch = (force?: boolean) => {
     const on = force ?? sRow.hidden;
-    sRow.hidden = !on; sRow.style.display = on ? 'flex' : 'none'; searchBtn.setAttribute('aria-pressed', String(on)); searchBtn.setAttribute('aria-expanded', String(on));
+    sRow.hidden = !on; sRow.style.display = on ? 'flex' : 'none'; fit(); searchBtn.setAttribute('aria-pressed', String(on)); searchBtn.setAttribute('aria-expanded', String(on));
     searchBtn.style.borderColor = on ? '#6ea8ff' : '#222a3e'; searchBtn.style.color = on ? '#fff' : '#aab3c9';
     if (on) input.focus(); else { input.blur(); }
   };
   let lockState: LockState = 'none';
   const toggleToken = (force?: boolean) => {
     const on = force ?? tRow.hidden;
-    tRow.hidden = !on; tRow.style.display = on ? 'flex' : 'none'; lockBtn.setAttribute('aria-expanded', String(on));
+    tRow.hidden = !on; tRow.style.display = on ? 'flex' : 'none'; fit(); lockBtn.setAttribute('aria-expanded', String(on));
     if (on) tIn.focus(); else { tIn.value = ''; tIn.blur(); }
   };
   const saveToken = () => {
@@ -128,7 +142,7 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
   clear.addEventListener('click', () => { clearFilter(); input.focus(); });
 
   const update = (v: StripView) => {
-    view = v; const { counts: c, base } = v, done = isAllClear(base);
+    view = v; cur = v; announce(); const { counts: c, base } = v, done = isAllClear(base);
     const pressed = (b: HTMLElement, on: boolean) => { b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-expanded', String(on)); b.style.background = on ? '#18213a' : 'none'; b.style.borderColor = on ? '#6ea8ff' : '#222a3e'; b.style.color = on ? '#fff' : '#aab3c9'; };
     pressed(hist, v.changesOpen); pressed(btn, v.queueOpen);
     const kinds = done ? (['fresh'] as const) : (['fresh', 'stale', 'missing', 'alarm'] as const).filter((k) => k !== 'alarm' || base.alarm > 0);
@@ -146,15 +160,17 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
     }));
     btn.innerHTML = svg(done ? ICON.fresh : ICON.queue); if (!done) btn.append(String(v.open));
     btn.setAttribute('aria-label', done ? 'Open questions: none, all clear' : `Open questions: ${v.open}`); btn.title = done ? 'All clear' : 'Open questions';
-    sync();
+    sync(); fit();
   };
   const setMode = (m: Mode) => {
+    curMode = m; announce();
     link.dataset['mode'] = m; link.innerHTML = svg(m === 'live' ? ICON.wifi : ICON.off);
     link.style.color = m === 'live' ? '#5fe0b8' : '#ffb85a'; link.style.cursor = m === 'live' ? 'default' : 'pointer';
     const t = m === 'live' ? 'Live: local backend' : 'Sample data: backend not reachable. Click to retry.';
     link.title = t; link.setAttribute('aria-label', t);
   };
   const setHealth = (hl: Health) => {
+    curHealth = hl; announce();
     dot.dataset['health'] = hl.kind; const label = healthLabel(hl);
     dot.title = label; dot.setAttribute('aria-label', label);
     const colour = hl.kind === 'ok' ? '#5fe0b8' : hl.kind === 'down' ? '#ff8080' : hl.kind === 'unavailable' ? '#8d97b2' : '#5d6682';
@@ -162,5 +178,5 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
     dot.append(d); if (hl.kind === 'ok' && hl.uptimeSeconds !== null) dot.append(uptime(hl.uptimeSeconds));
   };
   setMode('mock'); setHealth({ kind: 'mock', uptimeSeconds: null, records: null });
-  return { update, setMode, setHealth, setLock, focusLock: () => lockBtn.focus(), openSearch: () => toggleSearch(true), searchOpen: () => !sRow.hidden, query: () => input.value, clearQuery: () => { if (input.value === '') return; input.value = ''; sync(); h.onQuery(''); }, clearFilter, dispose() { el.remove(); } };
+  return { queueButton: () => btn, update, setMode, setHealth, setLock, focusLock: () => lockBtn.focus(), openSearch: () => toggleSearch(true), searchOpen: () => !sRow.hidden, query: () => input.value, clearQuery: () => { if (input.value === '') return; input.value = ''; sync(); h.onQuery(''); }, clearFilter, dispose() { el.remove(); style.remove(); } };
 }
