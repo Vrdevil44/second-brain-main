@@ -258,6 +258,7 @@ function matchScore(text, query) {
   const BLEND_ADDITIVE = 2;
   const HALO_SCALE = 3.2;   // halo radius = core radius * 3.2
   const HALO_OPACITY = 0.16;
+  const CORE_ATMOSPHERE = 0.3; // resting glow around the core, like a planet's atmosphere
   let glowTpl = null; // { Mesh, geo, matProto } — captured async, see init()
 
   function captureGlowTemplate() {
@@ -297,6 +298,7 @@ function matchScore(text, query) {
     { s: 2.2, k: 0.75 },
     { s: 3.4, k: 0.45 },
     { s: 5.2, k: 0.20 },
+    { s: 11, k: 0.14 }, // atmosphere: the context the core holds around every node
   ];
   function haloGroup() {
     // window.THREE is partially exposed by the 3d-force-graph UMD bundle
@@ -652,7 +654,7 @@ function matchScore(text, query) {
       if (!n._halo) continue;
       // Rest state: halo off. Only the selected node, struck nodes and fresh nodes earn a glow.
       const show = (S.selected === n.id) || isFresh(n.id) || strikeNodeLevel(n.id) > 0;
-      if (!show) { setHaloOpacity(n._halo, 0); continue; }
+      if (!show) { setHaloOpacity(n._halo, n.id === 'core' ? CORE_ATMOSPHERE + 0.03 * Math.sin(performance.now() / 900) : 0); continue; }
       const a = (n.status === 'superseded' || n.life ? 0.35 : 1) * focusOpacity(n.id, dim);
       const boost = focusHaloBoost(n.id);
       const fresh = isFresh(n.id) ? 1.9 : 1;
@@ -3022,6 +3024,7 @@ function matchScore(text, query) {
         n._liveKind = kind;
         setHaloColor(n._halo, kind && LIVE_COLORS[kind] ? LIVE_COLORS[kind] : haloColor(n));
       }
+      if (n.id === 'core') o = Math.max(o, CORE_ATMOSPHERE + 0.03 * Math.sin(performance.now() / 900)); // planet atmosphere, always on
       setHaloOpacity(n._halo, Math.min(0.6, o));
     }
   }
