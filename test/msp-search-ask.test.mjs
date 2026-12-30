@@ -1261,35 +1261,42 @@ test('6) ask person + exclusion lists the person\'s remaining clients exclusive,
   for (const [q, personClients, answer] of [
     ["show Lucia's clients except CL-001",
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [],
+        targetIds: [], targetTypes: [], targetNegated: false, notInTargetIds: [] },
       luciaMinus001],
     ['list clients managed by Lucia without CL-001',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [],
+        targetIds: [], targetTypes: [], targetNegated: false, notInTargetIds: [] },
       luciaMinus001],
     ["show Lucia's clients excluding CL-001 and CL-003",
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001', 'CL-003'],
-        clientIds: ['CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
+        clientIds: ['CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [],
+        targetIds: [], targetTypes: [], targetNegated: false, notInTargetIds: [] },
       luciaMinusRossi],
     ['Lucia ke aur clients kaun se hain CL-001 ke alawa?',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [],
+        targetIds: [], targetTypes: [], targetNegated: false, notInTargetIds: [] },
       luciaMinus001],
     ['Lucia ke clients dikhao CL-001 chhod ke',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [],
+        targetIds: [], targetTypes: [], targetNegated: false, notInTargetIds: [] },
       luciaMinus001],
     // Named exclusion: "Rossi" resolves to both Rossi clients,
     // deduped in excludedIds, neither listed as remaining.
     ['who else does Lucia manage besides Rossi?',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001', 'CL-003'],
-        clientIds: ['CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
+        clientIds: ['CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [],
+        targetIds: [], targetTypes: [], targetNegated: false, notInTargetIds: [] },
       luciaMinusRossi],
     // Tech-lead role: Yuki leads CL-001/002/006/008, so besides
     // CL-001 the remaining three answer, no manages segment.
     ['clients where Yuki Tanabe is tech lead besides CL-001',
       { personId: 'person-yuki-tanabe', excludedIds: ['CL-001'],
-        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null, unknownIds: [], notHeldIds: [] },
+        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null, unknownIds: [], notHeldIds: [],
+        targetIds: [], targetTypes: [], targetNegated: false, notInTargetIds: [] },
       /^Yuki Tanabe is tech lead for 3 other clients besides CL-001 · Rossi Fabrication: CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic; CL-008 · Juniper Machining\.$/]
   ]) {
     const excl = ask(q);
@@ -1320,6 +1327,10 @@ test('6) ask person + exclusion lists the person\'s remaining clients exclusive,
     excludedIds: [],
     unknownIds: [],
     notHeldIds: [],
+    targetIds: [],
+    targetTypes: [],
+    targetNegated: false,
+    notInTargetIds: [],
     clientIds: ['CL-001', 'CL-003', 'CL-005', 'CL-006'],
     state: null
   });
@@ -1521,7 +1532,11 @@ test('7) ask roster/unknown/not-held exclusions list the remaining clients exclu
     clientIds: ['CL-003', 'CL-005', 'CL-006'],
     state: null,
     unknownIds: [],
-    notHeldIds: []
+    notHeldIds: [],
+    targetIds: [],
+    targetTypes: [],
+    targetNegated: false,
+    notInTargetIds: []
   });
   assert.match(luciaMinus001.answer,
     /^Lucia Fernandez manages 3 other clients besides CL-001 · Rossi Fabrication: CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
@@ -1776,7 +1791,11 @@ test('8) ask target/sibling/roster-person exclusions list the remaining set excl
     clientIds: ['CL-003', 'CL-005', 'CL-006'],
     state: null,
     unknownIds: [],
-    notHeldIds: []
+    notHeldIds: [],
+    targetIds: [],
+    targetTypes: [],
+    targetNegated: false,
+    notInTargetIds: []
   });
   assert.match(luciaMinus001.answer,
     /^Lucia Fernandez manages 3 other clients besides CL-001 · Rossi Fabrication: CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
@@ -1802,4 +1821,138 @@ test('8) ask target/sibling/roster-person exclusions list the remaining set excl
   assert.match(compareGuard.answer, /^Comparing CL-001 vs CL-005:/);
   assertLabels(compareGuard.answer, ['CL-001', 'CL-005'], 'compare CL-001 vs CL-005');
   assert.doesNotMatch(compareGuard.answer, /CL-00[2-4]|CL-00[6-9]|CL-010/);
+});
+
+test('9) ask person + named target intersects person and target edges exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-person-target-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Verified from portal/graph.json edges: Lucia Fernandez MANAGED_BY
+  // is CL-001, CL-003, CL-005, CL-006; Seattle LOCATED_IN is CL-001
+  // alone; healthcare IN_INDUSTRY is CL-006 + CL-007 (CL-007 is Tom
+  // Becker's, not Lucia's); Yuki Tanabe TECH_LEAD is CL-001, CL-002,
+  // CL-006, CL-008 and ARCH-02 RUNS_STACK is CL-001, CL-002, CL-006.
+  // Baseline is 0 fresh / 10 stale. The answer is the intersection,
+  // then exclusion, then state -- never the full person list.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-008': 'CL-008 · Juniper Machining'
+  };
+  const lucia = 'person-lucia-fernandez';
+  const seattle = { targetIds: ['place-seattle-wa'], targetTypes: ['LOCATED_IN'] };
+  for (const c of [
+    { q: "which of Lucia's clients are in Seattle?", personId: lucia, ...seattle,
+      targetNegated: false, clientIds: ['CL-001'], excludedIds: [],
+      notInTargetIds: [], state: null,
+      match: [/Lucia Fernandez/, /Seattle, WA/], absent: /CL-00[2-9]|CL-010/ },
+    // Excluding the intersection's only client: honest none, the
+    // other Lucia clients must not come back as the answer.
+    { q: "Lucia's clients in Seattle except CL-001", personId: lucia, ...seattle,
+      targetNegated: false, clientIds: [], excludedIds: ['CL-001'],
+      notInTargetIds: [], state: null,
+      match: [/Seattle, WA/, /CL-001/, /\bnone\b/i], absent: /CL-00[2-9]|CL-010/ },
+    { q: 'Lucia ke Seattle wale clients CL-001 ke alawa', personId: lucia, ...seattle,
+      targetNegated: false, clientIds: [], excludedIds: ['CL-001'],
+      notInTargetIds: [], state: null,
+      match: [/Seattle, WA/, /CL-001/, /\bnone\b/i], absent: /CL-00[2-9]|CL-010/ },
+    // CL-003 is Lucia's but outside the healthcare intersection, so
+    // nothing is excluded from it and the answer says so; CL-007 is
+    // healthcare but not Lucia's and never appears.
+    { q: 'which clients does Lucia manage in healthcare except CL-003?',
+      personId: lucia, targetIds: ['topic-ind-healthcare-and-dental'],
+      targetTypes: ['IN_INDUSTRY'], targetNegated: false,
+      clientIds: ['CL-006'], excludedIds: [], notInTargetIds: ['CL-003'],
+      state: null,
+      match: [/healthcare/i, /CL-003/, /not among|nothing was excluded/i],
+      absent: /CL-001|CL-002|CL-004|CL-005|CL-007|CL-008|CL-009|CL-010/ },
+    // Negation complements inside the person scope only (3, not 9).
+    { q: "Lucia's clients not in Seattle", personId: lucia, ...seattle,
+      targetNegated: true, clientIds: ['CL-003', 'CL-005', 'CL-006'],
+      excludedIds: [], notInTargetIds: [], state: null,
+      match: [/not in Seattle/i],
+      absent: /CL-001|CL-002|CL-004|CL-007|CL-008|CL-009|CL-010/ },
+    // Tech-lead role + stack target: CL-008 is Yuki's but runs
+    // ARCH-03, so it drops out; no manages segment.
+    { q: 'which clients is Yuki Tanabe tech lead for running ARCH-02?',
+      personId: 'person-yuki-tanabe', targetIds: ['pattern-arch-02'],
+      targetTypes: ['RUNS_STACK'], targetNegated: false,
+      clientIds: ['CL-001', 'CL-002', 'CL-006'], excludedIds: [],
+      notInTargetIds: [], state: null,
+      match: [/Yuki Tanabe is tech lead/, /ARCH-02/],
+      absent: /CL-00[3-5]|CL-00[7-9]|CL-010|manages/ },
+    // State composes after the intersection (baseline 10 stale).
+    { q: "which of Lucia's stale clients are in Seattle?", personId: lucia,
+      ...seattle, targetNegated: false, clientIds: ['CL-001'],
+      excludedIds: [], notInTargetIds: [], state: 'stale',
+      match: [/stale/i, /Seattle, WA/], absent: /CL-00[2-9]|CL-010/ },
+    { q: "which of Lucia's fresh clients are in Seattle?", personId: lucia,
+      ...seattle, targetNegated: false, clientIds: [], excludedIds: [],
+      notInTargetIds: [], state: 'fresh',
+      match: [/fresh/i, /\bnone\b/i], absent: /CL-0\d\d/ }
+  ]) {
+    const scoped = ask(c.q);
+    assert.equal(scoped.aggregate, null, c.q);
+    assert.equal(scoped.matchedCount, 0, c.q);
+    assert.deepEqual(scoped.matches, [], c.q);
+    assert.equal(scoped.compare, null, c.q);
+    assert.equal(scoped.siblingClients, null, c.q);
+    assert.equal(scoped.rosterExclusion, null, c.q);
+    assert.equal(scoped.targetFilter, null, c.q);
+    assert.equal(scoped.clientRelation, null, c.q);
+    assert.equal(scoped.connections, null, c.q);
+    assert.equal(scoped.termFilter, null, c.q);
+    assert.equal(scoped.personClients.personId, c.personId, c.q);
+    assert.deepEqual(scoped.personClients.targetIds, c.targetIds, c.q);
+    assert.deepEqual(scoped.personClients.targetTypes, c.targetTypes, c.q);
+    assert.equal(scoped.personClients.targetNegated, c.targetNegated, c.q);
+    assert.deepEqual(scoped.personClients.clientIds, c.clientIds, c.q);
+    assert.deepEqual(scoped.personClients.excludedIds, c.excludedIds, c.q);
+    assert.deepEqual(scoped.personClients.notInTargetIds, c.notInTargetIds, c.q);
+    assert.deepEqual(scoped.personClients.unknownIds, [], c.q);
+    assert.equal(scoped.personClients.state, c.state, c.q);
+    for (const id of c.clientIds) {
+      assert.ok(scoped.answer.includes(labels[id]), `${c.q}: missing ${labels[id]}`);
+    }
+    for (const pattern of c.match) assert.match(scoped.answer, pattern, c.q);
+    assert.doesNotMatch(scoped.answer, c.absent, c.q);
+    assert.doesNotMatch(scoped.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+
+  // Guards unchanged: the plain Lucia list carries no target, and
+  // the named-client relation answer keeps both Rossi clients.
+  const luciaPlain = ask("show Lucia's clients");
+  assert.equal(luciaPlain.aggregate, null);
+  assert.equal(luciaPlain.matchedCount, 0);
+  assert.deepEqual(luciaPlain.personClients, {
+    personId: 'person-lucia-fernandez',
+    excludedIds: [],
+    unknownIds: [],
+    notHeldIds: [],
+    targetIds: [],
+    targetTypes: [],
+    targetNegated: false,
+    notInTargetIds: [],
+    clientIds: ['CL-001', 'CL-003', 'CL-005', 'CL-006'],
+    state: null
+  });
+  assert.match(luciaPlain.answer,
+    /^Lucia Fernandez manages 4 clients: CL-001 · Rossi Fabrication; CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+
+  const rossiManager = ask('who manages Rossi?');
+  assert.equal(rossiManager.aggregate, null);
+  assert.equal(rossiManager.matchedCount, 2);
+  assert.equal(rossiManager.personClients, null);
+  assert.deepEqual(rossiManager.clientRelation,
+    { clientIds: ['CL-001', 'CL-003'], types: ['MANAGED_BY'] });
+  assert.match(rossiManager.answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\. CL-003 · Rossi Foundation is managed by Lucia Fernandez\.$/);
+  assert.doesNotMatch(rossiManager.answer, /CL-005|CL-006/);
 });

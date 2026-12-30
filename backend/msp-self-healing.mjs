@@ -2434,6 +2434,39 @@ function resolveExcludedPerson(nodes, edges, sideTokens) {
   };
 }
 
+// Named edge targets a client list can be filtered by: a place, an
+// industry, a compliance standard, or a stack pattern, matched by a
+// distinctive label token ("Seattle", "healthcare", "PCI", "ARCH-08").
+// Shared by the person-scoped and plain target-filter asks so both
+// read the same targets off the same edges.
+const TARGET_REL_PHRASE = {
+  LOCATED_IN: "in",
+  IN_INDUSTRY: "in",
+  SUBJECT_TO: "subject to",
+  RUNS_STACK: "running"
+};
+function matchClientTargets(nodes, edges, tokens) {
+  const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+  const GENERIC = new Set([
+    "decision", "record", "standard", "privacy", "law", "card",
+    "payments", "security", "requirements", "and", "wa", "ab", "or", "bc"
+  ]);
+  const clientEdges = edges.filter((e) =>
+    TARGET_REL_PHRASE[e?.type] && typeof e?.source === "string" && e.source.startsWith("client-"));
+  const matchedTargets = [];
+  for (const targetId of [...new Set(clientEdges.map((e) => e.target))]) {
+    const label = labelById.get(targetId) || String(targetId);
+    const labelTokens = label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+      .flatMap((t) => (t.startsWith("dr-") ? [t, t.slice(3)] : [t]))
+      .filter((t) => t.length >= 3 && !GENERIC.has(t));
+    if (labelTokens.some((t) => tokens.includes(t))) {
+      const type = clientEdges.find((e) => e.target === targetId).type;
+      matchedTargets.push({ id: targetId, label, type });
+    }
+  }
+  return matchedTargets;
+}
+
 // Person-scoped client asks ("show Lucia's clients", "clients managed by
 // Lucia Fernandez", "which clients does Lucia manage?", "clients where
 // Yuki Tanabe is tech lead") want that person's clients by role, from the
@@ -2454,6 +2487,16 @@ function resolveExcludedPerson(nodes, edges, sideTokens) {
 // two-ID compare), so the one client asked to leave out was the only
 // one named. Excluded clients resolve by explicit ID or by name (a
 // shared name excludes every match, Rossi = CL-001 + CL-003).
+// Person + target asks ("which of Lucia's clients are in Seattle?",
+// "Lucia's clients in healthcare except CL-003", "Lucia's clients not
+// in Seattle", Hinglish "Lucia ke Seattle wale clients CL-001 ke
+// alawa") want the person's list INTERSECTED with the named place /
+// industry / compliance / stack target. Before this the person path
+// won outright and the target was ignored: Lucia-in-Seattle listed
+// all 4 of her clients, and the Seattle-minus-CL-001 form listed the
+// other 3 as if Seattle had never been named. The intersection
+// composes with exclusion and state; "not/outside/except <target>"
+// is the complement within the person's own list.
 function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
@@ -2486,6 +2529,29 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   let managed = clientsFor("MANAGED_BY");
   let techLead = clientsFor("TECH_LEAD");
   const label = String(person.label || person.id);
+  // Target intersection: a named place/industry/compliance/stack
+  // filters the person's own list; negation ("not in Seattle",
+  // "except Seattle") is the complement inside that list, never the
+  // whole roster.
+  const matchedTargets = matchClientTargets(nodes, edges, tokens);
+  const side = exclusion ? exclusionSideTokens(tokens, cleanQ) : [];
+  const targetLabelTokens = matchedTargets.flatMap((t) =>
+    t.label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean));
+  const negated = matchedTargets.length > 0
+    && (has("not", "outside")
+      || (exclusion && !explicitIds.length
+        && side.some((t) => targetLabelTokens.includes(t))));
+  const targetPhrase = matchedTargets.length
+    ? `${negated ? "not " : ""}${matchedTargets
+      .map((t) => `${TARGET_REL_PHRASE[t.type]} ${t.label}`).join(" and ")}`
+    : "";
+  if (matchedTargets.length) {
+    const inTarget = (c) => matchedTargets.every((t) =>
+      edges.some((e) => e?.type === t.type && e?.source === c.id && e?.target === t.id));
+    const keep = (c) => (negated ? !inTarget(c) : inTarget(c));
+    managed = managed.filter(keep);
+    techLead = techLead.filter(keep);
+  }
   let excluded = [];
   let unknownIds = [];
   let notHeld = [];
@@ -2494,7 +2560,9 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (exclusion) {
     excluded = resolveExcludedClients(nodes, tokens, explicitIds);
     unknownIds = findUnknownExclusions(nodes, tokens, explicitIds, excluded);
-    if (!excluded.length && !unknownIds.length) return null;
+    // "Except <target>" with no client named is target negation
+    // (handled above), not a failed client exclusion.
+    if (!excluded.length && !unknownIds.length && !negated) return null;
     // An excluded client this person does not hold excludes nothing:
     // "Lucia's clients except CL-002" must not claim "4 other clients
     // besides CL-002" when CL-002 was never hers to leave out.
@@ -2533,7 +2601,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   };
   const describe = (clients, verb, before) => {
     const besidesPart = besidesFor(before);
-    const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${besidesPart}`;
+    const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${targetPhrase ? ` ${targetPhrase}` : ""}${besidesPart}`;
     if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.`;
     const filtered = inState(clients);
     if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}.`;
@@ -2545,40 +2613,57 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   }
   if (notHeld.length) {
     const nothingExcluded = !excluded.some((c) => !notHeld.includes(c));
-    parts.push(`${notHeld.map((c) => c.label).join(" and ")} ${notHeld.length === 1 ? "is" : "are"} not among ${label}'s clients${nothingExcluded && !unknownIds.length ? ", so nothing was excluded" : ""}.`);
+    parts.push(`${notHeld.map((c) => c.label).join(" and ")} ${notHeld.length === 1 ? "is" : "are"} not among ${label}'s clients${targetPhrase ? ` ${targetPhrase}` : ""}${nothingExcluded && !unknownIds.length ? ", so nothing was excluded" : ""}.`);
   }
   const shownIds = new Set();
-  if (wantsManaged || !wantsTechLead) {
+  const managedWanted = wantsManaged || !wantsTechLead;
+  const techLeadWanted = wantsTechLead || !wantsManaged;
+  const anyShown = (managedWanted && managed.length > 0)
+    || (techLeadWanted && techLead.length > 0);
+  const targetPart = targetPhrase ? ` ${targetPhrase}` : "";
+  if (managedWanted) {
     if (managed.length) {
       parts.push(describe(managed, "manages", managedBefore));
-      for (const c of managed) shownIds.add(String(c.label).split(" ")[0]);
-    } else if (wantsManaged) {
+      for (const c of inState(managed)) shownIds.add(String(c.label).split(" ")[0]);
+    } else if (wantsManaged || (matchedTargets.length && !anyShown)) {
       const besidesPart = besidesFor(managedBefore);
       parts.push(besidesPart
-        ? `${label} manages no other clients${besidesPart}.`
-        : `${label} manages no clients.`);
+        ? `${label} manages no other clients${targetPart}${besidesPart}: none.`
+        : `${label} manages no clients${targetPart}: none.`);
     }
   }
-  if (wantsTechLead || !wantsManaged) {
+  if (techLeadWanted) {
     if (techLead.length) {
       parts.push(describe(techLead, "is tech lead for", techLeadBefore));
-      for (const c of techLead) shownIds.add(String(c.label).split(" ")[0]);
-    } else if (wantsTechLead) {
+      for (const c of inState(techLead)) shownIds.add(String(c.label).split(" ")[0]);
+    } else if (wantsTechLead || (matchedTargets.length && !anyShown && !managedWanted)) {
       const besidesPart = besidesFor(techLeadBefore);
       parts.push(besidesPart
-        ? `${label} is not tech lead for any other client${besidesPart}.`
-        : `${label} is not tech lead for any client.`);
+        ? `${label} is not tech lead for any other client${targetPart}${besidesPart}: none.`
+        : `${label} is not tech lead for any client${targetPart}: none.`);
     }
   }
   if (!parts.length) {
     parts.push(`${label} is not recorded as manager or tech lead for any client.`);
   }
+  const heldExcluded = excluded.filter((c) =>
+    (managedWanted && managedBefore.some((b) => b.id === c.id))
+    || (techLeadWanted && techLeadBefore.some((b) => b.id === c.id)));
   return {
     personId: person.id,
     state,
-    excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
+    // excludedIds is only what actually left the (target-scoped)
+    // list; a named client outside it lands in notHeldIds /
+    // notInTargetIds with the honest note above.
+    excludedIds: heldExcluded.map((c) => String(c.label).split(" ")[0]),
     unknownIds,
     notHeldIds: notHeld.map((c) => String(c.label).split(" ")[0]),
+    targetIds: matchedTargets.map((t) => t.id),
+    targetTypes: [...new Set(matchedTargets.map((t) => t.type))],
+    targetNegated: negated,
+    notInTargetIds: matchedTargets.length
+      ? notHeld.map((c) => String(c.label).split(" ")[0])
+      : [],
     clientIds: [...shownIds].sort(),
     text: parts.join(" ")
   };
@@ -2741,30 +2826,10 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
-  const REL_PHRASE = {
-    LOCATED_IN: "in",
-    IN_INDUSTRY: "in",
-    SUBJECT_TO: "subject to",
-    RUNS_STACK: "running"
-  };
-  const GENERIC = new Set([
-    "decision", "record", "standard", "privacy", "law", "card",
-    "payments", "security", "requirements", "and", "wa", "ab", "or", "bc"
-  ]);
+  const REL_PHRASE = TARGET_REL_PHRASE;
   const clientEdges = edges.filter((e) =>
     REL_PHRASE[e?.type] && typeof e?.source === "string" && e.source.startsWith("client-"));
-  const targetIds = [...new Set(clientEdges.map((e) => e.target))];
-  const matchedTargets = [];
-  for (const targetId of targetIds) {
-    const label = labelById.get(targetId) || String(targetId);
-    const labelTokens = label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
-      .flatMap((t) => (t.startsWith("dr-") ? [t, t.slice(3)] : [t]))
-      .filter((t) => t.length >= 3 && !GENERIC.has(t));
-    if (labelTokens.some((t) => tokens.includes(t))) {
-      const type = clientEdges.find((e) => e.target === targetId).type;
-      matchedTargets.push({ id: targetId, label, type });
-    }
-  }
+  const matchedTargets = matchClientTargets(nodes, edges, tokens);
   if (!matchedTargets.length) return null;
   const allClientIds = [...new Set(clientEdges.map((e) => e.source))];
   let clientIds = allClientIds.filter((clientId) =>
@@ -3494,6 +3559,10 @@ export function askSyntheticRecords({
         excludedIds: personClients.excludedIds,
         unknownIds: personClients.unknownIds,
         notHeldIds: personClients.notHeldIds,
+        targetIds: personClients.targetIds,
+        targetTypes: personClients.targetTypes,
+        targetNegated: personClients.targetNegated,
+        notInTargetIds: personClients.notInTargetIds,
         clientIds: personClients.clientIds,
         state: personClients.state
       }
