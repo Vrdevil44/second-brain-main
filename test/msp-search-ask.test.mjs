@@ -3376,3 +3376,194 @@ test('20) ask target OR unions, except two targets complements the union', (t) =
   assert.deepEqual(minusOne.targetFilter.excludedIds, ['CL-001']);
   assert.match(minusOne.answer, /besides CL-001 · Rossi Fabrication \(1 of 2\)/);
 });
+
+test('21) ask percentage denominator is the scoped remainder: roster-except, sibling and compare shares', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-pct-scope-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline (asOf 2026-12-29, 30d window, QA-derived from
+  // graph.json): all 10 stale (35d since 2026-11-24), 0 fresh;
+  // missing-info CL-001, CL-002, CL-003, CL-005, CL-008, CL-009,
+  // CL-010 (no compliance fact, CL-009 via legacy ARCH-08);
+  // complete CL-004, CL-006, CL-007. Lucia manages
+  // CL-001/003/005/006, Yuki tech-leads CL-001/002/006/008.
+  // A percentage ask divides by the list it is scoped to AFTER
+  // any exclusion, never by that list minus the asked state:
+  // "except incomplete ones are stale" is 3 of the 3 remaining,
+  // and "except stale ones are complete" has no denominator at
+  // all (honest none, no percentage), not 0% or 100%.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const completeIds = ['CL-004', 'CL-006', 'CL-007'];
+  const incompleteIds = ['CL-001', 'CL-002', 'CL-003', 'CL-005',
+    'CL-008', 'CL-009', 'CL-010'];
+
+  const assertListed = (r, clientIds, q) => {
+    assert.equal(r.ok, true, q);
+    assert.equal(r.matchedCount, 0, q);
+    for (const id of clientIds) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${q}: missing ${labels[id]}`);
+    }
+    for (const id of allIds.filter((id) => !clientIds.includes(id))) {
+      assert.ok(!r.answer.includes(labels[id]),
+        `${q}: ${labels[id]} must not be listed`);
+    }
+    if (clientIds.length === 0) assert.match(r.answer, /\bnone\b/i, q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  };
+  // Share phrasing is free ("100% (3 of 3)", "3 stale (100% of 3)",
+  // "100% of the 3 remaining"); the percent and both counts are not.
+  const assertShare = (r, pct, num, den, q) => {
+    const p = String(pct).replace('.', '\\.');
+    assert.match(r.answer, new RegExp(`${p}%`), q);
+    assert.match(r.answer,
+      new RegExp(`\\b${num} of ${den}\\b|${p}% of (the )?${den}\\b`), q);
+  };
+
+  // Roster remainder: excluded state leaves first, asked state
+  // is measured inside what remains.
+  for (const c of [
+    { q: 'what percentage of clients except incomplete ones are stale?',
+      clientIds: completeIds, excludedIds: incompleteIds,
+      excludedState: 'missing-info', state: 'stale',
+      pct: 100, num: 3, den: 3 },
+    { q: 'what percentage of clients except stale ones are complete?',
+      clientIds: [], excludedIds: allIds,
+      excludedState: 'stale', state: 'complete', pct: null },
+    { q: 'what percentage of clients except complete ones are stale?',
+      clientIds: incompleteIds, excludedIds: completeIds,
+      excludedState: 'complete', state: 'stale',
+      pct: 100, num: 7, den: 7 },
+    { q: 'what percentage of clients except missing info ones are complete?',
+      clientIds: completeIds, excludedIds: incompleteIds,
+      excludedState: 'missing-info', state: 'complete',
+      pct: 100, num: 3, den: 3 },
+    { q: 'what percentage of clients except incomplete ones are complete?',
+      clientIds: completeIds, excludedIds: incompleteIds,
+      excludedState: 'missing-info', state: 'complete',
+      pct: 100, num: 3, den: 3 },
+    { q: 'what percentage of clients except complete ones are missing info?',
+      clientIds: incompleteIds, excludedIds: completeIds,
+      excludedState: 'complete', state: 'missing-info',
+      pct: 100, num: 7, den: 7 },
+    // Excluding an empty group leaves the whole roster as the
+    // denominator; excluding everyone leaves none.
+    { q: 'what percentage of clients except fresh ones are stale?',
+      clientIds: allIds, excludedIds: [],
+      excludedState: 'fresh', state: 'stale',
+      pct: 100, num: 10, den: 10 },
+    { q: 'what percentage of clients except stale ones are stale?',
+      clientIds: [], excludedIds: allIds,
+      excludedState: 'stale', state: 'stale', pct: null },
+    // Hinglish: adhure = incomplete, alawa = except,
+    // baaki = remaining, pratishat = percentage.
+    { q: 'adhure walon ke alawa baaki clients ka kitna pratishat stale hai?',
+      clientIds: completeIds, excludedIds: incompleteIds,
+      excludedState: 'missing-info', state: 'stale',
+      pct: 100, num: 3, den: 3 }
+  ]) {
+    const r = ask(c.q);
+    assert.deepEqual(r.rosterExclusion.clientIds, c.clientIds, c.q);
+    assert.deepEqual(r.rosterExclusion.excludedIds, c.excludedIds, c.q);
+    assert.equal(r.rosterExclusion.excludedState, c.excludedState, c.q);
+    assert.equal(r.rosterExclusion.state, c.state, c.q);
+    if (c.pct === null) {
+      // No denominator: no percentage figure may be invented.
+      assert.doesNotMatch(r.answer, /\d+(\.\d+)?%/, c.q);
+    } else {
+      assertShare(r, c.pct, c.num, c.den, c.q);
+    }
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // Sibling share: denominator is the sibling set (anchor not
+  // counted), numerator the siblings in the asked state. Only
+  // the numerator siblings are listed; the anchor is named in
+  // the subject, so assertListed does not apply here.
+  for (const c of [
+    { q: 'what percentage of clients who share a manager with CL-001 are stale?',
+      types: ['MANAGED_BY'], listed: ['CL-003', 'CL-005', 'CL-006'],
+      state: 'stale', pct: 100, num: 3, den: 3 },
+    { q: 'what percentage of clients who share a manager with CL-001 are complete?',
+      types: ['MANAGED_BY'], listed: ['CL-006'],
+      state: 'complete', pct: 33.3, num: 1, den: 3 },
+    { q: 'what percentage of clients who share a tech lead with CL-001 are stale?',
+      types: ['TECH_LEAD'], listed: ['CL-002', 'CL-006', 'CL-008'],
+      state: 'stale', pct: 100, num: 3, den: 3 },
+    { q: 'what percentage of clients who share a tech lead with CL-001 are complete?',
+      types: ['TECH_LEAD'], listed: ['CL-006'],
+      state: 'complete', pct: 33.3, num: 1, den: 3 },
+    { q: 'what percentage of clients who share a tech lead with CL-001 are missing info?',
+      types: ['TECH_LEAD'], listed: ['CL-002', 'CL-008'],
+      state: 'missing-info', pct: 66.7, num: 2, den: 3 },
+    { q: 'what percentage of clients who share a manager with CL-001 are missing info?',
+      types: ['MANAGED_BY'], listed: ['CL-003', 'CL-005'],
+      state: 'missing-info', pct: 66.7, num: 2, den: 3 }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.deepEqual(r.siblingClients.anchorIds, ['CL-001'], c.q);
+    assert.deepEqual(r.siblingClients.types, c.types, c.q);
+    assert.deepEqual(r.siblingClients.clientIds, c.listed, c.q);
+    assert.equal(r.siblingClients.state, c.state, c.q);
+    assertShare(r, c.pct, c.num, c.den, c.q);
+    for (const id of c.listed) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${c.q}: missing ${labels[id]}`);
+    }
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+
+  // Compare share: the percentage is over the compared pair and
+  // the side-by-side detail stays -- a 0% or 50% share must not
+  // filter the compare down to the numerator subset. The share
+  // leads, then the Comparing detail follows whole.
+  for (const c of [
+    { q: 'what percentage of CL-001 and CL-002 are stale?',
+      clientIds: ['CL-001', 'CL-002'], pct: 100, num: 2, den: 2 },
+    { q: 'what percentage of CL-001 and CL-002 are complete?',
+      clientIds: ['CL-001', 'CL-002'], pct: 0, num: 0, den: 2 },
+    { q: 'what percentage of CL-001 and CL-006 are complete?',
+      clientIds: ['CL-001', 'CL-006'], pct: 50, num: 1, den: 2 },
+    { q: 'what percentage of CL-001 and CL-006 are missing info?',
+      clientIds: ['CL-001', 'CL-006'], pct: 50, num: 1, den: 2 },
+    { q: 'CL-001 aur CL-002 ka kitna pratishat stale hai?',
+      clientIds: ['CL-001', 'CL-002'], pct: 100, num: 2, den: 2 }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    assert.equal(r.matchedCount, 2, c.q);
+    assert.deepEqual(r.compare.clientIds, c.clientIds, c.q);
+    assert.deepEqual(
+      [r.compare.percentage.count, r.compare.percentage.total],
+      [c.num, c.den], c.q);
+    assert.match(r.answer,
+      new RegExp(`Comparing ${c.clientIds.join(' vs ')}`), c.q);
+    for (const id of c.clientIds) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${c.q}: missing ${labels[id]}`);
+    }
+    assert.match(r.answer, /manager:/, c.q);
+    assertShare(r, c.pct, c.num, c.den, c.q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+});

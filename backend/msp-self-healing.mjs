@@ -2544,7 +2544,34 @@ const STATE_GROUP_STEM = {
   "needs-verification": "needing verification",
   "not-needs-verification": "not needing verification"
 };
+// Predicate boundary on the exclusion side: "clients except
+// incomplete ones are stale" / "what percentage of clients except
+// stale ones are complete?" -- the state before "ones are" names
+// the excluded group, the state after it qualifies what REMAINS.
+// Reading both as the group excluded the intersection and listed
+// the opposite set. "except those that are stale" has no state
+// before the boundary word, so it stays a plain group description;
+// "except stale ones that are complete" (that-form) also stays an
+// intersection description, not a predicate.
+const STATE_WORDS = ["stale", "fresh", "missing", "incomplete",
+  "complete", "unverified", "verification"];
+function exclusionPredicateAt(sideTokens) {
+  for (let i = 0; i < sideTokens.length - 1; i += 1) {
+    const t = sideTokens[i];
+    if (!["are", "is"].includes(sideTokens[i + 1])) continue;
+    const after = sideTokens.slice(i + 2);
+    if (!after.some((w) => STATE_WORDS.includes(w))) continue;
+    if (["ones", "one", "clients", "client"].includes(t)
+      && sideTokens.slice(0, i).some((w) => STATE_WORDS.includes(w))) {
+      return i + 1;
+    }
+    if (STATE_WORDS.includes(t)) return i + 1;
+  }
+  return -1;
+}
 function detectStateGroup(sideTokens) {
+  const predicateAt = exclusionPredicateAt(sideTokens);
+  if (predicateAt >= 0) sideTokens = sideTokens.slice(0, predicateAt);
   const has = (...words) => words.some((w) => sideTokens.includes(w));
   // A state word AFTER a named client on the exclusion side is a
   // qualifier on what remains ("clients except CL-001 are stale",
@@ -2708,8 +2735,16 @@ function qualifierTokensFor(tokens, cleanQ) {
       && ["stale", "fresh", "missing", "incomplete", "complete",
         "unverified", "verification"].includes(t))
     : -1;
-  return stateAt >= 0
-    ? [...exclusionOutsideTokens(tokens, cleanQ), ...side.slice(stateAt)]
+  if (stateAt >= 0) {
+    return [...exclusionOutsideTokens(tokens, cleanQ), ...side.slice(stateAt)];
+  }
+  // Predicate state after the excluded group ("except incomplete
+  // ones are stale") qualifies what remains, matching the
+  // detectStateGroup truncation: it must reach the qualifier
+  // instead of vanishing with the exclusion side.
+  const predicateAt = exclusionPredicateAt(side);
+  return predicateAt >= 0
+    ? [...exclusionOutsideTokens(tokens, cleanQ), ...side.slice(predicateAt + 1)]
     : exclusionOutsideTokens(tokens, cleanQ);
 }
 function stateGroupLabel(state) {
@@ -3281,9 +3316,13 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   // Percentage ask scoped to the remaining roster ("what
   // percentage of clients except CL-001 are stale?"): share of
   // what remains after the exclusion, in that state.
-  const shareFor = (count) => state && wantsPercentageAsk(tokens)
-    ? `, ${sharePercent(count, remaining.length)} of the ${remaining.length} remaining`
-    : "";
+  const shareFor = (count) => {
+    if (!state || !wantsPercentageAsk(tokens)) return "";
+    // Excluding the whole roster leaves no denominator: a "0% of
+    // the 0 remaining" share would invent a percentage.
+    if (!remaining.length) return ", no clients remain to take a percentage of";
+    return `, ${sharePercent(count, remaining.length)} of the ${remaining.length} remaining`;
+  };
   if (unknownIds.length) {
     parts.push(`No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name.`);
   }
@@ -3937,9 +3976,16 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
         } else if (!remaining.length) {
           sentences.push(`${subject} (0 of ${allSiblings.length}): none remain.`);
         } else if (state && !siblings.length) {
-          sentences.push(`${subject}: ${remaining.length}, none ${stateLabel}.`);
+          // Percentage ask scoped to the sibling set ("what
+          // percentage of clients sharing a manager with CL-001 are
+          // complete?"): share of the siblings, not the roster.
+          const share = wantsPercentageAsk(tokens)
+            ? ` (${sharePercent(0, remaining.length)} of ${remaining.length})` : "";
+          sentences.push(`${subject}: ${remaining.length}, none ${stateLabel}${share}.`);
         } else if (state) {
-          sentences.push(`${subject}: ${remaining.length}, ${siblings.length} ${stateLabel}: ${siblings.map((s) => s.label).join("; ")}.`);
+          const share = wantsPercentageAsk(tokens)
+            ? ` (${sharePercent(siblings.length, remaining.length)} of ${remaining.length})` : "";
+          sentences.push(`${subject}: ${remaining.length}, ${siblings.length} ${stateLabel}${share}: ${siblings.map((s) => s.label).join("; ")}.`);
         } else if (heldHere.length || stateGroup || excludedTargets.length
           || excludedPerson) {
           sentences.push(`${subject} (${siblings.length} of ${allSiblings.length}): ${siblings.map((s) => s.label).join("; ")}.`);
@@ -4180,7 +4226,18 @@ export function askSyntheticRecords({
       const inCompareState = (m) => clientInStateGroup(compareState,
         evaluatedRecords.find((r) => r.clientId === m.clientId));
       const kept = matches.filter(inCompareState);
-      if (kept.length < matches.length) {
+      if (wantsPercentageAsk(tokens)) {
+        // Percentage ask over the named set ("what percentage of
+        // CL-001 and CL-002 are stale?"): the share is of ALL the
+        // compared clients, so the set is not state-filtered away
+        // before the share is taken; the compare lines stay whole.
+        compare.percentage = {
+          state: compareState,
+          count: kept.length,
+          total: matches.length,
+          percent: sharePercent(kept.length, matches.length)
+        };
+      } else if (kept.length < matches.length) {
         compare.state = compareState;
         compare.stateFilteredFrom = matches.length;
         matches = kept;
@@ -4415,6 +4472,11 @@ export function askSyntheticRecords({
         : matches.length === 1
           ? `Only ${matches[0].label} remains (${label}, 1 of ${from}), so there is nothing to compare it with. ${lines.join(" ")}`
           : `No clients remain to compare: none of the ${from} compared clients are ${label}.`;
+    }
+    if (compare.percentage) {
+      const p = compare.percentage;
+      const label = stateGroupLabel(p.state);
+      compareAnswer = `${label[0].toUpperCase()}${label.slice(1)}: ${p.percent} (${p.count} of ${p.total}). ${compareAnswer}`;
     }
     // Commonality asks ("what do CL-001 and CL-003 have in common?",
     // "do CL-001 and CL-002 share a manager?", "CL-001 aur CL-003
