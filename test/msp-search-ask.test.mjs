@@ -5841,3 +5841,44 @@ test('plain-English state synonyms: up to date = fresh, outdated = stale; share 
   assert.match(ask('what share of complete clients are stale?').answer,
     /Share: 100% \(3 of 3 complete clients\)\./);
 });
+
+test('57) ask verified/unverified-scoped call queue and queue position honesty', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline: all 10 dated 2026-11-24, so 0 unverified, 10 verified.
+  // Before, the unscoped head CL-001 answered an unverified ask
+  // while the same answer said no record is unverified.
+  for (const q of ['which unverified client should I call first?',
+    'jo verified nahi hai use pehle call karun?']) {
+    const a = ask(q).answer;
+    assert.match(a,
+      /Call first among unverified clients: nobody, there are 0 unverified clients in the flagged queue \(10 flagged\)/);
+    assert.doesNotMatch(a, /Call first: CL-001/);
+  }
+  assert.match(ask('which unverified client should I call last?').answer,
+    /Call last among unverified clients: nobody, there are 0 unverified clients/);
+
+  // Verified and not-unverified name the dated pool; the pick is
+  // scoped, not the bare unscoped head line.
+  for (const q of ['which verified client should I call first?',
+    'which not-unverified client should I call first?']) {
+    assert.match(ask(q).answer,
+      /Call first among verified clients: CL-001 · Rossi Fabrication, 1st of 10 verified clients in the flagged queue \(1st of 10 overall\)\./);
+  }
+
+  // Queue-position scope parity.
+  assert.match(ask('what position is CL-001 in the unverified call queue?').answer,
+    /CL-001 · Rossi Fabrication is not an unverified client, so it holds no position among unverified clients \(0 unverified in the queue\)\. In the flagged queue overall: CL-001 · Rossi Fabrication is 1st of 10/);
+  assert.match(ask('what position is CL-001 in the verified call queue?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 10 among verified clients in the flagged call queue\. Overall: CL-001 · Rossi Fabrication is 1st of 10/);
+
+  // Guards: unscoped and complete scopes unchanged.
+  assert.match(ask('who should I call first?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('which complete client should I call first?').answer,
+    /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients/);
+});

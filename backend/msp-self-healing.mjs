@@ -4226,8 +4226,30 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             !stateWordNegated(meaningful, ["missing"])) ||
           (meaningful.includes("complete") &&
             stateWordNegated(meaningful, ["complete"])));
+      // Verification-scoped call asks ("which unverified client
+      // should I call first?", Hinglish "jo verified nahi hai
+      // use pehle call karun?", "not-unverified" / verified
+      // forms) pick within that subset of the flagged queue.
+      // Before, the unscoped head CL-001 answered an unverified
+      // ask while the same answer said no record is unverified.
+      const unverifiedScopedCall =
+        (meaningful.includes("unverified") &&
+          !stateWordNegated(meaningful, ["unverified"])) ||
+        (meaningful.includes("verified") &&
+          stateWordNegated(meaningful, ["verified"]));
+      const verifiedScopedCall = !unverifiedScopedCall &&
+        ((meaningful.includes("verified") &&
+            !stateWordNegated(meaningful, ["verified"])) ||
+          (meaningful.includes("unverified") &&
+            stateWordNegated(meaningful, ["unverified"])));
       const scopedCall = freshScopedCall ? null
-        : completeScopedCall
+        : unverifiedScopedCall
+          ? { label: "unverified",
+              queue: flagged.filter((r) => r.ageDays === null) }
+          : verifiedScopedCall
+            ? { label: "verified",
+                queue: flagged.filter((r) => r.ageDays !== null) }
+            : completeScopedCall
           ? { label: "complete",
               queue: flagged.filter((r) =>
                 !hasMissingInfoReasons(r.reasons)) }
@@ -4309,7 +4331,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // "CL-004 not-complete queue mein" is a missing-info
       // position ask, "not missing-info queue" the complete
       // pool, "not fresh queue" the flagged queue itself.
-      const queueScope = meaningful.includes("fresh") &&
+      const queueScope = (meaningful.includes("unverified") &&
+              !stateWordNegated(meaningful, ["unverified"])) ||
+            (meaningful.includes("verified") &&
+              stateWordNegated(meaningful, ["verified"]))
+        ? { label: "unverified", article: "an unverified",
+            queue: flagged.filter((r) => r.ageDays === null) }
+        : (meaningful.includes("verified") &&
+              !stateWordNegated(meaningful, ["verified"])) ||
+            (meaningful.includes("unverified") &&
+              stateWordNegated(meaningful, ["unverified"]))
+          ? { label: "verified", article: "a verified",
+              queue: flagged.filter((r) => r.ageDays !== null) }
+          : meaningful.includes("fresh") &&
             !meaningful.includes("stale") &&
             !stateWordNegated(meaningful, ["fresh"])
         ? { label: "fresh", article: "a fresh",
