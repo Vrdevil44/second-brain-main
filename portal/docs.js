@@ -127,12 +127,12 @@
     const { document: d } = await api('/documents/' + encodeURIComponent(view.docId)); const revs = (await api('/documents/' + encodeURIComponent(view.docId) + '/revisions')).revisions || [];
     const title = el('input', { type: 'text', value: d.title }); const bodyEl = el('textarea', { rows: '12' }); bodyEl.value = d.body; const reason = el('input', { type: 'text', placeholder: 'Why this change (kept in the revision)' });
     const save = (extra) => async () => { try { await api('/documents/' + encodeURIComponent(d.docId), { method: 'PATCH', body: { title: title.value, body: bodyEl.value, reason: reason.value || undefined, ...extra } }); msg = { text: extra ? 'Marked ' + extra.status + '.' : 'Saved as a new revision.' }; render(); } catch (e) { fail(e); } };
-    let im = ''; try { im = (await api('/orgs/' + encodeURIComponent(d.orgId || view.orgId))).organization.identityModel || ''; } catch (e) { im = ''; }
+    let im = ''; let orgObj = {}; try { orgObj = (await api('/orgs/' + encodeURIComponent(d.orgId || view.orgId))).organization || {}; im = orgObj.identityModel || ''; } catch (e) { im = ''; }
     const T = await tpls();
     const fillGuide = () => {
       const t = tplFor(T, d); if (!t) { reason.value = 'No template matches this title'; return; }
       if ((t.conditions || []).length && im && !t.conditions.includes(im)) { reason.value = 'This template is for ' + t.conditions.join('/') + ' setups, not ' + im; return; }
-      bodyEl.value = ['# ' + t.title, '', String(t.bodyTemplate || '').replace(/\{\{(\w+)\}\}/g, (m, k) => (k === 'identityModel' ? im : m)), '', ...(t.sections || []).flatMap((x) => ['## ' + (x.title || x), '_Fill in for this client._', ''])].join('\n');
+      bodyEl.value = ['# ' + t.title, '', String(t.bodyTemplate || '').replace(/\{\{(\w+)\}\}/g, (m, k) => (k === 'orgName' ? orgObj.name : orgObj[k] === undefined ? m : Array.isArray(orgObj[k]) ? orgObj[k].join(', ') : String(orgObj[k]))), '', ...(t.sections || []).flatMap((x) => ['## ' + (x.title || x), '_Fill in for this client._', ''])].join('\n');
       reason.value = 'Loaded template structure (' + (im || 'general') + ' setup)';
     };
     const rv = [...revs].reverse().map((r) => el('div', { class: 'dx-rev' }, el('div', {}, 'v' + (r.version ?? r.rev ?? '?') + ' · ', el('small', { text: (r.at || r.createdAt || '') + (r.reason ? ' · ' + r.reason : '') })), el('div', { class: 'dx-diff', text: (r.title || '') + (r.body ? ' — ' + String(r.body).slice(0, 90) : '') })));
