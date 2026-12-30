@@ -1694,7 +1694,18 @@ const AGGREGATE_VOCAB = new Set([
   // asks fell out of the vocabulary into a real-estate topic card
   // or a generic matched-record list.
   "province", "provinces", "state", "states", "belong", "belongs",
-  "were", "ago", "longest"
+  "were", "ago", "longest",
+  // Pair / documentation / verified-window / region-compare asks
+  // ("manager and tech lead pair", "what is missing in the
+  // documentation?", "verified before November 2026", "average
+  // users in BC vs Alberta", "which person appears in most
+  // relations?"): without these the asks fell out of the
+  // vocabulary into node cards or generic matched lists.
+  "two", "pair", "pairs", "documentation", "appears", "appear",
+  "before", "after", "since", "vs", "versus", "compare", "comparing",
+  "canada", "canadian", "usa", "america", "american", "bc", "alberta",
+  "january", "february", "march", "april", "may", "june", "july",
+  "august", "september", "october", "november", "december"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1761,6 +1772,12 @@ const HINGLISH_TOKENS = new Map([
 
 function normalizeAskTokens(cleanQ) {
   return cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+    // "devices-to-users ratio" is one hyphenated token; expand it
+    // so the ratio intent sees both metrics like "devices per user".
+    .flatMap((t) => {
+      const m = t.match(/^(devices?|users?)-to-(devices?|users?)$/);
+      return m ? [m[1], "per", m[2]] : [t];
+    })
     .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
     .filter(Boolean);
 }
@@ -1905,7 +1922,33 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "recently" alone named a single newest record even when
   // every record shares one date. Exclusive, and it replaces
   // the newest-record headline for the verified phrasing.
-  const wantsLastVerified =
+  // Verified-window asks ("how many clients were verified in the
+  // last 30 days?", "clients verified before November 2026") want
+  // the count inside that window; the last-verified roster alone
+  // never stated it. Month names parse from the raw question.
+  const MONTHS = { january: 1, february: 2, march: 3, april: 4, may: 5,
+    june: 6, july: 7, august: 8, september: 9, october: 10,
+    november: 11, december: 12 };
+  const verifiedWindowMatch = cleanQ.toLowerCase().match(
+    /\bverified\b[^?]*\blast\s+(\d+)\s+days?\b/)
+    || cleanQ.toLowerCase().match(/\blast\s+(\d+)\s+days?\b[^?]*\bverified\b/);
+  const verifiedMonthMatch = cleanQ.toLowerCase().match(
+    /\bverified\b[^?]*\b(before|after|since|in)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b/);
+  const wantsVerifiedWindow = meaningful.includes("verified")
+    && (verifiedWindowMatch !== null || verifiedMonthMatch !== null);
+  // Region-compare asks ("average users in BC vs Alberta",
+  // "compare total devices in Canada and USA") want the two
+  // regions side by side; the target filter listed their union
+  // and the footprint average used every client.
+  const REGION_WORDS = ["bc", "alberta", "canada", "canadian", "usa",
+    "america", "american"];
+  const wantsRegionCompare =
+    meaningful.filter((t) => REGION_WORDS.includes(t)).length >= 2
+    && meaningful.some((t) => ["vs", "versus", "compare", "comparing",
+      "average", "total"].includes(t))
+    && meaningful.some((t) => ["users", "user", "devices", "device",
+      "clients", "client"].includes(t));
+  const wantsLastVerified = !wantsVerifiedWindow &&
     meaningful.includes("verified") &&
     meaningful.some((t) => ["last", "recent", "recently", "longest",
       "ago", "each"].includes(t)) &&
@@ -1979,11 +2022,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // Role-count asks ("how many managers are there?") want the
   // distinct-holder count, not the most-clients headline "many"
   // used to trigger.
+  // Manager + tech-lead pair asks ("which manager and tech lead
+  // pair work together most?") rank the pairings themselves;
+  // before, a person card and token noise answered.
+  const wantsRolePair =
+    meaningful.some((t) => ["pair", "pairs", "together"].includes(t)) &&
+    meaningful.some((t) => ["manager", "managers"].includes(t)) &&
+    meaningful.includes("tech") &&
+    meaningful.some((t) => ["lead", "leads"].includes(t));
   const wantsManagerCount = meaningful.includes("many") &&
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     !meaningful.some((t) => ["most", "fewest", "least", "per", "each",
       "top", "workload", "workloads"].includes(t));
-  const wantsManagerRanking = !wantsBothRoles && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
+  const wantsManagerRanking = !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top",
       "handle", "handles", "handling", "workload", "workloads"].includes(t))));
@@ -1993,9 +2044,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsSharedRole =
     meaningful.some((t) => ["share", "shared", "sharing", "same",
       "grouped", "group", "groups", "together"].includes(t));
-  const wantsSharedManager = wantsSharedRole &&
+  const wantsSharedManager = !wantsRolePair && wantsSharedRole &&
     meaningful.some((t) => ["manager", "managers"].includes(t));
-  const wantsSharedTechLead = wantsSharedRole &&
+  const wantsSharedTechLead = !wantsRolePair && wantsSharedRole &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
   // Record-age asks ("average age of records?", "median record age")
@@ -2008,7 +2059,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "list managers" / "show managers" want the managers themselves with
   // their clients; token search trailed a stray record match instead.
   const wantsManagerList =
-    !wantsBothRoles && !wantsManagerRanking && !wantsRoleFootprintRanking &&
+    !wantsBothRoles && !wantsRolePair && !wantsManagerRanking && !wantsRoleFootprintRanking &&
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     (wantsManagerCount || !meaningful.some((t) => ["clients", "client", "records", "record",
       "fresh", "stale", "missing", "questions", "question", "attention",
@@ -2062,7 +2113,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // a stray systems node never named them. Coverage asks ("no tech
   // lead") stay on the roleCoverage path above.
   const wantsTechLeadList =
-    !wantsBothRoles && !wantsRoleFootprintRanking &&
+    !wantsBothRoles && !wantsRolePair && !wantsRoleFootprintRanking &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t)) &&
     !roleCoverage.length && !wantsSharedTechLead &&
@@ -2095,11 +2146,43 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // connections kis ke hain?") names no scope word either, so it ranks
   // nodes too; a client/record word keeps the client ranking above.
   const wantsNodeConnectionRanking =
-    meaningful.some((t) => CONNECTION_WORDS.includes(t)) &&
+    (meaningful.some((t) => CONNECTION_WORDS.includes(t))
+      // "which person appears in most relations?" is the same
+      // degree ranking scoped to people.
+      || (meaningful.some((t) => ["person", "people"].includes(t))
+        && meaningful.some((t) => ["relations", "relation"].includes(t)))) &&
     meaningful.some((t) => ["most", "fewest", "least", "per", "each"].includes(t)) &&
     !meaningful.some((t) => ["clients", "client", "records", "record",
       "manager", "managers", "manages", "managed", "tech", "lead",
       "leads"].includes(t));
+  if (wantsRolePair) {
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const roleOf = (type) => new Map(edges
+      .filter((e) => e?.type === type)
+      .map((e) => [e.source, labelById.get(e.target) || String(e.target)]));
+    const managers = roleOf("MANAGED_BY");
+    const leads = roleOf("TECH_LEAD");
+    const byPair = new Map();
+    for (const [clientId, manager] of managers) {
+      const lead = leads.get(clientId);
+      if (!lead) continue;
+      const key = `${manager} + ${lead}`;
+      if (!byPair.has(key)) byPair.set(key, []);
+      byPair.get(key).push(labelById.get(clientId) || clientId);
+    }
+    const pairs = [...byPair.entries()]
+      .map(([pair, clients]) => ({ pair, count: clients.length, clients: clients.sort() }))
+      .sort((a, b) => (b.count - a.count) || a.pair.localeCompare(b.pair));
+    if (pairs.length) {
+      const top = pairs.filter((r) => r.count === pairs[0].count);
+      const headline = top.length > 1
+        ? `Most clients together: tie between ${top.map((r) => r.pair).join(" and ")} (${pairs[0].count} each).`
+        : `Most clients together: ${top[0].pair} (${top[0].count}).`;
+      parts.push(`${headline} Manager + tech lead pairs (${pairs.length}): ${pairs.map((r) => `${r.pair} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+    } else {
+      parts.push("No client has both a manager and a tech lead recorded, so no pairings exist yet.");
+    }
+  }
   let relationTypes = null;
   if (wantsRelationTypes) {
     const byType = new Map();
@@ -2506,6 +2589,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       ? "devices"
       : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users" : null;
   const wantsFootprintRanking = footprintMetric !== null &&
+    !wantsRegionCompare &&
     !wantsGroupFootprint && !wantsStateFootprintTotal &&
     !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
       "question", "attention", "oldest", "newest"].includes(t));
@@ -2918,7 +3002,69 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
   }
   let stateDifference = null;
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
+  if (wantsRegionCompare) {
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const footprintOf = (clientId) => {
+      const node = nodes.find((n) => n?.id === clientId);
+      for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+        const m = String(f?.text || "").match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) return { users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, "")) };
+      }
+      return { users: 0, devices: 0 };
+    };
+    const CANADA_CODES = new Set(["BC", "AB", "SK", "MB", "ON", "QC",
+      "NB", "NS", "PE", "NL", "YT", "NT", "NU"]);
+    const regionOf = (placeLabel) => {
+      const code = placeLabel.includes(",")
+        ? placeLabel.split(",").pop().trim().toUpperCase() : "";
+      return { code, country: CANADA_CODES.has(code) ? "Canada" : "USA" };
+    };
+    const clientsByRegion = new Map();
+    for (const e of edges) {
+      if (e?.type !== "LOCATED_IN") continue;
+      const place = labelById.get(e.target) || String(e.target);
+      const { code, country } = regionOf(place);
+      const keys = [code, country,
+        ...(code === "AB" ? ["Alberta"] : []),
+        ...(code === "BC" ? ["BC"] : [])];
+      for (const key of new Set(keys)) {
+        if (!clientsByRegion.has(key)) clientsByRegion.set(key, new Set());
+        clientsByRegion.get(key).add(e.source);
+      }
+    }
+    const named = [];
+    for (const t of meaningful) {
+      const key = t === "bc" ? "BC" : t === "alberta" ? "Alberta"
+        : ["canada", "canadian"].includes(t) ? "Canada"
+        : ["usa", "america", "american"].includes(t) ? "USA" : null;
+      if (key && !named.includes(key)) named.push(key);
+    }
+    const metric = meaningful.some((t) => ["devices", "device"].includes(t))
+      && !meaningful.some((t) => ["users", "user"].includes(t))
+      ? "devices" : "users";
+    const wantsAverage = meaningful.some((t) => ["average", "mean"].includes(t));
+    const sides = named.map((key) => {
+      const ids = [...(clientsByRegion.get(key) || [])];
+      const total = ids.reduce((sum, id) => sum + footprintOf(id)[metric], 0);
+      const avg = ids.length ? Math.round((total / ids.length) * 10) / 10 : 0;
+      return { key, count: ids.length, total, avg,
+        labels: ids.map((id) => labelById.get(id) || id).sort() };
+    }).filter((side) => side.count > 0);
+    if (sides.length >= 2) {
+      const describeSide = (side) => wantsAverage
+        ? `${side.key}: average ${side.avg} ${metric} per client (${side.total} ${metric} across ${side.count} clients: ${side.labels.join(", ")})`
+        : `${side.key}: ${side.total} ${metric} across ${side.count} clients (${side.labels.join(", ")})`;
+      const [a, b] = sides;
+      const aVal = wantsAverage ? a.avg : a.total;
+      const bVal = wantsAverage ? b.avg : b.total;
+      const verdict = aVal === bVal
+        ? `${a.key} and ${b.key} are equal on ${wantsAverage ? "average " : "total "}${metric} (${aVal} each)`
+        : `${aVal > bVal ? a.key : b.key} has more ${wantsAverage ? "average " : "total "}${metric} than ${aVal > bVal ? b.key : a.key} (${Math.max(aVal, bVal)} vs ${Math.min(aVal, bVal)})`;
+      parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
+    }
+  }
+  const exclusive = wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -3029,6 +3175,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(newestDate === oldestDate
           ? `Last verified: every dated client was last verified on the same date, ${newestDate} (${dated[0].ageDays}d ago, ${dated.length} of ${oldestFirst.length} clients), so most recently and longest ago are the same set. Last verified by client: ${roster}.${undated.length ? ` No verified date: ${undated.map((r) => r.label).join("; ")}.` : ""}`
           : `Most recently verified: ${newestDate} (${mostRecent[0].ageDays}d ago): ${mostRecent.map((r) => r.label).join("; ")}. Verified longest ago: ${oldestDate} (${longestAgo[0].ageDays}d ago): ${longestAgo.map((r) => r.label).join("; ")}. Last verified by client: ${roster}.${undated.length ? ` No verified date: ${undated.map((r) => r.label).join("; ")}.` : ""}`);
+      }
+    }
+    if (wantsVerifiedWindow) {
+      const dated = oldestFirst.filter((r) => r.lastVerified);
+      if (verifiedWindowMatch) {
+        const days = Number(verifiedWindowMatch[1]);
+        const inside = dated.filter((r) => r.ageDays !== null && r.ageDays <= days);
+        parts.push(`Verified in the last ${days} days: ${inside.length} of ${oldestFirst.length} clients${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified} (${r.ageDays}d ago)`).join("; ")}` : ""}. ${oldestFirst.length - inside.length} not verified in that window${dated.length && inside.length < dated.length ? ` (oldest verified ${dated[0].lastVerified}, ${dated[0].ageDays}d ago)` : ""}.`);
+      } else if (verifiedMonthMatch) {
+        const [, dir, monthName, year] = verifiedMonthMatch;
+        const monthStart = `${year}-${String(MONTHS[monthName]).padStart(2, "0")}-01`;
+        const nextMonth = MONTHS[monthName] === 12
+          ? `${Number(year) + 1}-01-01`
+          : `${year}-${String(MONTHS[monthName] + 1).padStart(2, "0")}-01`;
+        const inside = dated.filter((r) => dir === "before"
+          ? r.lastVerified < monthStart
+          : dir === "in"
+            ? r.lastVerified >= monthStart && r.lastVerified < nextMonth
+            : r.lastVerified >= monthStart);
+        const phrase = dir === "in"
+          ? `in ${monthName[0].toUpperCase()}${monthName.slice(1)} ${year}`
+          : `${dir} ${monthName[0].toUpperCase()}${monthName.slice(1)} ${year}`;
+        parts.push(`Verified ${phrase}: ${inside.length} of ${oldestFirst.length} clients${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified}`).join("; ")}` : ""}.`);
       }
     }
     if (wantsAttention) {
@@ -5714,7 +5883,16 @@ export function askSyntheticRecords({
   // "list clients in Seattle" must not return every client. An
   // explicit ID only blocks this path when it scopes the answer to
   // that record; with an exclusion marker it names what to leave out.
-  const targetFilter = (personClients || siblingClients
+  // Region-compare asks ("average users in BC vs Alberta") belong
+  // to the aggregate side-by-side, not the target union list.
+  const regionCompareIntent = (() => {
+    const t = normalizeAskTokens(search.q);
+    const regions = t.filter((x) => ["bc", "alberta", "canada",
+      "canadian", "usa", "america", "american"].includes(x));
+    return regions.length >= 2 && t.some((x) => ["vs", "versus",
+      "compare", "comparing", "average", "total"].includes(x));
+  })();
+  const targetFilter = (personClients || siblingClients || regionCompareIntent
     || (compare && !exclusionIntent) || (explicitId && !exclusionIntent)) ? null
     : buildTargetClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (targetFilter) {
@@ -5931,7 +6109,8 @@ export function askSyntheticRecords({
   if (!compare && !personClients && !rosterExclusion && !siblingClients && !targetFilter) {
     const qTokens = normalizeAskTokens(search.q);
     const wantsConnections = qTokens.some((t) =>
-      ["connected", "connection", "connections", "related", "linked", "links"].includes(t));
+      ["connected", "connection", "connections", "related", "linked", "links",
+       "neighbours", "neighbors", "neighbour", "neighbor"].includes(t));
     if (wantsConnections) {
       const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
       const edges = Array.isArray(graph?.edges) ? graph.edges : [];
@@ -6153,7 +6332,37 @@ export function askSyntheticRecords({
     // relation gets a plain Yes/No with each client's value; the
     // general form lists every shared relation target.
     const rawTokens = search.q.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
-    const commonIntent = matches.length > 1 && (rawTokens.some((t) => ["common", "share", "shared", "sharing", "same", "dono", "alike", "similar"].includes(t))
+    // Connected / path asks ("are CL-001 and CL-005 connected?",
+    // "path between CL-001 and CL-002") want a yes/no plus the
+    // shared neighbours that link them; the side-by-side compare
+    // alone never answered it.
+    const connectedIntent = matches.length === 2
+      && rawTokens.some((t) => ["connected", "path", "linked"].includes(t));
+    if (connectedIntent) {
+      const [a, b] = matches;
+      const neighboursOf = (clientId) => {
+        const map = new Map();
+        for (const e of (graph?.edges || [])) {
+          if (e?.source === clientId) map.set(e.target, e.type);
+          else if (e?.target === clientId) map.set(e.source, e.type);
+        }
+        return map;
+      };
+      const aN = neighboursOf(a.clientId);
+      const bN = neighboursOf(b.clientId);
+      const direct = aN.has(b.clientId);
+      const shared = [...aN.keys()].filter((id) => bN.has(id));
+      const ids = compare.clientIds.join(" and ");
+      const lead = direct
+        ? `Yes — ${ids} are directly connected (${aN.get(b.clientId)}).`
+        : shared.length
+          ? `No direct edge between ${ids}, but they connect through ${shared.length} shared neighbour${shared.length === 1 ? "" : "s"}: ${shared.map((id) => labelById.get(id) || id).join(", ")}.`
+          : `No — ${ids} are not connected: no direct edge and no shared neighbours in the synthetic graph.`;
+      compare.connected = direct;
+      compare.sharedNeighbourIds = shared;
+      compareAnswer = `${lead} ${compareAnswer}`;
+    }
+    const commonIntent = !connectedIntent && matches.length > 1 && (rawTokens.some((t) => ["common", "share", "shared", "sharing", "same", "dono", "alike", "similar"].includes(t))
       || (rawTokens.includes("ek") && rawTokens.includes("hi")));
     if (commonIntent) {
       const relLabels = [

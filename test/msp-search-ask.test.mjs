@@ -4830,3 +4830,69 @@ test('39) ask province distribution, top-N belong share, last-verified and edge-
   assert.match(ask('oldest verified client').answer,
     /Oldest record: CL-001 · Rossi Fabrication \(36d since 2026-11-24/);
 });
+
+test('ask role pair, verified window, documentation, region compare and connected path answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-pair-window-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Shared tech lead: "two" fell out of the aggregate vocabulary
+  // and a systems node card answered. Yuki 4, Emily 3.
+  assert.match(ask('do any two clients share the same tech lead?').answer,
+    /Clients sharing a tech lead: Yuki Tanabe \(4\): CL-001 · Rossi Fabrication, CL-002 · Alder Manufacturing, CL-006 · Westbrook Wellness Clinic, CL-008 · Juniper Machining; Emily Sorensen \(3\)/);
+
+  // Manager + tech-lead pairings: Lucia+Emily and Lucia+Yuki tie
+  // at 2 clients each; before, a person card answered.
+  assert.match(ask('which manager and tech lead pair work together most?').answer,
+    /Most clients together: tie between Lucia Fernandez \+ Emily Sorensen and Lucia Fernandez \+ Yuki Tanabe \(2 each\)\. Manager \+ tech lead pairs \(8\):/);
+
+  // Verified window: every client last verified 2026-11-24, 36d
+  // before 2026-12-30, so last-30 is 0 and last-60 is all 10.
+  assert.match(ask('how many clients were verified in the last 30 days?').answer,
+    /Verified in the last 30 days: 0 of 10 clients\. 10 not verified in that window \(oldest verified 2026-11-24, 36d ago\)\./);
+  assert.match(ask('clients verified in last 60 days').answer,
+    /Verified in the last 60 days: 10 of 10 clients: CL-001 · Rossi Fabrication 2026-11-24 \(36d ago\)/);
+  assert.match(ask('clients verified before November 2026').answer,
+    /Verified before November 2026: 0 of 10 clients\./);
+  assert.match(ask('clients verified in November 2026').answer,
+    /Verified in November 2026: 10 of 10 clients:/);
+
+  // Hyphenated ratio: CL-008 and CL-010 tie at 2.00 devices/user.
+  assert.match(ask('which client has the highest devices-to-users ratio?').answer,
+    /Highest devices per user: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(2\.00 devices per user each\)\./);
+
+  // Documentation wording routes to the missing/incomplete queue.
+  assert.match(ask('what is missing in the documentation?').answer,
+    /Missing information \(7 records, oldest first\): CL-001 · Rossi Fabrication on lastVerified;/);
+  assert.match(ask('clients with incomplete documentation').answer,
+    /Incomplete records \(7, oldest first\):/);
+
+  // Person degree: Harpreet, Lucia and Yuki tie at 5 relations.
+  assert.match(ask('which person appears in most relations?').answer,
+    /Most connections: tie between Harpreet Gill and Lucia Fernandez and Yuki Tanabe \(5 each\)\. Connections per person: Harpreet Gill 5; Lucia Fernandez 5; Yuki Tanabe 5;/);
+
+  // Region compare: BC 332 users / 6 = 55.3 avg, Alberta 207 / 2
+  // = 103.5; Canada 820 devices vs USA 43. The target union list
+  // answered before.
+  assert.match(ask('average users in BC vs Alberta').answer,
+    /Alberta has more average users than BC \(103\.5 vs 55\.3\)\. BC: average 55\.3 users per client \(332 users across 6 clients:/);
+  assert.match(ask('compare total devices in Canada and USA').answer,
+    /Canada has more total devices than USA \(820 vs 43\)\. Canada: 820 devices across 8 clients/);
+
+  // Neighbours wording and connected/path yes-no with shared
+  // neighbours (CL-001/CL-005 share provider + Lucia).
+  assert.match(ask('neighbours of Alder Manufacturing').answer,
+    /CL-002 · Alder Manufacturing connections \(6\):/);
+  assert.match(ask('are CL-001 and CL-005 connected?').answer,
+    /No direct edge between CL-001 and CL-005, but they connect through 2 shared neighbours: Aldercrest Technology Group, Lucia Fernandez\./);
+  assert.match(ask('path between CL-001 and CL-002').answer,
+    /No direct edge between CL-001 and CL-002, but they connect through 4 shared neighbours:/);
+
+  // Guards: plain target list and Canada share unchanged.
+  assert.match(ask('clients in BC').answer,
+    /Clients in BC \(Fraser Valley, BC; Metro Vancouver, BC\) \(6\):/);
+  assert.match(ask('what percentage of clients are in Canada?').answer,
+    /Clients in Canada .*\(80%, 8 of 10\):/);
+});
