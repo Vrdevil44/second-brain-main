@@ -55,7 +55,8 @@ Vibhu rejected the previous planet-only orb look (*"ye brain nahi lag raha"*). T
 | Visual rebuild of `ui/orb` to match brain jaali/panels target + screenshot proof | Claude | `in_progress` | `[FOR VIBHU REVIEW]` |
 | Synthetic MSP backend API, persistence, write guard, rate limit, portability, backup/restore drill | Antigravity | `done` | `[FOR MAX REVIEW]` |
 | `docs/MAIN-PLAN.md` + Vercel display prep (`vercel.json` + display-mode privacy test, no deploy) | Antigravity | `done` (`7109cf5`) | `[FOR MAX REVIEW]` |
-| End-to-end 9-step living-documentation smoke (`scripts/msp-e2e-smoke.mjs`, `npm run test:e2e`) | Antigravity | `done` | `[FOR MAX REVIEW]` |
+| End-to-end 9-step living-documentation smoke (`scripts/msp-e2e-smoke.mjs`, `npm run test:e2e`) | Antigravity | `done` (`1868c00`) | `[FOR MAX REVIEW]` |
+| Deterministic Ask & Search API (`GET /api/msp/search`, `GET /api/msp/ask`) for orb Ask box | Antigravity | `done` | `[FOR MAX REVIEW]` |
 | Remediation decision on `portal/knowledge-base.json` (currently blocked `404` on backend & excluded from display) | Vibhu | `parked` | `[FOR VIBHU REVIEW]` |
 | Vercel display cutover & box data-hub deployment | Vibhu + Max | `parked` (later) | `[FOR VIBHU REVIEW]` |
 
@@ -77,3 +78,4 @@ Vibhu rejected the previous planet-only orb look (*"ye brain nahi lag raha"*). T
 ## 7. Seat Updates Log (Append-Only)
 - **2026-12-29 18:40 MST — Antigravity:** Created `docs/MAIN-PLAN.md`, added Vercel display prep (`vercel.json` targeting `ui/orb/dist`, `docs/vercel-display-env.example`, and `test/vercel-display-prep.test.mjs` proving `knowledge-base.json` is never exposed in display mode). `[FOR MAX REVIEW]`
 - **2026-12-29 18:45 MST — Antigravity:** Added 9-step HTTP end-to-end living-documentation smoke (`scripts/msp-e2e-smoke.mjs`, `npm run test:e2e`, `test/msp-e2e-smoke.test.mjs`) covering health/404 guard -> summary -> questions -> token-guarded answer -> changelog -> records stale drop -> export SHA-256 -> import to second fresh state -> meta reconciliation. `[FOR MAX REVIEW]`
+- **2026-12-29 18:50 MST — Antigravity:** Added deterministic no-LLM `GET /api/msp/search` and `GET /api/msp/ask` endpoints for the orb Ask box with strict 400 validation, synthetic-only citations, and `test/msp-search-ask.test.mjs`. `[FOR MAX REVIEW]`

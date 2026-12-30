@@ -1129,3 +1129,202 @@ export function getSyntheticMeta({
     }
   };
 }
+
+const MAX_SEARCH_Q_LEN = 200;
+
+function buildGraphContextIndex(graph) {
+  const nodesById = new Map();
+  for (const n of Array.isArray(graph?.nodes) ? graph.nodes : []) {
+    if (n && n.id) nodesById.set(n.id, n);
+  }
+  const relTextByClient = new Map();
+  for (const e of Array.isArray(graph?.edges) ? graph.edges : []) {
+    if (!e || !e.source || !e.target) continue;
+    for (const [selfId, otherId] of [[e.source, e.target], [e.target, e.source]]) {
+      if (!String(selfId).startsWith("client-")) continue;
+      const other = nodesById.get(otherId);
+      const piece = `${e.type || ""} ${other?.label || otherId} ${other?.domain || ""}`;
+      relTextByClient.set(selfId, (relTextByClient.get(selfId) || "") + " " + piece);
+    }
+  }
+  return { nodesById, relTextByClient };
+}
+
+export function searchSyntheticRecords({
+  graph,
+  stateFile,
+  q,
+  limit = 20,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  if (typeof q !== "string" || !q.trim()) {
+    return { ok: false, status: 400, error: "q is required" };
+  }
+  const cleanQ = q.trim();
+  if (cleanQ.length > MAX_SEARCH_Q_LEN) {
+    return { ok: false, status: 400, error: `q must be at most ${MAX_SEARCH_Q_LEN} characters` };
+  }
+
+  let cap = 20;
+  if (limit !== undefined && limit !== null && limit !== "") {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > 100) {
+      return { ok: false, status: 400, error: "limit must be an integer between 1 and 100" };
+    }
+    cap = n;
+  }
+
+  const qLower = cleanQ.toLowerCase();
+  const tokens = qLower.split(/[^a-z0-9-]+/).filter(Boolean);
+  if (tokens.length === 0) {
+    return { ok: false, status: 400, error: "q must contain at least one searchable token" };
+  }
+
+  const st = loadSyntheticState({ graph, stateFile });
+  const { nodesById, relTextByClient } = buildGraphContextIndex(graph);
+  const scored = [];
+
+  for (const rec of st.records) {
+    const ev = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
+    const detail = formatRecordDetail(rec, ev, w);
+    const gNode = nodesById.get(rec.clientId);
+    const labelText = `${rec.clientId} ${rec.label}`.toLowerCase();
+    const domainText = `${gNode?.domain || "projects"} ${rec.status || ""}`.toLowerCase();
+    const relText = (relTextByClient.get(rec.clientId) || "").toLowerCase();
+    const factText = (Array.isArray(gNode?.facts) ? gNode.facts.map((f) => f.text || "").join(" ") : "").toLowerCase();
+    const notesText = String(rec.notes || "").toLowerCase();
+    const staleText = `${detail.state} ${(detail.reasons || []).join(" ")} ${detail.openQuestion || ""}`.toLowerCase();
+
+    let score = 0;
+    const matchedFields = [];
+    const mark = (field, pts) => {
+      score += pts;
+      if (!matchedFields.includes(field)) matchedFields.push(field);
+    };
+
+    if (labelText.includes(qLower)) mark("label", 10);
+    for (const tok of tokens) {
+      if (labelText.includes(tok)) mark("label", 4);
+      if (domainText.includes(tok)) mark("domain", 3);
+      if (relText.includes(tok)) mark("relations", 3);
+      if (factText.includes(tok)) mark("facts", 2);
+      if (notesText.includes(tok)) mark("notes", 2);
+      if (staleText.includes(tok)) mark("staleness", 1);
+    }
+
+    if (score > 0) {
+      scored.push({
+        clientId: detail.clientId,
+        label: detail.label,
+        domain: gNode?.domain || "projects",
+        state: detail.state,
+        hasMissingInfo: detail.hasMissingInfo,
+        ageDays: detail.ageDays,
+        lastVerified: detail.lastVerified,
+        score,
+        matchedFields,
+        openQuestionField: detail.openQuestionField,
+        openQuestionId: detail.openQuestionId,
+        openQuestion: detail.openQuestion,
+        notes: detail.notes
+      });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const aAge = a.ageDays === null ? Number.MAX_SAFE_INTEGER : a.ageDays;
+    const bAge = b.ageDays === null ? Number.MAX_SAFE_INTEGER : b.ageDays;
+    if (bAge !== aAge) return bAge - aAge;
+    return a.clientId.localeCompare(b.clientId);
+  });
+
+  const results = scored.slice(0, cap);
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    q: cleanQ,
+    windowDays: w,
+    asOf: d,
+    totalMatches: scored.length,
+    count: results.length,
+    limit: cap,
+    results
+  };
+}
+
+export function askSyntheticRecords({
+  graph,
+  stateFile,
+  q,
+  limit = 5,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  let cap = 5;
+  if (limit !== undefined && limit !== null && limit !== "") {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > 20) {
+      return { ok: false, status: 400, error: "limit must be an integer between 1 and 20" };
+    }
+    cap = n;
+  }
+
+  const search = searchSyntheticRecords({ graph, stateFile, q, limit: cap, windowDays, asOf });
+  if (!search.ok) return search;
+
+  const matches = search.results;
+  const staleSummary = {
+    total: matches.length,
+    fresh: matches.filter((m) => m.state === "fresh").length,
+    stale: matches.filter((m) => m.state === "stale").length,
+    missingInfo: matches.filter((m) => m.hasMissingInfo).length
+  };
+
+  const openQuestions = matches
+    .filter((m) => m.openQuestion)
+    .map((m) => ({
+      questionId: m.openQuestionId,
+      clientId: m.clientId,
+      label: m.label,
+      field: m.openQuestionField,
+      ageDays: m.ageDays,
+      question: m.openQuestion
+    }));
+
+  let answer;
+  if (matches.length === 0) {
+    answer = `No synthetic MSP records matched "${search.q}". Try a client name, client ID (e.g. CL-001), stack archetype (ARCH-08), region, or compliance framework.`;
+  } else {
+    const header = `Matched ${search.totalMatches} synthetic MSP record(s) for "${search.q}" (showing ${matches.length}: ${staleSummary.fresh} fresh, ${staleSummary.stale} stale, ${staleSummary.missingInfo} missing-info).`;
+    const details = matches.map((m) => {
+      const agePart = m.ageDays === null ? "unverified" : `${m.ageDays}d since ${m.lastVerified}`;
+      const qPart = m.openQuestionField ? `open question on ${m.openQuestionField}` : "all checks clear";
+      const notePart = m.notes ? ` note: ${m.notes}` : "";
+      return `${m.label} [${m.state}, ${agePart}, ${qPart}; matched: ${m.matchedFields.join(", ")}]${notePart}.`;
+    });
+    answer = `${header} ${details.join(" ")}`;
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    mode: "deterministic-no-llm",
+    q: search.q,
+    windowDays: search.windowDays,
+    asOf: search.asOf,
+    totalMatches: search.totalMatches,
+    matchedCount: matches.length,
+    staleSummary,
+    openQuestions,
+    matches,
+    answer
+  };
+}

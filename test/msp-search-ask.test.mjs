@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  searchSyntheticRecords,
+  askSyntheticRecords,
+  applyConversationalUpdate
+} from '../backend/msp-self-healing.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const GRAPH_PATH = path.join(ROOT, 'portal', 'graph.json');
+const loadGraph = () => JSON.parse(readFileSync(GRAPH_PATH, 'utf8'));
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+test('1) searchSyntheticRecords matches name/domain/relations/facts deterministically and rejects empty/oversized q', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+
+  // Name match ("Rossi") -> CL-001 and CL-003
+  const r1 = searchSyntheticRecords({ graph, stateFile, q: 'Rossi', windowDays: 30, asOf: '2026-12-29' });
+  const r2 = searchSyntheticRecords({ graph, stateFile, q: 'Rossi', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.totalMatches, 2);
+  assert.equal(JSON.stringify(r1), JSON.stringify(r2), 'search must be deterministic');
+  assert.ok(r1.results[0].matchedFields.includes('label'));
+  assert.equal(r1.results[0].state, 'stale');
+
+  // Relation match ("ARCH-08") -> CL-003 & CL-009
+  const arch = searchSyntheticRecords({ graph, stateFile, q: 'ARCH-08', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(arch.totalMatches, 2);
+  assert.ok(arch.results.every((x) => x.matchedFields.includes('relations')));
+
+  // Cap limit
+  const capped = searchSyntheticRecords({ graph, stateFile, q: 'Rossi', limit: 1, windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(capped.totalMatches, 2);
+  assert.equal(capped.count, 1);
+
+  // Failure cases: empty q, whitespace q, oversized q (>200), bad limit
+  assert.equal(searchSyntheticRecords({ graph, stateFile, q: '' }).status, 400);
+  assert.equal(searchSyntheticRecords({ graph, stateFile, q: '   ' }).status, 400);
+  assert.equal(searchSyntheticRecords({ graph, stateFile, q: 'a'.repeat(201) }).status, 400);
+  assert.equal(searchSyntheticRecords({ graph, stateFile, q: 'Rossi', limit: 0 }).status, 400);
+});
+
+test('2) askSyntheticRecords returns deterministic no-LLM answer, openQuestions, staleSummary, and honest empty no-match', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const changelogFile = path.join(tmp, 'changelog.jsonl');
+  const graph = loadGraph();
+
+  // Answer CL-001 so Rossi has 1 fresh + 1 stale
+  applyConversationalUpdate({
+    graph, stateFile, changelogFile, clientId: 'client-cl-001', answer: 'Verified CL-001.', windowDays: 30, asOf: '2026-12-29'
+  });
+
+  const ask = askSyntheticRecords({ graph, stateFile, q: 'Rossi', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(ask.ok, true);
+  assert.equal(ask.mode, 'deterministic-no-llm');
+  assert.equal(ask.matchedCount, 2);
+  assert.equal(ask.staleSummary.fresh, 1);
+  assert.equal(ask.staleSummary.stale, 1);
+  assert.equal(ask.openQuestions.length, 1);
+  assert.equal(ask.openQuestions[0].clientId, 'client-cl-003');
+  assert.match(ask.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(ask.answer, /CL-003 · Rossi Foundation/);
+  assert.doesNotMatch(JSON.stringify(ask), /C:\\|\\Users\\|\/root\/|\.brain/i);
+
+  // Honest empty no-match
+  const none = askSyntheticRecords({ graph, stateFile, q: 'zzznonexistenttoken999', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(none.ok, true);
+  assert.equal(none.matchedCount, 0);
+  assert.deepEqual(none.matches, []);
+  assert.deepEqual(none.openQuestions, []);
+  assert.match(none.answer, /No synthetic MSP records matched/i);
+
+  // Empty & oversized q -> 400
+  assert.equal(askSyntheticRecords({ graph, stateFile, q: '' }).status, 400);
+  assert.equal(askSyntheticRecords({ graph, stateFile, q: 'x'.repeat(201) }).status, 400);
+});
+
+test('3) HTTP GET /api/msp/search and /api/msp/ask enforce 400 validation, local-orb CORS, and keep knowledge-base.json 404', async (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-http-'));
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [path.join(ROOT, 'backend', 'server.mjs')], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      BRAIN_SYNTHETIC_STATE_FILE: path.join(tmp, 'state.json'),
+      BRAIN_SYNTHETIC_CHANGELOG_FILE: path.join(tmp, 'changelog.jsonl')
+    },
+    stdio: 'ignore'
+  });
+
+  t.after(() => {
+    try { child.kill('SIGKILL'); } catch {}
+    try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+  });
+
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`${baseUrl}/api/msp/health`);
+      if (r.ok) break;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 60));
+  }
+
+  const sOk = await fetch(`${baseUrl}/api/msp/search?q=ARCH-08&limit=5&windowDays=30&asOf=2026-12-29`, {
+    headers: { Origin: 'http://127.0.0.1:4173' }
+  });
+  assert.equal(sOk.status, 200);
+  assert.equal(sOk.headers.get('access-control-allow-origin'), 'http://127.0.0.1:4173');
+  assert.equal((await sOk.json()).totalMatches, 2);
+
+  const sBad = await fetch(`${baseUrl}/api/msp/search?q=`);
+  assert.equal(sBad.status, 400);
+
+  const aOk = await fetch(`${baseUrl}/api/msp/ask?q=Rossi&windowDays=30&asOf=2026-12-29`, {
+    headers: { Origin: 'http://127.0.0.1:4173' }
+  });
+  assert.equal(aOk.status, 200);
+  const aJson = await aOk.json();
+  assert.equal(aJson.matchedCount, 2);
+  assert.match(aJson.answer, /Rossi/);
+
+  const kb = await fetch(`${baseUrl}/api/knowledge-base.json`);
+  assert.equal(kb.status, 404);
+});
