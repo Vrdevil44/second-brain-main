@@ -4512,3 +4512,50 @@ test('33) ask distinct counts, sorted roster, per-role averages, distribution an
   const mostUsers = ask('which client has the most users?');
   assert.match(mostUsers.answer, /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
 });
+
+test('34) ask above/below average-median, largest-smallest difference and per-city account totals answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-benchmark-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json footprints: users total 565,
+  // average 56.5, median 39.5; devices total 863, average 86.3.
+  const aboveUsers = ask('which clients have more users than the average?');
+  assert.equal(aboveUsers.aggregate.exclusive, true);
+  assert.match(aboveUsers.answer, /Clients above average in users \(3 of 10, average 56\.5 users per client\): CL-007 · Ahmed Medical Clinic 187; CL-002 · Alder Manufacturing 164; CL-005 · MacLeod & Lindgren Engineering 62\./);
+  const aboveDevices = ask('how many clients are above average in devices?');
+  assert.match(aboveDevices.answer, /Clients above average in devices \(2 of 10, average 86\.3 devices per client\): CL-002 · Alder Manufacturing 276; CL-007 · Ahmed Medical Clinic 272\./);
+  const belowUsers = ask('which clients are below average in users?');
+  assert.match(belowUsers.answer, /Clients below average in users \(7 of 10, average 56\.5 users per client\): CL-004 · Birchfieldline Hotel 43;/);
+  assert.doesNotMatch(belowUsers.answer, /CL-005 · MacLeod/);
+  const belowMedian = ask('clients with fewer users than the median');
+  assert.match(belowMedian.answer, /Clients below the median in users \(5 of 10, median 39\.5 users per client\): CL-009 · Clearwaterline Chartered Accountants 39;/);
+  const hinglishAbove = ask('average se zyada users wale clients kaun se hain?');
+  assert.match(hinglishAbove.answer, /Clients above average in users \(3 of 10/);
+  const hinglishBelow = ask('ausat se kam devices wale clients');
+  assert.match(hinglishBelow.answer, /Clients below average in devices \(8 of 10, average 86\.3 devices per client\): CL-005 · MacLeod & Lindgren Engineering 82;/);
+
+  // Largest-smallest gap: users 187 - 2 = 185 (smallest tied),
+  // devices 276 - 4 = 272 (largest is CL-002, not CL-007).
+  const diffUsers = ask('what is the difference between the largest and smallest client by users?');
+  assert.match(diffUsers.answer, /Difference between the largest and smallest client by users: 185 users \(largest CL-007 · Ahmed Medical Clinic 187, smallest CL-008 · Juniper Machining and CL-010 · Johansson Property Management 2 each\)/);
+  const diffDevices = ask('difference in devices between biggest and smallest client');
+  assert.match(diffDevices.answer, /Difference between the largest and smallest client by devices: 272 devices \(largest CL-002 · Alder Manufacturing 276,/);
+  const hinglishDiff = ask('sabse bade aur sabse chhote client mein kitna farak hai users mein?');
+  assert.match(hinglishDiff.answer, /Difference between the largest and smallest client by users: 185 users/);
+
+  // Per-city totals reconcile to 565 users: Metro Vancouver 268,
+  // Calgary 207, Fraser Valley 64, Seattle 21, Portland 5.
+  const cityUsers = ask('how many users does each city account for?');
+  assert.match(cityUsers.answer, /Locations by total users: Metro Vancouver, BC 268 \(/);
+  assert.match(cityUsers.answer, /Calgary, AB 207 \(/);
+  assert.match(cityUsers.answer, /Portland, OR 5 \(/);
+
+  // Guards: plain average/median/range/most answers unchanged.
+  assert.match(ask('average users per client').answer, /Average users per client: 56\.5/);
+  assert.match(ask('what is the median number of users per client?').answer, /Median users per client: 39\.5/);
+  assert.match(ask('range of users across clients').answer, /Users range: 2 to 187 users \(spread 185\)/);
+  assert.match(ask('which client has the most users?').answer, /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
+});

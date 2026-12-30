@@ -1669,7 +1669,13 @@ const AGGREGATE_VOCAB = new Set([
   "unique", "distinct", "alphabetically", "alphabetical", "sort",
   "sorted", "ascending", "descending", "distribution", "distributed",
   "breakdown", "represented", "represent", "represents", "name",
-  "names", "order", "ordered"
+  "names", "order", "ordered",
+  // Benchmark / difference / per-group-total asks ("clients above
+  // average in users", "difference between the largest and
+  // smallest client", "how many users does each city account
+  // for?"): without these the ask fell out of the vocabulary
+  // into a decision-record card or an accounting topic.
+  "difference", "gap", "account", "accounts"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1714,6 +1720,7 @@ const HINGLISH_TOKENS = new Map([
   ["teesra", "third"], ["hisaab", null], ["hisab", null],
   ["har", "each"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
+  ["farak", "difference"], ["antar", "difference"],
   ["pratishat", "percentage"],
   ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
   ["bina", "without"],
@@ -2562,7 +2569,38 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           }
         }
       }
-      const wantsRange = meaningful.some((t) => ["range", "spread"].includes(t));
+      // Difference asks ("difference between the largest and
+      // smallest client by users?", Hinglish "sabse bade aur
+      // sabse chhote client mein kitna farak hai?") want the
+      // largest-minus-smallest gap; before, a decision record
+      // whose text mentions a user range answered instead.
+      const wantsDifference =
+        meaningful.some((t) => ["difference", "gap"].includes(t)) &&
+        meaningful.some((t) => ["largest", "biggest", "most", "highest"].includes(t)) &&
+        meaningful.some((t) => ["smallest", "fewest", "least", "lowest"].includes(t));
+      const wantsRange = meaningful.some((t) => ["range", "spread"].includes(t))
+        || wantsDifference;
+      // Benchmark asks ("which clients have more users than the
+      // average?", "how many clients are above average in
+      // devices?", "clients below the median", Hinglish
+      // "average se zyada users wale clients", "ausat se kam
+      // devices wale clients") want the filtered list against
+      // the average/median itself; before, only the average
+      // headline answered (or the most/fewest headline in
+      // Hinglish, where zyada/kam normalize to most/fewest).
+      // Direction comes from the raw phrase for that reason.
+      const benchmarkWord = /\bmedian\b/.test(rawQ) ? "median"
+        : /\b(average|mean|ausat|ausatan)\b/.test(rawQ) ? "average" : null;
+      const benchmarkDir = !benchmarkWord ? null
+        : /\b(more|greater|higher|above|over|exceeding)\b[^?]*\b(average|mean|median)\b/.test(rawQ)
+          || /\b(average|mean|median|ausat|ausatan)\s+se\s+(zyada|jyada|adhik)\b/.test(rawQ)
+          ? "above"
+          : /\b(fewer|less|lower|below|under)\b[^?]*\b(average|mean|median)\b/.test(rawQ)
+            || /\b(average|mean|median|ausat|ausatan)\s+se\s+kam\b/.test(rawQ)
+            ? "below" : null;
+      const wantsBenchmark = benchmarkDir !== null &&
+        !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+          "tech", "lead", "leads"].includes(t));
       const ascending = [...clientFootprintRanking]
         .sort((a, b) => (a.count - b.count)
           || String(a.clientId).localeCompare(String(b.clientId)));
@@ -2671,6 +2709,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             : `${lead.sum} ${footprintMetric} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}`;
           parts.push(`${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}). ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
         }
+      } else if (wantsBenchmark) {
+        const benchmarkValue = benchmarkWord === "median"
+          ? median : total / clientCount;
+        const benchmarkShown = benchmarkWord === "median" ? median : average;
+        const rows = clientFootprintRanking.filter((r) =>
+          benchmarkDir === "above" ? r.count > benchmarkValue
+            : r.count < benchmarkValue);
+        parts.push(rows.length
+          ? `Clients ${benchmarkDir} ${benchmarkWord === "median" ? "the median" : "average"} in ${footprintMetric} (${rows.length} of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): ${rows.map((r) => `${r.label} ${r.count}`).join("; ")}.`
+          : `Clients ${benchmarkDir} ${benchmarkWord === "median" ? "the median" : "average"} in ${footprintMetric} (0 of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): none.`);
       } else if (ordinal && ordinal <= clientCount) {
         const ranked = wantsFewest ? ascending : clientFootprintRanking;
         const pick = ranked[ordinal - 1];
@@ -2681,7 +2729,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const largest = clientFootprintRanking[0];
         const smallestAll = ascending.filter((r) => r.count === smallest.count);
         const largestAll = clientFootprintRanking.filter((r) => r.count === largest.count);
-        parts.push(`${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} range: ${smallest.count} to ${largest.count} ${footprintMetric} (spread ${largest.count - smallest.count}), smallest ${smallestAll.map((r) => r.label).join(" and ")} (${smallest.count}${smallestAll.length > 1 ? " each" : ""}), largest ${largestAll.map((r) => r.label).join(" and ")} (${largest.count}${largestAll.length > 1 ? " each" : ""}), across ${clientCount} clients (total ${total}, average ${average}, median ${median}).`);
+        parts.push(wantsDifference
+          ? `Difference between the largest and smallest client by ${footprintMetric}: ${largest.count - smallest.count} ${footprintMetric} (largest ${largestAll.map((r) => r.label).join(" and ")} ${largest.count}${largestAll.length > 1 ? " each" : ""}, smallest ${smallestAll.map((r) => r.label).join(" and ")} ${smallest.count}${smallestAll.length > 1 ? " each" : ""}), across ${clientCount} clients (total ${total}, average ${average}, median ${median}).`
+          : `${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} range: ${smallest.count} to ${largest.count} ${footprintMetric} (spread ${largest.count - smallest.count}), smallest ${smallestAll.map((r) => r.label).join(" and ")} (${smallest.count}${smallestAll.length > 1 ? " each" : ""}), largest ${largestAll.map((r) => r.label).join(" and ")} (${largest.count}${largestAll.length > 1 ? " each" : ""}), across ${clientCount} clients (total ${total}, average ${average}, median ${median}).`);
       } else if (sliceN && sliceN >= 1 && !thresholdMatch) {
         const ranked = wantsFewest || meaningful.includes("bottom")
           ? ascending : clientFootprintRanking;
