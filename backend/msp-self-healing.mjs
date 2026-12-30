@@ -2568,6 +2568,121 @@ function buildTermClientsAnswer(graph, cleanQ) {
   return null;
 }
 
+// Sibling asks ("clients sharing a manager with CL-001", "which
+// clients share a tech lead with CL-001?", "clients in the same city
+// as CL-001", "which clients use the same stack as Rossi?", Hinglish
+// "CL-001 ke manager ke aur clients kaun se hain?") want the OTHER
+// clients holding the anchor client's relation target. Before this
+// they answered only the anchor's own relation and trailed the
+// matched-record line, never naming a sibling. A share/same/else
+// trigger plus a relation noun plus a resolvable anchor client (by
+// explicit ID or name) answers direct and exclusive from the edges;
+// a stale/fresh/missing qualifier filters the siblings by evaluated
+// state. Plain relation asks ("who manages Rossi?") carry no trigger
+// and keep their own path.
+function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicitId = null) {
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  const trigger = has("share", "shares", "sharing", "shared", "same", "else",
+    "other", "others", "besides", "dusre", "doosre", "wahi")
+    || (explicitId && /\baur\b/i.test(cleanQ));
+  if (!trigger) return null;
+  const intents = [
+    { type: "MANAGED_BY", noun: "a manager", when: has("manages", "manage", "managed", "manager") },
+    { type: "TECH_LEAD", noun: "a tech lead", when: has("tech", "lead", "leads", "tech-lead") },
+    { type: "LOCATED_IN", noun: has("city", "cities") ? "a city" : "a location", when: has("located", "location", "locations", "city", "cities", "where") },
+    { type: "RUNS_STACK", noun: "a stack", when: has("stack", "stacks", "runs", "run") },
+    { type: "IN_INDUSTRY", noun: "an industry", when: has("industry", "industries") },
+    { type: "SERVED_BY", noun: "a provider", when: has("served", "serves", "provider") },
+    { type: "SUBJECT_TO", noun: "a compliance standard", when: has("compliance", "standard", "standards", "framework", "frameworks", "subject", "governed") }
+  ].filter((i) => i.when);
+  if (!intents.length) return null;
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+  const clientNodes = nodes.filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"));
+  let anchors = [];
+  if (explicitId) {
+    anchors = clientNodes
+      .filter((n) => String(n.label || "").toUpperCase().startsWith(explicitId))
+      .map((n) => ({ id: n.id, label: String(n.label || n.id) }));
+  } else {
+    const generic = new Set([
+      "management", "engineering", "clinic", "hotel", "foundation",
+      "manufacturing", "property", "medical", "wellness", "chartered",
+      "accountants", "machining", "group"
+    ]);
+    anchors = clientNodes
+      .filter((n) => String(n.label || "").toLowerCase()
+        .split(/[^a-z0-9-]+/).filter(Boolean)
+        .some((t) => t.length >= 4 && !generic.has(t) && !/^cl-\d+$/.test(t) && tokens.includes(t)))
+      .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    if (anchors.length > 3) anchors = [];
+  }
+  if (!anchors.length) return null;
+  const state = has("stale") ? "stale"
+    : has("fresh") ? "fresh"
+    : has("missing", "incomplete") ? "missing-info"
+    : has("unverified") ? "unverified"
+    : null;
+  const stateLabel = state === "missing-info" ? "missing info" : state;
+  const inState = (clientId) => {
+    if (!state) return true;
+    const ev = evaluatedRecords.find((r) => r.clientId === clientId);
+    if (!ev) return false;
+    if (state === "stale") return ev.status === "stale";
+    if (state === "fresh") return ev.status === "fresh";
+    if (state === "unverified") return ev.ageDays === null;
+    return ev.reasons.some((r) => r.startsWith("missing_"));
+  };
+  const targetIds = [];
+  const siblingIds = new Set();
+  const sentences = [];
+  for (const anchor of anchors) {
+    for (const intent of intents) {
+      const targets = edges
+        .filter((e) => e?.type === intent.type && e?.source === anchor.id)
+        .map((e) => e.target);
+      if (!targets.length) {
+        sentences.push(`${anchor.label} has no ${intent.noun.replace(/^an? /, "")} recorded, so no clients share one with it.`);
+        continue;
+      }
+      for (const targetId of targets) {
+        targetIds.push(targetId);
+        const targetLabel = labelById.get(targetId) || String(targetId);
+        const allSiblings = [...new Set(edges
+          .filter((e) => e?.type === intent.type && e?.target === targetId
+            && !anchors.some((a) => a.id === e?.source)
+            && typeof e?.source === "string" && e.source.startsWith("client-"))
+          .map((e) => e.source))]
+          .map((id) => ({ id, label: labelById.get(id) || id }))
+          .sort((a, b) => a.label.localeCompare(b.label));
+        const siblings = allSiblings.filter((s) => inState(s.id));
+        for (const s of siblings) siblingIds.add(String(s.label).split(" ")[0]);
+        const subject = `Clients sharing ${intent.noun} with ${anchor.label} (${targetLabel})`;
+        if (!allSiblings.length) {
+          sentences.push(`No other clients share ${intent.noun} with ${anchor.label} (${targetLabel}).`);
+        } else if (state && !siblings.length) {
+          sentences.push(`${subject}: ${allSiblings.length}, none ${stateLabel}.`);
+        } else if (state) {
+          sentences.push(`${subject}: ${allSiblings.length}, ${siblings.length} ${stateLabel}: ${siblings.map((s) => s.label).join("; ")}.`);
+        } else {
+          sentences.push(`${subject} (${siblings.length}): ${siblings.map((s) => s.label).join("; ")}.`);
+        }
+      }
+    }
+  }
+  return {
+    anchorIds: anchors.map((a) => String(a.label).split(" ")[0]),
+    types: intents.map((i) => i.type),
+    clientIds: [...siblingIds].sort(),
+    state,
+    nodeIds: [...new Set(targetIds)],
+    text: sentences.join(" ")
+  };
+}
+
 export function askSyntheticRecords({
   graph,
   stateFile,
@@ -2625,7 +2740,13 @@ export function askSyntheticRecords({
   const evaluatedRecords = runStalenessCheck({
     graph, stateFile, windowDays: search.windowDays, asOf: search.asOf
   }).records;
-  const personClients = explicitId ? null : buildPersonClientsAnswer(graph, search.q, evaluatedRecords);
+  const siblingClients = compare ? null
+    : buildSiblingClientsAnswer(graph, search.q, evaluatedRecords, explicitId);
+  if (siblingClients) {
+    matches = [];
+    nodeMatches = nodeMatches.filter((n) => siblingClients.nodeIds.includes(n.id));
+  }
+  const personClients = (explicitId || siblingClients) ? null : buildPersonClientsAnswer(graph, search.q, evaluatedRecords);
   if (personClients) {
     matches = [];
     nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
@@ -2642,7 +2763,7 @@ export function askSyntheticRecords({
   // no-record line instead of silence. Named form is exclusive: the
   // token-search trail must not follow the direct answer.
   let clientRelation = null;
-  if (!compare && !personClients) {
+  if (!compare && !personClients && !siblingClients) {
     const qTokens = normalizeAskTokens(search.q);
     const has = (...words) => words.some((w) => qTokens.includes(w));
     const intents = [
@@ -2717,7 +2838,7 @@ export function askSyntheticRecords({
   // same scoping as the named relation asks above. Exclusive: the
   // edge list stands alone, no "Matched N record(s)" trail.
   let connections = null;
-  if (!compare && !personClients) {
+  if (!compare && !personClients && !siblingClients) {
     const qTokens = normalizeAskTokens(search.q);
     const wantsConnections = qTokens.some((t) =>
       ["connected", "connection", "connections", "related", "linked", "links"].includes(t));
@@ -2774,7 +2895,7 @@ export function askSyntheticRecords({
   }
   // Named target filters are more specific than the aggregate roster:
   // "list clients in Seattle" must not return every client.
-  const targetFilter = (!compare && !personClients && !clientRelation && !connections && !explicitId)
+  const targetFilter = (!compare && !personClients && !siblingClients && !clientRelation && !connections && !explicitId)
     ? buildTargetClientsAnswer(graph, search.q, evaluatedRecords)
     : null;
   if (targetFilter) {
@@ -2783,7 +2904,7 @@ export function askSyntheticRecords({
   }
   // Unknown-term client asks (HIPAA, Microsoft 365) answer honest and
   // exclusive instead of leading with a stray decision-record card.
-  const termFilter = (!compare && !personClients && !clientRelation && !connections && !targetFilter && !explicitId)
+  const termFilter = (!compare && !personClients && !siblingClients && !clientRelation && !connections && !targetFilter && !explicitId)
     ? buildTermClientsAnswer(graph, search.q)
     : null;
   if (termFilter) {
@@ -2852,6 +2973,8 @@ export function askSyntheticRecords({
   let answer;
   if (compare) {
     answer = compareAnswer;
+  } else if (siblingClients) {
+    answer = siblingClients.text;
   } else if (personClients) {
     answer = personClients.text;
   } else if (connections) {
@@ -2884,7 +3007,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if (aggregate?.exclusive && !compare && !personClients && !clientRelation && !connections && !targetFilter && !termFilter) {
+  if (aggregate?.exclusive && !compare && !personClients && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
     matches = [];
     nodeMatches = [];
   }
@@ -2921,6 +3044,14 @@ export function askSyntheticRecords({
       : null,
     termFilter: termFilter
       ? { term: termFilter.term, kind: termFilter.kind, clientIds: termFilter.clientIds }
+      : null,
+    siblingClients: siblingClients
+      ? {
+        anchorIds: siblingClients.anchorIds,
+        types: siblingClients.types,
+        clientIds: siblingClients.clientIds,
+        state: siblingClients.state
+      }
       : null,
     matches,
     nodeMatches,

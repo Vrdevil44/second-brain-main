@@ -1078,4 +1078,113 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(rossiGuard2.answer,
     /CL-003 \u00b7 Rossi Foundation is managed by Lucia Fernandez\./);
   assert.doesNotMatch(rossiGuard2.answer, /Matched \d+ synthetic MSP record/);
+
+  // Sibling/shared-target asks resolve the anchor client, follow its
+  // edge to the shared target, and list the OTHER clients on that
+  // target, direct and exclusive. CL-001: Lucia also manages
+  // CL-003/005/006, Yuki also leads CL-002/006/008, Seattle is
+  // CL-001 alone, DR-ARCH-02 also runs CL-002/006, Manufacturing
+  // also holds CL-002/008, and no compliance standard is recorded.
+  // Rossi is two anchors on two stacks (DR-ARCH-02 siblings
+  // CL-002/006, DR-ARCH-08 sibling CL-009); CL-006 is the positive
+  // compliance anchor (Provincial health -> CL-007, BC PIPA -> CL-009).
+  for (const [q, siblingClients, answer] of [
+    ['clients sharing a manager with CL-001',
+      { anchorIds: ['CL-001'], types: ['MANAGED_BY'],
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+      /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/],
+    ['CL-001 ke manager ke aur clients kaun se hain?',
+      { anchorIds: ['CL-001'], types: ['MANAGED_BY'],
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+      /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/],
+    ['which clients share a tech lead with CL-001?',
+      { anchorIds: ['CL-001'], types: ['TECH_LEAD'],
+        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null },
+      /^Clients sharing a tech lead with CL-001 · Rossi Fabrication \(Yuki Tanabe\) \(3\): CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic; CL-008 · Juniper Machining\.$/],
+    ['clients in the same city as CL-001',
+      { anchorIds: ['CL-001'], types: ['LOCATED_IN'], clientIds: [], state: null },
+      /^No other clients share a city with CL-001 · Rossi Fabrication \(Seattle, WA\)\.$/],
+    ['which clients use the same stack as CL-001?',
+      { anchorIds: ['CL-001'], types: ['RUNS_STACK'],
+        clientIds: ['CL-002', 'CL-006'], state: null },
+      /^Clients sharing a stack with CL-001 · Rossi Fabrication \(Decision Record DR-ARCH-02: Appliance Continuity\) \(2\): CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic\.$/],
+    ['which clients use the same stack as Rossi?',
+      { anchorIds: ['CL-001', 'CL-003'], types: ['RUNS_STACK'],
+        clientIds: ['CL-002', 'CL-006', 'CL-009'], state: null },
+      /^Clients sharing a stack with CL-001 · Rossi Fabrication \(Decision Record DR-ARCH-02: Appliance Continuity\) \(2\): CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic\. Clients sharing a stack with CL-003 · Rossi Foundation \(Decision Record DR-ARCH-08: Legacy Mixed\) \(1\): CL-009 · Clearwaterline Chartered Accountants\.$/],
+    ['same industry as CL-001',
+      { anchorIds: ['CL-001'], types: ['IN_INDUSTRY'],
+        clientIds: ['CL-002', 'CL-008'], state: null },
+      /^Clients sharing an industry with CL-001 · Rossi Fabrication \(Manufacturing and distribution\) \(2\): CL-002 · Alder Manufacturing; CL-008 · Juniper Machining\.$/],
+    ['clients subject to the same compliance as CL-006',
+      { anchorIds: ['CL-006'], types: ['SUBJECT_TO'],
+        clientIds: ['CL-007', 'CL-009'], state: null },
+      /^Clients sharing a compliance standard with CL-006 · Westbrook Wellness Clinic \(Provincial health privacy law\) \(1\): CL-007 · Ahmed Medical Clinic\. Clients sharing a compliance standard with CL-006 · Westbrook Wellness Clinic \(BC PIPA privacy\) \(1\): CL-009 · Clearwaterline Chartered Accountants\.$/],
+    ['same compliance as CL-001',
+      { anchorIds: ['CL-001'], types: ['SUBJECT_TO'], clientIds: [], state: null },
+      /^CL-001 · Rossi Fabrication has no compliance standard recorded, so no clients share one with it\.$/]
+  ]) {
+    const sibling = ask(q);
+    assert.equal(sibling.aggregate, null, q);
+    assert.equal(sibling.matchedCount, 0, q);
+    assert.deepEqual(sibling.matches, [], q);
+    assert.equal(sibling.clientRelation, null, q);
+    assert.equal(sibling.targetFilter, null, q);
+    assert.equal(sibling.termFilter, null, q);
+    assert.equal(sibling.connections, null, q);
+    assert.deepEqual(sibling.siblingClients, siblingClients, q);
+    assert.match(sibling.answer, answer, q);
+    assert.doesNotMatch(sibling.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Guards: plain relation/person/target asks carry no sibling
+  // trigger and keep their own paths; the anchor-less shared-role
+  // ask stays on the aggregate grouping.
+  const siblingGuardManager = ask('who manages Rossi?');
+  assert.equal(siblingGuardManager.siblingClients, null);
+  assert.equal(siblingGuardManager.aggregate, null);
+  assert.equal(siblingGuardManager.matchedCount, 2);
+  assert.deepEqual(siblingGuardManager.clientRelation,
+    { clientIds: ['CL-001', 'CL-003'], types: ['MANAGED_BY'] });
+  assert.match(siblingGuardManager.answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\. CL-003 · Rossi Foundation is managed by Lucia Fernandez\.$/);
+  assert.doesNotMatch(siblingGuardManager.answer, /CL-005|CL-006/);
+  const siblingGuardLucia = ask("show Lucia's clients");
+  assert.equal(siblingGuardLucia.siblingClients, null);
+  assert.equal(siblingGuardLucia.aggregate, null);
+  assert.equal(siblingGuardLucia.matchedCount, 0);
+  assert.match(siblingGuardLucia.answer, luciaManaged);
+  assert.doesNotMatch(siblingGuardLucia.answer, /stale|fresh/i);
+  const siblingGuardShared = ask('which clients share the same manager?');
+  assert.equal(siblingGuardShared.siblingClients, null);
+  assert.equal(siblingGuardShared.aggregate.exclusive, true);
+  assert.match(siblingGuardShared.answer, /Clients sharing a manager:/);
+  // Multi-anchor sibling ask: "Rossi" anchors BOTH CL-001 and CL-003,
+  // and both are managed by Lucia Fernandez (who also manages CL-005
+  // and CL-006). ALL anchors are excluded from every sibling list and
+  // from the union, so neither Rossi client appears as the other's
+  // sibling; each anchor sentence lists CL-005 + CL-006 only.
+  const rossiSiblings = ask('which clients share a manager with Rossi?');
+  assert.equal(rossiSiblings.aggregate, null);
+  assert.equal(rossiSiblings.matchedCount, 0);
+  assert.deepEqual(rossiSiblings.matches, []);
+  assert.deepEqual(rossiSiblings.siblingClients, {
+    anchorIds: ['CL-001', 'CL-003'],
+    types: ['MANAGED_BY'],
+    clientIds: ['CL-005', 'CL-006'],
+    state: null
+  });
+  assert.match(rossiSiblings.answer,
+    /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(2\): CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\. Clients sharing a manager with CL-003 · Rossi Foundation \(Lucia Fernandez\) \(2\): CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+  assert.doesNotMatch(rossiSiblings.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+  const siblingGuardSeattle = ask('which clients are in Seattle?');
+  assert.equal(siblingGuardSeattle.siblingClients, null);
+  assert.deepEqual(siblingGuardSeattle.targetFilter, {
+    targetIds: ['place-seattle-wa'],
+    types: ['LOCATED_IN'],
+    clientIds: ['CL-001'],
+    state: null
+  });
 });
