@@ -3771,3 +3771,85 @@ test('23) ask role intersection, person difference and top-N ranking answer dire
   assert.match(topOne.answer,
     /Top 1 managers by client count \(2 shown: tie at the cutoff\)/);
 });
+
+test('24) ask two-person common clients, intersection percentage and users threshold answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-common-threshold-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // QA-derived from graph.json edges: Lucia all-role
+  // CL-001/003/005/006, Yuki all-role CL-001/002/006/008, common
+  // CL-001 + CL-006 (2 of 10 = 20%). Harpreet CL-004/008/009/010
+  // and Emily CL-003/005/007 share none. Users: CL-007 187,
+  // CL-002 164, CL-005 62, CL-001 21, CL-003 5, CL-008 2,
+  // CL-010 2. Before this the second person was dropped from
+  // common asks, the intersection percentage never printed, and
+  // a users threshold answered the most-users ranking.
+  for (const q of [
+    'how many clients do Lucia and Yuki both work on?',
+    'Lucia aur Yuki dono ke common clients kaun se hain?'
+  ]) {
+    const r = ask(q);
+    assert.equal(r.ok, true, q);
+    assert.deepEqual(r.personClients.clientIds, ['CL-001', 'CL-006'], q);
+    assert.match(r.answer,
+      /Common clients of Lucia Fernandez and Yuki Tanabe \(2\)/, q);
+    assert.ok(!r.answer.includes('CL-003'), q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+  const emptyCommon = ask('common clients of Harpreet and Emily');
+  assert.deepEqual(emptyCommon.personClients.clientIds, []);
+  assert.match(emptyCommon.answer,
+    /Common clients of Harpreet Gill and Emily Sorensen \(0\): none\./);
+
+  // Percentage leads with the roster share, list follows.
+  const pct = ask('what percentage of clients are managed by Lucia and tech-led by Yuki?');
+  assert.equal(pct.ok, true);
+  assert.match(pct.answer,
+    /^20% of clients \(2 of 10\) are managed by Lucia Fernandez and tech-led by Yuki Tanabe\./);
+  assert.deepEqual(pct.personClients.clientIds, ['CL-001', 'CL-006']);
+  const pctCommon = ask('what percentage of clients do Lucia and Yuki both work on?');
+  assert.match(pctCommon.answer,
+    /^20% of clients \(2 of 10\) are common to Lucia Fernandez and Yuki Tanabe\./);
+
+  // Users threshold filters the footprint ranking, English and
+  // Hinglish, empty threshold answers honest none.
+  for (const c of [
+    { q: 'clients with more than 50 users',
+      head: /Clients with more than 50 users \(3 of 10\)/,
+      has: ['CL-007 · Ahmed Medical Clinic 187',
+        'CL-002 · Alder Manufacturing 164',
+        'CL-005 · MacLeod & Lindgren Engineering 62'],
+      lacks: ['CL-004'] },
+    { q: '50 se zyada users wale clients',
+      head: /Clients with more than 50 users \(3 of 10\)/,
+      has: ['CL-007 · Ahmed Medical Clinic 187'], lacks: ['CL-004'] },
+    { q: 'clients with at least 100 users',
+      head: /Clients with at least 100 users \(2 of 10\)/,
+      has: ['CL-002 · Alder Manufacturing 164'], lacks: ['CL-005'] },
+    { q: 'kam se kam 100 users wale clients',
+      head: /Clients with at least 100 users \(2 of 10\)/,
+      has: ['CL-007 · Ahmed Medical Clinic 187'], lacks: ['CL-005'] },
+    { q: 'clients with fewer than 30 users',
+      head: /Clients with fewer than 30 users \(4 of 10\)/,
+      has: ['CL-001 · Rossi Fabrication 21',
+        'CL-003 · Rossi Foundation 5',
+        'CL-008 · Juniper Machining 2',
+        'CL-010 · Johansson Property Management 2'],
+      lacks: ['CL-009'] },
+    { q: 'clients with more than 200 users',
+      head: /Clients with more than 200 users \(0 of 10\): none\./,
+      has: [], lacks: ['CL-007'] }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    assert.match(r.answer, c.head, c.q);
+    for (const label of c.has) assert.ok(r.answer.includes(label), `${c.q} missing ${label}`);
+    for (const label of c.lacks) assert.ok(!r.answer.includes(label), `${c.q} must not list ${label}`);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+});

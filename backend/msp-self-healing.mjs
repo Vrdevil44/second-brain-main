@@ -1624,7 +1624,12 @@ const AGGREGATE_VOCAB = new Set([
   "more", "than", "fewer", "less", "that",
   // Top-N ranking asks ("top 3 managers by client count"): without
   // top/by the ask fell out of the vocabulary into a stray node card.
-  "top", "by"
+  "top", "by",
+  // Footprint threshold asks ("clients over 50 users", "at least
+  // 100 users", "under 30 users"): without these the threshold ask
+  // fell out of the vocabulary instead of filtering the ranking.
+  "over", "above", "under", "below", "greater", "minimum",
+  "maximum", "exceeding", "exceed", "exceeds"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -2216,7 +2221,46 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             ? `Most ${footprintMetric}: tie between ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
             : `Most ${footprintMetric}: ${leaders[0]} (${edgeCount} ${footprintMetric}).`;
       }
-      parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+      // Threshold asks ("clients with more than 50 users", "at
+      // least 100 users", "fewer than 30 users", Hinglish "50 se
+      // zyada users wale clients", "kam se kam 100 users") want
+      // the filtered list, never the most-users headline. Parse
+      // the raw question: Hinglish zyada/kam normalize to
+      // most/fewest and "se" drops out, so tokens alone lose the
+      // comparison direction.
+      const rawQ = ` ${cleanQ.toLowerCase()} `;
+      const thresholdPatterns = [
+        { op: "gt", phrase: "more than", re: /\b(?:more than|over|above|greater than|exceeding|exceeds?)\s+(\d[\d,]*)/ },
+        { op: "gt", phrase: "more than", re: /\b(\d[\d,]*)\s+se\s+(?:zyada|jyada|adhik)\b/ },
+        { op: "gte", phrase: "at least", re: /\b(?:at least|minimum(?: of)?|kam se kam)\s+(\d[\d,]*)/ },
+        { op: "gte", phrase: "at least", re: /\b(\d[\d,]*)\s+or more\b/ },
+        { op: "lt", phrase: "fewer than", re: /\b(?:fewer than|less than|under|below)\s+(\d[\d,]*)/ },
+        { op: "lt", phrase: "fewer than", re: /\b(\d[\d,]*)\s+se\s+kam\b/ },
+        { op: "lte", phrase: "at most", re: /\b(?:at most|maximum(?: of)?)\s+(\d[\d,]*)/ },
+        { op: "lte", phrase: "at most", re: /\b(\d[\d,]*)\s+or (?:fewer|less)\b/ }
+      ];
+      let thresholdMatch = null;
+      let thresholdValue = null;
+      for (const pattern of thresholdPatterns) {
+        const m = rawQ.match(pattern.re);
+        if (m) {
+          thresholdMatch = pattern;
+          thresholdValue = Number(m[1].replace(/,/g, ""));
+          break;
+        }
+      }
+      if (thresholdMatch && Number.isFinite(thresholdValue)) {
+        const inThreshold = clientFootprintRanking.filter((r) =>
+          thresholdMatch.op === "gt" ? r.count > thresholdValue
+            : thresholdMatch.op === "gte" ? r.count >= thresholdValue
+              : thresholdMatch.op === "lt" ? r.count < thresholdValue
+                : r.count <= thresholdValue);
+        parts.push(inThreshold.length
+          ? `Clients with ${thresholdMatch.phrase} ${thresholdValue} ${footprintMetric} (${inThreshold.length} of ${clientCount}): ${inThreshold.map((r) => `${r.label} ${r.count}`).join("; ")}.`
+          : `Clients with ${thresholdMatch.phrase} ${thresholdValue} ${footprintMetric} (0 of ${clientCount}): none.`);
+      } else {
+        parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+      }
     } else {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
     }
@@ -3139,14 +3183,60 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           const leadIds = new Set(clientsOf("TECH_LEAD", lead.id).map((c) => c.id));
           const both = clientsOf("MANAGED_BY", manager.id)
             .filter((c) => leadIds.has(c.id));
+          // "What percentage of clients are managed by Lucia and
+          // tech-led by Yuki?" wants the share of the whole
+          // roster leading the list, not the list alone.
+          const rosterTotal = evaluatedRecords.length
+            || nodes.filter((n) => typeof n?.id === "string"
+              && n.id.startsWith("client-")).length;
+          const sharePrefix = wantsPercentageAsk(tokens) && rosterTotal
+            ? `${sharePercent(both.length, rosterTotal)} of clients (${both.length} of ${rosterTotal}) are managed by ${manager.label} and tech-led by ${lead.label}. `
+            : "";
           return {
             ...base,
             clientIds: both.map((c) => String(c.label).split(" ")[0]).sort(),
-            text: both.length
+            text: sharePrefix + (both.length
               ? `Clients managed by ${manager.label} and tech-led by ${lead.label} (${both.length}): ${both.map((c) => c.label).join("; ")}.`
-              : `Clients managed by ${manager.label} and tech-led by ${lead.label} (0): none.`
+              : `Clients managed by ${manager.label} and tech-led by ${lead.label} (0): none.`)
           };
         }
+      }
+      // Two-person common/both asks without role cues ("how many
+      // clients do Lucia and Yuki both work on?", Hinglish "Lucia
+      // aur Yuki dono ke common clients kaun se hain?") want the
+      // intersection of each person's all-role clients (managed
+      // union tech-led). Before this only the first person
+      // answered and the second name was silently dropped.
+      const wantsCommon = has("both", "common", "shared", "same")
+        || /\bdono\b/i.test(cleanQ);
+      if (wantsCommon) {
+        const allRoleClients = (personId) => {
+          const byId = new Map();
+          for (const type of ["MANAGED_BY", "TECH_LEAD"]) {
+            for (const c of clientsOf(type, personId)) byId.set(c.id, c);
+          }
+          return [...byId.values()]
+            .sort((a, b) => a.label.localeCompare(b.label));
+        };
+        const [first, second] = namedPeople.map((x) => ({
+          label: String(x.person.label || x.person.id),
+          clients: allRoleClients(x.person.id)
+        }));
+        const secondIds = new Set(second.clients.map((c) => c.id));
+        const common = first.clients.filter((c) => secondIds.has(c.id));
+        const rosterTotal = evaluatedRecords.length
+          || nodes.filter((n) => typeof n?.id === "string"
+            && n.id.startsWith("client-")).length;
+        const sharePrefix = wantsPercentageAsk(tokens) && rosterTotal
+          ? `${sharePercent(common.length, rosterTotal)} of clients (${common.length} of ${rosterTotal}) are common to ${first.label} and ${second.label}. `
+          : "";
+        return {
+          ...base,
+          clientIds: common.map((c) => String(c.label).split(" ")[0]).sort(),
+          text: sharePrefix + (common.length
+            ? `Common clients of ${first.label} and ${second.label} (${common.length}): ${common.map((c) => c.label).join("; ")}.`
+            : `Common clients of ${first.label} and ${second.label} (0): none.`)
+        };
       }
     }
   }
