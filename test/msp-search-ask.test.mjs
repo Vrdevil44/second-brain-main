@@ -6701,3 +6701,44 @@ test('76) ask Hinglish top-N state + window-share slice + ratio group slices', (
   assert.match(ask('which client has the highest devices per user ratio?').answer,
     /Highest devices per user: CL-008/);
 });
+
+test('77) ask client-ratio slices + Hinglish window-share slice', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-client-ratio-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, top/bottom-N client-ratio asks ignored the N and
+  // direction (average / highest / lowest headline only), the
+  // Hinglish bottom form never parsed (digit before "client"
+  // missing from the bottom-N noun list), and Hinglish
+  // window-share slices fell to the client-count ranking with
+  // no share and no window scope. QA-derived from graph.json:
+  // client ratio CL-008/CL-010 2.00 tied top, CL-001 1.71;
+  // bottom CL-005 1.32, CL-003 1.40; not-verified-in-30d
+  // shares Harpreet/Lucia 40.0% (4 of 10), Kevin/Tom 10.0%.
+  assert.match(ask('show the top 2 clients by devices per user ratio').answer,
+    /Top 2 clients by devices per user ratio: CL-008 · Juniper Machining 2\.00 \(4 devices, 2 users\); CL-010 · Johansson Property Management 2\.00 \(4 devices, 2 users\)\./);
+  assert.match(ask('show the bottom 2 clients by devices per user ratio').answer,
+    /Bottom 2 clients by devices per user ratio: CL-005 · MacLeod & Lindgren Engineering 1\.32 \(82 devices, 62 users\); CL-003 · Rossi Foundation 1\.40 \(7 devices, 5 users\)\./);
+  assert.match(ask('sabse zyada ratio wale 2 client dikhao').answer,
+    /Top 2 clients by devices per user ratio: CL-008/);
+  assert.match(ask('sabse kam ratio wale 2 client dikhao').answer,
+    /Bottom 2 clients by devices per user ratio: CL-005/);
+  assert.match(ask('30 din se verified nahi wale sabse zyada share wale 2 manager dikhao').answer,
+    /Top 2 managers by share of not verified in the last 30 days clients: Harpreet Gill 40\.0% \(4 of 10\); Lucia Fernandez 40\.0% \(4 of 10\)\./);
+  assert.match(ask('30 din se verified nahi hai, sabse zyada wale 2 manager dikhao').answer,
+    /Top 2 managers by share of not verified in the last 30 days clients: Harpreet Gill 40\.0%/);
+  assert.match(ask('sabse kam share wale 2 manager dikhao 30 din se verified nahi').answer,
+    /Bottom 2 managers by share of not verified in the last 30 days clients: Kevin Nakamura 10\.0% \(1 of 10\); Tom Becker 10\.0% \(1 of 10\)\./);
+  assert.doesNotMatch(ask('show the top 2 managers by share of clients not verified in 30 days').answer,
+    /by client count/);
+  // Guards: highest/lowest/average and bare share unchanged.
+  assert.match(ask('which client has the highest devices per user ratio?').answer,
+    /Highest devices per user: CL-008/);
+  assert.match(ask('which client has the lowest devices per user ratio?').answer,
+    /Lowest devices per user: CL-005/);
+  assert.doesNotMatch(ask('what share of clients not verified in 30 days does each manager hold?').answer,
+    /Top 2 managers by share/);
+});

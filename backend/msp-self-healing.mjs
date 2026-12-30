@@ -2774,13 +2774,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // the verified-in-window form (empty pool) still listed the
   // unscoped sharing groups as if they were the share. An
   // empty pool's share is undefined, never 0%.
+  // Hinglish window-share slice ("30 din se verified nahi
+  // wale sabse zyada share wale 2 manager", "sabse kam share
+  // wale 2 manager dikhao 30 din se verified nahi"): most/
+  // fewest plus the digit directly before the group noun is
+  // unambiguous even without a share/clients token; before,
+  // those fell to the client-count ranking with no share and
+  // no window scope stated.
+  const windowHinglishSlice = stateGroupKinds.length === 1 &&
+    meaningful.some((t) => ["most", "fewest", "least",
+      "lowest"].includes(t)) &&
+    meaningful.some((t, j) => /^\d+$/.test(t) &&
+      stateGroupKinds[0].words.includes(meaningful[j + 1]));
   const windowGroupShareAsk = verifiedWindowMatch &&
     !stateGroupAsk && !stateGroupFootprintAsk &&
     stateGroupKinds.length === 1 &&
-    meaningful.some((t) => ["share", "percentage", "percent",
+    ((meaningful.some((t) => ["share", "percentage", "percent",
       "proportion"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records",
-      "record"].includes(t)) &&
+      "record"].includes(t))) || windowHinglishSlice) &&
     !meaningful.some((t) => ["users", "user", "devices",
       "device", "questions", "question"].includes(t))
     ? stateGroupKinds[0] : null;
@@ -2895,11 +2907,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const windowSliceAt = meaningful.findIndex((t, i) =>
       ["top", "bottom"].includes(t) &&
       /^\d+$/.test(meaningful[i + 1] || ""));
+    // Hinglish slice carries the digit before the group noun;
+    // sabse normalizes to most in both forms, so a fewest
+    // word decides bottom.
+    const windowHinglishAt = windowSliceAt >= 0 ||
+        !meaningful.some((t) => ["most", "fewest", "least",
+          "lowest"].includes(t)) ? -1
+      : meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
+          windowGroupShareAsk.words.includes(meaningful[j + 1]));
     let sliceHeadline = "";
-    if (windowSliceAt >= 0 && !ordinalHeadline &&
-        pool.length > 0 && rows.length) {
-      const n = Number(meaningful[windowSliceAt + 1]);
-      const isBottom = meaningful[windowSliceAt] === "bottom";
+    if ((windowSliceAt >= 0 || windowHinglishAt >= 0) &&
+        !ordinalHeadline && pool.length > 0 && rows.length) {
+      const n = windowSliceAt >= 0
+        ? Number(meaningful[windowSliceAt + 1])
+        : Number(meaningful[windowHinglishAt]);
+      const isBottom = windowSliceAt >= 0
+        ? meaningful[windowSliceAt] === "bottom"
+        : meaningful.some((t) => ["fewest", "least",
+            "lowest"].includes(t));
       const ranked = isBottom
         ? [...rows].sort((a, b) =>
             (a.clients.length - b.clients.length) ||
@@ -3017,7 +3042,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       ? (() => {
           const i = meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
             ["manager", "managers", "city", "cities", "tech",
-              "location", "locations"].includes(meaningful[j + 1]));
+              "location", "locations", "client", "clients"]
+              .includes(meaningful[j + 1]));
           return i >= 0 ? Number(meaningful[i]) : null;
         })()
       : null;
@@ -3064,7 +3090,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     !meaningful.some((t) => ["most", "fewest", "least", "per", "each",
       "top", "workload", "workloads"].includes(t));
-  const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
+  const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top",
       "handle", "handles", "handling", "workload", "workloads"].includes(t))));
@@ -4688,6 +4714,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             } else {
               ratioHeadline = `${capWord} distinct level by ${unit} per client: none, there are only ${levels.length} distinct levels (${levels.map(fmt).join(", ")}).`;
             }
+          } else if (topN || bottomN) {
+            // Top/bottom-N client-ratio slice ("top 2 clients
+            // by devices per user ratio", "bottom 2 clients
+            // by ratio", Hinglish "sabse kam ratio wale 2
+            // client") wants that slice, ties at the cutoff
+            // shown; before, the N and direction were ignored
+            // and the average / highest / lowest headline
+            // answered a slice ask.
+            const n = bottomN || topN;
+            const ranked = bottomN
+              ? [...rows].sort((a, b) => (a.ratio - b.ratio) ||
+                  String(a.clientId).localeCompare(String(b.clientId)))
+              : rows;
+            const shown = ranked.length <= n ? ranked
+              : ranked.filter((r, i) => i < n ||
+                  Math.abs(r.ratio - ranked[n - 1].ratio) < 1e-9);
+            const tieNote = shown.length > n
+              ? ` (${shown.length} shown: tie at the cutoff)` : "";
+            ratioHeadline = `${bottomN ? "Bottom" : "Top"} ${n} clients by ${unit} ratio${tieNote}: ${shown.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`;
           }
           parts.push(`${ratioHeadline} ${unit[0].toUpperCase()}${unit.slice(1)} by client: ${ordered.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`);
         } else {
