@@ -559,6 +559,28 @@ export function buildSyntheticOrbGraph({
   };
 }
 
+const MISSING_INFO_REASONS = new Set([
+  "missing_verified_date",
+  "missing_compliance_confirmation",
+  "legacy_arch08_migration_unconfirmed"
+]);
+
+export function hasMissingInfoReasons(reasons) {
+  return Array.isArray(reasons) && reasons.some((r) => MISSING_INFO_REASONS.has(r));
+}
+
+export function isRecordFresh(ev) {
+  return Boolean(ev && !ev.flagged);
+}
+
+export function isRecordStale(ev, windowDays = DEFAULT_WINDOW_DAYS) {
+  return Boolean(ev && ev.flagged && (ev.ageDays === null || ev.ageDays > windowDays));
+}
+
+export function isRecordMissingInfo(ev) {
+  return Boolean(ev && ev.flagged && hasMissingInfoReasons(ev.reasons));
+}
+
 export function computeSyntheticCounts({
   graph,
   stateFile,
@@ -573,18 +595,12 @@ export function computeSyntheticCounts({
   let stale = 0;
   let missingInfo = 0;
   for (const r of staleness.records) {
-    if (!r.flagged) {
+    if (isRecordFresh(r)) {
       fresh++;
       continue;
     }
-    if (r.ageDays === null || r.ageDays > windowDays) stale++;
-    if (
-      r.reasons.includes("missing_verified_date") ||
-      r.reasons.includes("missing_compliance_confirmation") ||
-      r.reasons.includes("legacy_arch08_migration_unconfirmed")
-    ) {
-      missingInfo++;
-    }
+    if (isRecordStale(r, windowDays)) stale++;
+    if (isRecordMissingInfo(r)) missingInfo++;
   }
   return {
     totalRecords: staleness.totalRecords,
@@ -684,6 +700,7 @@ export function applyConversationalUpdate({
   }
 
   const remaining = generateMissingInfoQuestions({ graph, stateFile, windowDays, asOf });
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays, asOf });
   return {
     ok: true,
     status: 200,
@@ -691,6 +708,7 @@ export function applyConversationalUpdate({
     before,
     after,
     remainingQuestions: remaining.questionCount,
+    summary,
     logEntry
   };
 }
@@ -759,12 +777,9 @@ export function readChangelog({
 }
 
 function formatRecordDetail(rec, ev, windowDays) {
-  const isStale = ev.flagged && (ev.ageDays === null || ev.ageDays > windowDays);
-  const hasMissingInfo =
-    ev.reasons.includes("missing_verified_date") ||
-    ev.reasons.includes("missing_compliance_confirmation") ||
-    ev.reasons.includes("legacy_arch08_migration_unconfirmed");
-  const state = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
+  const isStale = isRecordStale(ev, windowDays);
+  const hasMissingInfo = isRecordMissingInfo(ev);
+  const state = isRecordFresh(ev) ? "fresh" : isStale ? "stale" : "missing-info";
 
   let openQuestion = null;
   if (ev.flagged) {
@@ -987,7 +1002,7 @@ export function patchSyntheticRecord({
   };
 }
 
-const ALLOWED_RECORD_STATES = new Set(["fresh", "stale", "missing-info"]);
+const ALLOWED_RECORD_STATES = new Set(["fresh", "stale", "missing-info", "missing"]);
 const ALLOWED_RECORD_SORTS = new Set(["oldest", "newest", "id"]);
 
 export function listSyntheticRecords({
@@ -1056,15 +1071,18 @@ export function listSyntheticRecords({
 
   let items = st.records.map((rec) => {
     const ev = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
-    return formatRecordDetail(rec, ev, w);
+    return { detail: formatRecordDetail(rec, ev, w), ev };
   });
 
   if (normState) {
-    items = items.filter((r) => {
-      if (normState === "missing-info") return r.hasMissingInfo;
-      return r.state === normState;
+    items = items.filter(({ ev }) => {
+      if (normState === "missing-info" || normState === "missing") return isRecordMissingInfo(ev);
+      if (normState === "stale") return isRecordStale(ev, w);
+      return isRecordFresh(ev);
     });
   }
+
+  items = items.map(({ detail }) => detail);
 
   if (normQ) {
     items = items.filter((r) => {
