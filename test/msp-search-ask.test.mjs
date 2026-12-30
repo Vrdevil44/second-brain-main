@@ -314,6 +314,30 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(ask('what stack does CL-002 run?').answer,
     /^CL-002 · Alder Manufacturing runs stack Decision Record DR-ARCH-02/);
 
+  // "which manager has most clients?" ranks managers (the word "has"
+  // used to knock it off the aggregate path into token noise).
+  const hasMost = ask('which manager has most clients?');
+  assert.equal(hasMost.aggregate.exclusive, true);
+  assert.match(hasMost.answer, /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.doesNotMatch(hasMost.answer, /Matched \d+ synthetic MSP record/);
+
+  // Graph-overview asks answer with totals + domains, not a no-match.
+  for (const q of ['show me the graph', 'graph overview', 'status summary']) {
+    const overview = ask(q);
+    assert.equal(overview.aggregate.exclusive, true, q);
+    assert.match(overview.answer, /45 things, 81 facts, 90 relations\. Domains: topics 12/, q);
+    assert.doesNotMatch(overview.answer, /No synthetic MSP records matched|Matched \d+ synthetic/, q);
+  }
+
+  // Data-age asks answer with the verified-date span, not token noise.
+  for (const q of ['how old is the data?', 'when was this last updated?', 'data freshness']) {
+    const age = ask(q);
+    assert.equal(age.aggregate.exclusive, true, q);
+    assert.match(age.answer, /Data freshness: newest record last verified \d{4}-\d{2}-\d{2} \(\d+d ago, CL-\d{3}/, q);
+    assert.match(age.answer, /oldest verified \d{4}-\d{2}-\d{2}/, q);
+    assert.doesNotMatch(age.answer, /No synthetic MSP records matched|Matched \d+ synthetic/, q);
+  }
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

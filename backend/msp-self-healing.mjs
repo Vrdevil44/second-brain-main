@@ -1597,7 +1597,9 @@ const AGGREGATE_VOCAB = new Set([
   "changed", "changes", "change", "update", "updates", "changelog", "should", "i",
   "information", "hello", "hi", "hey", "help", "can", "you", "capabilities",
   "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
-  "great", "nice", "cool", "types", "type", "kinds", "kind"
+  "great", "nice", "cool", "types", "type", "kinds", "kind",
+  "has", "graph", "overview", "summary", "status", "old", "data",
+  "last", "updated", "was", "this", "freshness"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1698,6 +1700,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["relations", "relation"].includes(t)) &&
     meaningful.some((t) => ["list", "all", "exist", "exists", "types",
       "type", "kinds", "kind", "many", "count", "counts"].includes(t));
+  // "show me the graph" / "graph overview" / "status summary" want the
+  // totals + domain breakdown already in parts, not a no-match.
+  const wantsOverview =
+    meaningful.some((t) => ["graph", "overview", "summary", "status"].includes(t)) &&
+    !meaningful.some((t) => ["manages", "managed", "manager", "managers",
+      "missing", "questions", "question", "attention", "oldest", "newest",
+      "changed", "changes", "change", "changelog"].includes(t));
+  // "how old is the data?" / "when was this last updated?" want the
+  // freshness span itself; token search matched every record or none.
+  const wantsDataAge =
+    (meaningful.includes("old") && meaningful.includes("data")) ||
+    (meaningful.includes("last") && meaningful.some((t) => ["updated", "update"].includes(t))) ||
+    meaningful.includes("freshness");
   let relationTypes = null;
   if (wantsRelationTypes) {
     const byType = new Map();
@@ -1741,7 +1756,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push("No MANAGED_BY relations in the graph, so no managers are recorded.");
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1787,6 +1802,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(total
         ? `Changes recorded: ${total} changelog entr${total === 1 ? "y" : "ies"}.`
         : "No changes recorded yet: the changelog is empty, so nothing has been updated since the synthetic records were seeded.");
+    }
+    if (wantsDataAge) {
+      const dated = oldestFirst.filter((r) => r.ageDays !== null && r.lastVerified);
+      if (dated.length) {
+        const oldest = dated[0];
+        const newest = dated[dated.length - 1];
+        parts.push(`Data freshness: newest record last verified ${newest.lastVerified} (${newest.ageDays}d ago, ${newest.label}); oldest verified ${oldest.lastVerified} (${oldest.ageDays}d ago, ${oldest.label}). ${summary.fresh} fresh, ${summary.stale} stale of ${summary.totalRecords} records.`);
+      } else {
+        parts.push("No record has a verified date yet, so data age cannot be measured.");
+      }
     }
     if (wantsQuestions) {
       const flagged = oldestFirst.filter((r) => r.flagged);
