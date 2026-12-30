@@ -6226,3 +6226,46 @@ test('65) ask group-footprint average + ordinal distinct level (city/stack/indus
   assert.doesNotMatch(ask('who is the second city by devices?').answer,
     /average/);
 });
+
+test('66) ask ordinal vocabulary sixth..tenth (English, digit, Hinglish) + queue ordinal', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline (QA-derived): city device levels 396/338/86/36/7
+  // (5 cities), industry levels 334/316/82/62/58/7/4 (7),
+  // manager levels 276/272/187/128 (4), queue CL-001..CL-010.
+  // Before, sixth..tenth fell out of the vocabulary into a
+  // generic match list, and digit forms read "Sixthth".
+  assert.match(ask('who is the sixth city by devices?').answer,
+    /Sixth distinct level by total devices per location: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('chhatha city devices mein kaun hai?').answer,
+    /Sixth distinct level by total devices per location: none/);
+  assert.match(ask('who is the sixth manager by devices?').answer,
+    /Sixth distinct level by devices per manager: none, there are only 4 distinct levels \(276, 272, 187, 128\)\./);
+  assert.match(ask('who is the seventh industry by devices?').answer,
+    /Seventh largest industry by total devices: Real estate and property management \(4 devices total across 1 client, rank 7 of 7 industries\)\./);
+  assert.match(ask('who is the 6th industry by devices?').answer,
+    /Sixth largest industry by total devices: Nonprofit \(7 devices total across 1 client, rank 6 of 7 industries\)\./);
+  assert.match(ask('who is the eighth industry by devices?').answer,
+    /Eighth distinct level by total devices per industry: none, there are only 7 distinct levels \(334, 316, 82, 62, 58, 7, 4\)\./);
+  // State-group ordinal: distinct levels, honest none past them.
+  assert.match(ask('who is the sixth stale city by devices?').answer,
+    /Sixth city by devices in stale clients: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('who is the second stale city by devices?').answer,
+    /Second city by devices in stale clients: Calgary, AB \(338 devices across 2 stale clients, rank 2 of 5 cities\)\./);
+  // Queue ordinal without a call verb, plus call/digit/Hinglish.
+  for (const q of ['who is the tenth client in the queue?',
+    'queue mein dasva kaun hai?', 'who should I call tenth?',
+    'who should I call 10th?']) {
+    assert.match(ask(q).answer,
+      /Call tenth: CL-010 · Johansson Property Management, tenth in the flagged queue/);
+  }
+  assert.match(ask('who is the tenth largest client by devices?').answer,
+    /Tenth largest client by devices: CL-010 · Johansson Property Management \(4 devices, rank 10 of 10 clients, 863 devices total\)\./);
+  // Guards: fifth-and-below headlines unchanged.
+  assert.match(ask('who is the second city by devices?').answer,
+    /Second largest location by total devices: Calgary, AB \(338 devices total across 2 clients, rank 2 of 5 locations\)\./);
+});
