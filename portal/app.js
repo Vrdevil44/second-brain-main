@@ -1091,12 +1091,16 @@ function expandQueryVariants(q, groups) {
     const companies = baseNodes.filter((n) => /^msp-/.test(String(n.id)));
     if (companies.length) for (const c of companies) edges.push({ source: 'core', target: c.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 2, docWorld: true });
     else for (const n of baseNodes) if (n.isClientRecord) edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 1, docWorld: true });
+    const linked = new Set(edges.filter((e) => e.source === 'core').map((e) => e.target));
+    for (const n of baseNodes) if ((n.isClientRecord || /^client-/.test(String(n.id))) && !linked.has(n.id)) { edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 0.5, docWorld: true }); linked.add(n.id); }
     for (const n of (doc && doc.nodes) || []) {
       const isOrg = n.kind === 'organization'; const hub = n.kind === 'domain-hub';
       nodes.push({ id: n.id, name: n.name || n.label || n.id, label: n.label || n.name || n.id, domain: isOrg ? 'client-docs' : (n.domain || 'documents'), kind: n.kind, size: isOrg ? 12 : hub ? 6 : 3.5, gravity: isOrg ? 0.8 : 0.4, factCount: 0, status: n.status, orgId: n.orgId || (isOrg ? n.id : null), docWorld: true });
       if (isOrg) edges.push({ source: companies.length ? companies[0].id : 'core', target: n.id, relation: companies.length ? 'SERVED_BY' : 'REMEMBERS', type: companies.length ? 'SERVED_BY' : 'REMEMBERS', weight: 1, docWorld: true });
     }
     for (const e of (doc && doc.edges) || []) edges.push({ source: e.source, target: e.target, relation: e.relation, type: e.relation || 'PART_OF', weight: 1, docWorld: true });
+    // Core is connected to everything that anchors a client: every client record, client organization and domain hub.
+    for (const n of (doc && doc.nodes) || []) if ((n.kind === 'organization' || n.kind === 'domain-hub') && !linked.has(n.id)) { edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 0.4, docWorld: true }); linked.add(n.id); }
     return Object.assign({}, base, { nodes, edges });
   }
   async function loadDocWorld(live) {

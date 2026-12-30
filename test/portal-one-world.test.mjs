@@ -36,3 +36,13 @@ test('audit fixes: HEAD chip is re-placed, gravity slider, growth replay, core l
   assert.match(html, /id="open-replay"/); assert.match(app, /\/\^msp-\//);
   assert.doesNotMatch(hands, /abortedByEsc \? el\([^)]*\) : null/);
 });
+
+test('Clean chrome: icon top bar, left slide-out for domains and relations, core linked to every client anchor', () => {
+  const html = readFileSync(new URL('../portal/index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../portal/styles.css', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../portal/app.js', import.meta.url), 'utf8');
+  assert.match(html, /id="toggle-legend"/); assert.match(html, /ui-chrome\.js/);
+  assert.match(html, /id="open-replay"[^>]*aria-label="Replay"/);
+  assert.match(css, /body\.legend-open \.u-left/); assert.match(css, /#vitals-strip \{/);
+  assert.match(app, /Core is connected to everything/);
+});
