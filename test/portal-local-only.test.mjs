@@ -166,3 +166,11 @@ test('Sync tooltip tells the local truth and search rows are keyboard-pickable',
   assert.equal((app.match(/keyboardPick\(/g) || []).length, 4, 'helper + 3 call sites');
   assert.ok(styles.includes('.onebar-row:focus-visible'), 'focus outline for keyboard rows');
 });
+
+test('zoom-fit tooltip does not claim the F key (F focuses the selected node)', () => {
+  // BRAIN_KEYMAP binds KeyF to focus-node; the fit button has no shortcut,
+  // so its tooltip must not promise one.
+  assert.match(app, /KeyF:\s+\{ show: 'F',\s+group: 'Node',\s+action: 'focus-node'/);
+  assert.match(html, /id="zoom-fit"[^>]*title="Fit graph to screen"/);
+  assert.ok(!/Fit to screen \(F\)/.test(html), 'no false F shortcut hint');
+});
