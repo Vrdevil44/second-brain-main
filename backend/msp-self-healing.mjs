@@ -1611,7 +1611,8 @@ const AGGREGATE_VOCAB = new Set([
   "connections", "connection", "connected", "linked", "links", "related",
   "relationships", "relationship", "we", "support", "supported", "supports",
   "with", "share", "shared", "sharing", "same", "age", "aged", "days",
-  "day", "grouped", "group", "groups", "together"
+  "day", "grouped", "group", "groups", "together",
+  "percentage", "percent", "proportion"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1646,6 +1647,7 @@ const HINGLISH_TOKENS = new Map([
   ["bada", "biggest"], ["badi", "biggest"], ["chhota", "smallest"],
   ["chhoti", "smallest"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
+  ["pratishat", "percentage"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
@@ -1724,7 +1726,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which clients are fresh?" / "show stale records" want the records in
   // that state itself; token search matched every record for "fresh" even
   // though none are fresh. Exclusive for the same reason as attention.
+  // Percentage asks ("what percentage of records are stale?",
+  // "kitne pratishat records stale hain?") want the share itself;
+  // token search answered with a matched-record list and no number.
+  const wantsPercentage =
+    meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
   const wantsStatusList =
+    !wantsPercentage &&
     meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "missing", "questions", "question", "oldest", "newest", "attention",
@@ -1740,6 +1748,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which clients are missing information?" wants the missing-info queue
   // itself; token search matched stale-noise records instead.
   const wantsMissingList =
+    !wantsPercentage &&
     meaningful.includes("missing") &&
     !meaningful.some((t) => ["questions", "question"].includes(t));
   const wantsNewest = !wantsChanges &&
@@ -1757,7 +1766,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     !meaningful.some((t) => ["manager", "managers", "manages", "managed",
       "tech", "lead", "leads", "facts", "fact", "relations", "relation",
       "connections", "connection", "connected", "users", "user",
-      "devices", "device", "biggest", "largest", "smallest"].includes(t));
+      "devices", "device", "biggest", "largest", "smallest",
+      // A named grouping owns the ranking: "which city/industry/stack
+      // has the most clients?" is the edge-group answer, not managers.
+      "locations", "location", "cities", "city", "regions", "region",
+      "industries", "industry", "stacks", "stack", "archetypes",
+      "archetype", "standards", "standard", "compliance", "frameworks",
+      "framework", "percentage", "percent", "proportion"].includes(t));
   const wantsManagerRanking = wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts"].includes(t)));
@@ -1829,8 +1844,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which records are complete / incomplete?" wants records split by
   // missing-info reasons; "which clients are unverified?" wants the
   // never-verified queue. Token search matched fact words or nothing.
-  const wantsCompleteList = meaningful.some((t) => ["complete", "incomplete"].includes(t));
-  const wantsUnverifiedList = meaningful.includes("unverified");
+  const wantsCompleteList = !wantsPercentage && meaningful.some((t) => ["complete", "incomplete"].includes(t));
+  const wantsUnverifiedList = !wantsPercentage && meaningful.includes("unverified");
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
   // a stray systems node never named them. Coverage asks ("no tech
@@ -2137,7 +2152,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats || wantsPercentage;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -2145,6 +2160,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const describe = (r) => `${r.label} (${r.ageDays === null ? "unverified" : `${r.ageDays}d since ${r.lastVerified}`}${r.reasons?.length ? `, ${r.reasons.join(", ")}` : ""})`;
     if (wantsHelp) {
       parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Dump saves a note locally; Sync re-reads the graph and freshness summary.");
+    }
+    if (wantsPercentage) {
+      const total = summary.totalRecords || evaluatedRecords.length;
+      const share = (label, count) => {
+        const pct = total ? Math.round((count / total) * 1000) / 10 : 0;
+        return `${label}: ${Number.isInteger(pct) ? pct : pct.toFixed(1)}% (${count} of ${total} records)`;
+      };
+      const asked = [];
+      if (meaningful.includes("stale")) asked.push(share("Stale", summary.stale));
+      if (meaningful.includes("fresh")) asked.push(share("Fresh", summary.fresh));
+      if (meaningful.includes("missing") || meaningful.includes("incomplete")) {
+        asked.push(share("Missing-info", summary.missingInfo));
+      }
+      if (meaningful.includes("complete") && !meaningful.includes("incomplete")) {
+        asked.push(share("Complete", total - summary.missingInfo));
+      }
+      if (meaningful.includes("unverified")) {
+        asked.push(share("Unverified",
+          evaluatedRecords.filter((r) => r.ageDays === null).length));
+      }
+      parts.push(asked.length
+        ? `${asked.join("; ")}.`
+        : `${share("Fresh", summary.fresh)}; ${share("Stale", summary.stale)}; ${share("Missing-info", summary.missingInfo)}.`);
     }
     if (wantsStatusList) {
       // "not stale" means fresh and "not fresh" means stale.

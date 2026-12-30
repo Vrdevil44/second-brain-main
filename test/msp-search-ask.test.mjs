@@ -951,4 +951,38 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(whoMost.answer, /Most clients: Yuki Tanabe \(4\)/);
   assert.match(whoMost.answer, /Tech leads \(5\)/);
   assert.doesNotMatch(whoMost.answer, /Matched \d+ synthetic/);
+
+  // A named grouping in the question owns the "most clients" ranking:
+  // "which city/industry has the most clients?" used to lead with the
+  // manager ranking because "has + most + clients" fired first.
+  const cityMost = ask('which city has the most clients?');
+  assert.equal(cityMost.aggregate.exclusive, true);
+  assert.equal(cityMost.matchedCount, 0);
+  assert.match(cityMost.answer, /Most clients by location: Metro Vancouver, BC \(4\)/);
+  assert.doesNotMatch(cityMost.answer, /Clients per manager:|Matched \d+ synthetic/);
+
+  const industryMost = ask('which industry has the most clients?');
+  assert.equal(industryMost.aggregate.exclusive, true);
+  assert.equal(industryMost.matchedCount, 0);
+  assert.match(industryMost.answer, /Most clients by industry: Manufacturing and distribution \(3\)/);
+  assert.doesNotMatch(industryMost.answer, /Clients per manager:|Matched \d+ synthetic/);
+
+  const stackMost = ask('which stack has the most clients?');
+  assert.equal(stackMost.aggregate.exclusive, true);
+  assert.equal(stackMost.matchedCount, 0);
+  assert.match(stackMost.answer, /Most clients by stack archetype:/);
+  assert.doesNotMatch(stackMost.answer, /Clients per manager:|Matched \d+ synthetic/);
+
+  // Percentage asks answer with the share itself, not a matched list.
+  for (const [q, pattern] of [
+    ['what percentage of records are stale?', /Stale: 100% \(10 of 10 records\)/],
+    ['what percent of clients are fresh?', /Fresh: 0% \(0 of 10 records\)/],
+    ['kitne pratishat records stale hain?', /Stale: 100% \(10 of 10 records\)/]
+  ]) {
+    const pct = ask(q);
+    assert.equal(pct.aggregate?.exclusive, true, q);
+    assert.equal(pct.matchedCount, 0, q);
+    assert.match(pct.answer, pattern, q);
+    assert.doesNotMatch(pct.answer, /Matched \d+ synthetic/, q);
+  }
 });
