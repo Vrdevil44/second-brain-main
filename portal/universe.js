@@ -1792,6 +1792,34 @@ function matchScore(text, query) {
       .linkLabel(() => '') // we render our own tooltip
       .cooldownTime(15000)
       .enableNodeDrag(true) // owner 2026-12-29: original node drag interaction restored (drag/zoom/click)
+      .onNodeDrag((node, translate) => {
+        if (!S || !S.graph || !node || !translate) return;
+        if (node.id === 'core') {
+          const dx = translate.x || 0, dy = translate.y || 0, dz = translate.z || 0;
+          if (!node._coreDragStart) node._coreDragStart = { x: (node.x || 0) - dx, y: (node.y || 0) - dy, z: (node.z || 0) - dz };
+          const nodes = S.graph.graphData().nodes || [];
+          for (const other of nodes) {
+            if (other === node || other.x == null) continue;
+            other.x += dx; other.y += dy; other.z = (other.z || 0) + dz;
+            if (other.fx != null) other.fx += dx;
+            if (other.fy != null) other.fy += dy;
+            if (other.fz != null) other.fz += dz;
+          }
+          if (S.atm) { S.atm.cx += dx; S.atm.cy += dy; S.atm.cz += dz; }
+        }
+      })
+      .onNodeDragEnd((node) => {
+        if (!S || !S.graph || !node) return;
+        if (node.id === 'core') {
+          const orig = node._coreDragStart || { x: 0, y: 0, z: 0 };
+          node._coreDragStart = null;
+          node.fx = orig.x; node.fy = orig.y; node.fz = orig.z;
+          if (typeof S.graph.d3ReheatSimulation === 'function') S.graph.d3ReheatSimulation();
+        } else {
+          node.fx = undefined; node.fy = undefined; node.fz = undefined;
+          if (typeof S.graph.d3ReheatSimulation === 'function') S.graph.d3ReheatSimulation();
+        }
+      })
       .onNodeClick(onNodeClick)
       .onBackgroundClick(onBackgroundClick)
       .onNodeHover((node) => {
@@ -2743,7 +2771,7 @@ function matchScore(text, query) {
     const R = edgeRadius() * 1.08, d = hashDir('membrane');
     mesh.position.set(d.x * R, d.y * R, d.z * R);
     scene.add(mesh);
-    const m = L.membrane = { inbox, win: st.window || null, hover: false, proj: null };
+    const m = L.membrane = { inbox, win: st.window || null, hover: false, proj: null, busyUntil: 0 };
     const outwardHit = (cx, cy) => {
       if (!m.proj) return false;
       const dx = cx - m.proj.x, dy = cy - m.proj.y;
@@ -2772,10 +2800,15 @@ function matchScore(text, query) {
         mesh.visible = true;
         const win = m.win;
         const state = win && win.state ? win.state : null;
-        const pulse = fxReduced() ? 1 : 0.8 + 0.2 * Math.sin((2 * Math.PI * now) / (FX_PULSE_S * 1000));
-        mesh.material.color.set(state === 'active' ? '#7fd4a8' : state === 'idle' ? '#8fa3b8' : state === 'off' ? '#5a6672' : STREAK_KNOWLEDGE);
-        mesh.material.opacity = Math.min(0.9, (state === 'active' ? 0.5 : state ? 0.35 : FX_MEMBRANE_ALPHA) * pulse * (m.hover ? 1.4 : 1));
-        mesh.scale.setScalar((5 + 9 * Math.min(1, m.inbox / 40)) * (m.hover ? 1.25 : 1));
+        const busy = state === 'active' || (m.busyUntil && now < m.busyUntil);
+        const pulse = (busy && !fxReduced()) ? (0.75 + 0.35 * Math.sin((2 * Math.PI * now) / 1400)) : 1;
+        if (S.atm) {
+          const R = Math.max(edgeRadius(), S.atm.R || 120) * 1.08;
+          mesh.position.set(S.atm.cx + d.x * R, S.atm.cy + d.y * R, S.atm.cz + d.z * R);
+        }
+        mesh.material.color.set(busy ? '#7fd4a8' : state === 'off' ? '#5a6672' : '#8fa3b8');
+        mesh.material.opacity = Math.min(0.9, (busy ? 0.55 : state === 'off' ? 0.22 : 0.34) * pulse * (m.hover ? 1.4 : 1));
+        mesh.scale.setScalar((5 + 9 * Math.min(1, m.inbox / 40)) * (busy ? 1 + 0.18 * (pulse - 0.75) : 1) * (m.hover ? 1.25 : 1));
         try {
           const rect = dom ? dom.getBoundingClientRect() : null;
           const v = mesh.position.clone().project(S.graph.camera());
@@ -3234,27 +3267,25 @@ function matchScore(text, query) {
     getPanelRows,
     markFresh,
     eventPacket: (edge) => fireEventPacket(edge),
-    // Screen position of the core, so the nebula layer can sit behind it.
+    // Screen position of the atmosphere group (graph centre of mass), so HUD tags (Things, Relations, Facts) move with it.
     coreScreen: () => {
       try {
         if (!S || !S.graph) return null;
         const nodes = S.graph.graphData().nodes; const c = nodes.find((n) => n.id === 'core'); if (!c) return null;
         const cam = S.graph.camera(); const rect = S.graph.renderer().domElement.getBoundingClientRect();
-        const cx = c.x || 0, cy = c.y || 0, cz = c.z || 0;
-        // World radius of the cloud (96th percentile), refreshed slowly; screen radius follows the camera every frame.
-        const now = Date.now();
-        if (!S._shellAt || now - S._shellAt > 2500) { S._shellAt = now; const ds = []; for (const n of nodes) if (n.x != null) ds.push(Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz)); ds.sort((a2, b2) => a2 - b2); S._shellW = ds.length ? ds[Math.floor(ds.length * 0.96)] * 1.1 : 120; }
+        const cx = S.atm ? S.atm.cx : (c.x || 0);
+        const cy = S.atm ? S.atm.cy : (c.y || 0);
+        const cz = S.atm ? S.atm.cz : (c.z || 0);
         const e = cam.matrixWorld.elements; // camera right vector = first column
         const p0 = S.graph.graph2ScreenCoords(cx, cy, cz);
-        const p1 = S.graph.graph2ScreenCoords(cx + e[0] * S._shellW, cy + e[1] * S._shellW, cz + e[2] * S._shellW);
-        const r = Math.max(120, Math.min(1400, Math.hypot(p1.x - p0.x, p1.y - p0.y)));
-        if (S.atm) { const wR = S.atm.R; const q1 = S.graph.graph2ScreenCoords(cx + e[0] * wR, cy + e[1] * wR, cz + e[2] * wR); return { x: rect.left + p0.x, y: rect.top + p0.y, r: Math.max(120, Math.min(1400, Math.hypot(q1.x - p0.x, q1.y - p0.y))) }; }
-        return { x: rect.left + p0.x, y: rect.top + p0.y, r };
+        const wR = S.atm ? S.atm.R : (S._shellW || 140);
+        const q1 = S.graph.graph2ScreenCoords(cx + e[0] * wR, cy + e[1] * wR, cz + e[2] * wR);
+        return { x: rect.left + p0.x, y: rect.top + p0.y, r: Math.max(110, Math.min(1400, Math.hypot(q1.x - p0.x, q1.y - p0.y))) };
       } catch { return null; }
     },
     // Export per view: exactly what is on screen right now (isolation and filters applied), nothing from outside it.
     isolate: (id) => isolate(id),
-    outwardPulse: () => { if (S && S.atm) S.atm.outwardAt = performance.now(); },
+    outwardPulse: () => { if (S && S.live && S.live.membrane) S.live.membrane.busyUntil = performance.now() + 9000; },
     visibleSubgraph: () => { try { const v = computeVisible(); const iso = S.isolated ? (S.data.byId.get ? S.data.byId.get(S.isolated) : S.data.byId[S.isolated]) : null; return { isolatedId: S.isolated || null, isolatedLabel: iso ? (iso.label || iso.name || iso.id) : null, nodes: v.vNodes, edges: v.vEdges }; } catch { return null; } },
     pulseNode: (id) => pulseNodeRelations(id, 4),
     // Core patrol: light the node and send packets along its relations and out of the core.
@@ -3988,11 +4019,10 @@ function matchScore(text, query) {
     return arr;
   };
 
-  // ---- 3D atmosphere: hollow glass sphere, plasma-globe arcs, orbits and the outward moon ------------------
-  // Lives inside the Three.js scene, so rotate, zoom and dive all move it with the graph and the nodes sit
-  // INSIDE it (front glass over them, back glass behind them). Radius is smoothed so it never shakes while
-  // nodes drift. Everything is cheap: two shell meshes and one shared line layer for arcs, orbits and rays.
-  const ATM_BOLTS = 14, ATM_SEGS = 9;
+  // ---- 3D atmosphere: faint hollow glass sphere, quiet orbit rings, and one soft nebula --------------------
+  // Centred on the graph's centre of mass so dragging the core moves the shell, orbits, nebula and HUD tags
+  // together. Moon, plasma arcs, bolts and roaming lines are removed; the existing grey outward node (membraneFx)
+  // is the only outward window. Shell stays faint and scales smoothly with camera distance.
   function startAtmosphere() {
     if (!S || !S.graph || S.atm) return;
     const s0 = S;
@@ -4003,15 +4033,14 @@ function matchScore(text, query) {
       while (proto && !Object.prototype.hasOwnProperty.call(proto, 'setAttribute')) proto = Object.getPrototypeOf(proto);
       const Geo = proto && proto.constructor; const Attr = glowTpl.geo.attributes.position.constructor;
       if (!Geo || !Attr) return;
-      const A = { R: 160, Rt: 160, outward: 0, outwardAt: 0, moonA: 1.1, bolts: [], last: performance.now(), nodesAt: 0, pts: [], reduce: false };
-      try { A.reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch { /* no matchMedia */ }
-      // smooth unit sphere built here (the node template sphere is low-poly and shows facets on the rim)
+      const A = { R: 160, Rt: 160, cx: 0, cy: 0, cz: 0, cxt: 0, cyt: 0, czt: 0, last: performance.now(), nodesAt: 0 };
       const SW = 72, SH = 40; const sp = [], sn = [], si = [];
       for (let y = 0; y <= SH; y++) { const v = y / SH, ph = v * Math.PI; for (let x = 0; x <= SW; x++) { const th = (x / SW) * Math.PI * 2; const px = Math.cos(th) * Math.sin(ph), py = Math.cos(ph), pz = Math.sin(th) * Math.sin(ph); sp.push(px, py, pz); sn.push(px, py, pz); } }
       for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) { const a = y * (SW + 1) + x, b = a + SW + 1; si.push(a, b, a + 1, b, b + 1, a + 1); }
       const sphereGeo = new Geo(); sphereGeo.setAttribute('position', new Attr(new Float32Array(sp), 3)); sphereGeo.setAttribute('normal', new Attr(new Float32Array(sn), 3)); sphereGeo.setIndex(si);
       A.sphereGeo = sphereGeo;
-      const kShell = { value: 0.3 }, kBack = { value: 0.1 };
+      const kShell = { value: 0.22 }, kBack = { value: 0.08 };
+      A.kShell = kShell; A.kBack = kBack;
       const shellMat = (k, side) => {
         const m = glowTpl.matProto.clone(); m.transparent = true; m.blending = BLEND_ADDITIVE; m.depthWrite = false; m.opacity = 1; m.side = side;
         m.onBeforeCompile = (sh) => {
@@ -4021,23 +4050,27 @@ function matchScore(text, query) {
  vec3 an = normalize(vAN); float nv = clamp(abs(dot(an, normalize(vAV))), 0.0, 1.0);
  float fres = pow(1.0 - nv, 3.4);
  vec3 L = normalize(vec3(0.55, 0.65, 0.5)); float lit = pow(max(dot(an, L), 0.0), 1.7);
- float a = uK * fres * (0.30 + 1.5 * lit);
- vec3 c = mix(vec3(0.42, 0.50, 1.0), vec3(1.0, 0.84, 0.72), lit);
+ float a = uK * fres * (0.28 + 1.3 * lit);
+ vec3 c = mix(vec3(0.42, 0.50, 1.0), vec3(0.88, 0.78, 1.0), lit);
  gl_FragColor = vec4(c * a, 1.0);`);
         };
         m.customProgramCacheKey = () => 'atm-shell-' + side;
         return m;
       };
       const mk = (mat, ro, g) => { const m = new glowTpl.Mesh(g || glowTpl.geo, mat); m.renderOrder = ro; m.raycast = function () {}; m.frustumCulled = false; scene.add(m); return m; };
-      A.front = mk(shellMat(kShell, 0), 6, sphereGeo); A.back = mk(shellMat(kBack, 1), 1, sphereGeo);
-      A.front.scale.setScalar(A.R); A.back.scale.setScalar(A.R);
-      // moon (the outward window) with a soft halo
-      const moonMat = glowTpl.matProto.clone(); moonMat.color.set('#8fdcff');
-      A.moon = mk(moonMat, 4);
-      const moonGlow = glowTpl.matProto.clone(); moonGlow.color.set('#6fd0ff'); moonGlow.transparent = true; moonGlow.opacity = 0.18; moonGlow.blending = BLEND_ADDITIVE; moonGlow.depthWrite = false;
-      A.moonGlow = mk(moonGlow, 3);
-      // shared line layer: arcs + orbits + rays
-      const verts = 2400; const geo = new Geo();
+      A.front = mk(shellMat(kShell, 0), 6, sphereGeo);
+      A.back = mk(shellMat(kBack, 1), 1, sphereGeo);
+      // One soft nebula inside the shell
+      const nebMat = glowTpl.matProto.clone();
+      nebMat.color.set('#5e4ba8');
+      nebMat.transparent = true;
+      nebMat.opacity = 0.045;
+      nebMat.blending = BLEND_ADDITIVE;
+      nebMat.depthWrite = false;
+      A.nebula = mk(nebMat, 0, sphereGeo);
+      A.front.scale.setScalar(A.R); A.back.scale.setScalar(A.R); A.nebula.scale.setScalar(A.R * 0.78);
+      // Quiet orbit rings only (no bolts, no plasma arcs, no roaming lines)
+      const verts = 400; const geo = new Geo();
       const posA = new Attr(new Float32Array(verts * 3), 3), colA = new Attr(new Float32Array(verts * 3), 3);
       posA.setUsage(35048); colA.setUsage(35048); geo.setAttribute('position', posA); geo.setAttribute('color', colA); geo.setDrawRange(0, 0);
       const lm = glowTpl.matProto.clone(); lm.vertexColors = true; lm.transparent = true; lm.blending = BLEND_ADDITIVE; lm.depthWrite = false; lm.opacity = 1;
@@ -4045,7 +4078,6 @@ function matchScore(text, query) {
       lm.customProgramCacheKey = () => 'atm-lines';
       const lines = new glowTpl.Mesh(geo, lm); lines.isMesh = false; lines.isLine = true; lines.isLineSegments = true; lines.frustumCulled = false; lines.renderOrder = 5; lines.raycast = function () {}; scene.add(lines);
       A.lines = lines; A.geo = geo; A.pos = posA.array; A.col = colA.array; A.posA = posA; A.colA = colA; A.scene = scene;
-      for (let i = 0; i < ATM_BOLTS; i++) A.bolts.push({ born: -1, life: 1, dir: [0, 1, 0], tgt: null });
       S.atm = A;
       atmosphereFrame();
     } catch (e) { console.error('atmosphere unavailable', e); }
@@ -4053,68 +4085,53 @@ function matchScore(text, query) {
   function atmosphereFrame() {
     const A = S && S.atm; if (!A) return;
     const s0 = S; A.raf = requestAnimationFrame(() => { if (S === s0) atmosphereFrame(); });
-    const now = performance.now(); const dt = Math.min(0.1, (now - A.last) / 1000); A.last = now; const t = now / 1000;
-    // radius: slow percentile of node distance, eased, so rotating and drifting never shakes the shell
-    if (now - A.nodesAt > 350) {
-      A.nodesAt = now; const nodes = S.graph.graphData().nodes; const ds = []; A.pts = [];
-      for (const n of nodes) { if (n.x == null) continue; ds.push(Math.hypot(n.x, n.y, n.z || 0)); /* distance from origin: the core is pinned there */ if (A.pts.length < 200 && Math.random() < 0.5) A.pts.push(n); }
-      ds.sort((a, b) => a - b); if (ds.length) A.Rt = Math.max(90, ds[Math.floor(ds.length * 0.97)] * 1.12);
+    const now = performance.now(); const dt = Math.min(0.1, (now - A.last) / 1000); A.last = now;
+    // Centre of mass + 97th percentile radius around centre of mass
+    if (now - A.nodesAt > 300) {
+      A.nodesAt = now; const nodes = S.graph.graphData().nodes || [];
+      let sx = 0, sy = 0, sz = 0, cnt = 0;
+      for (const n of nodes) { if (n.x == null) continue; sx += n.x; sy += n.y; sz += (n.z || 0); cnt++; }
+      if (cnt > 0) { A.cxt = sx / cnt; A.cyt = sy / cnt; A.czt = sz / cnt; }
+      const ds = [];
+      for (const n of nodes) { if (n.x == null) continue; ds.push(Math.hypot(n.x - A.cxt, n.y - A.cyt, (n.z || 0) - A.czt)); }
+      ds.sort((a, b) => a - b);
+      if (ds.length) A.Rt = Math.max(95, ds[Math.floor(ds.length * 0.97)] * 1.12);
     }
-    A.R += (A.Rt - A.R) * Math.min(1, dt * (A.Rt > A.R ? 6 : 1.2)); // grows fast (replay), shrinks calmly
-    const cn = coreNode(); const cx = cn ? (cn.x || 0) : 0, cy = cn ? (cn.y || 0) : 0, cz = cn ? (cn.z || 0) : 0;
-    A.front.position.set(cx, cy, cz); A.back.position.set(cx, cy, cz);
-    const R = A.R; A.front.scale.setScalar(R); A.back.scale.setScalar(R);
-    // moon orbit
-    A.moonA += dt * 0.06; const mr = R * 1.5, ma = A.moonA, tilt = 0.25;
-    const mx = Math.cos(ma) * mr, my = Math.sin(ma) * mr * Math.sin(tilt), mz = Math.sin(ma) * mr * Math.cos(tilt);
-    A.moon.position.set(mx, my, mz); A.moonGlow.position.set(mx, my, mz);
-    const busy = now - A.outwardAt < 9000; const msz = R * (busy ? 0.035 : 0.028);
-    A.moon.scale.setScalar(msz); A.moonGlow.scale.setScalar(msz * (busy ? 3.2 + 0.5 * Math.sin(t * 6) : 2.2));
-    A.moonGlow.material.opacity = busy ? 0.22 : 0.08;
-    // line layer
+    const ease = Math.min(1, dt * 6);
+    A.cx += (A.cxt - A.cx) * ease; A.cy += (A.cyt - A.cy) * ease; A.cz += (A.czt - A.cz) * ease;
+    A.R += (A.Rt - A.R) * Math.min(1, dt * (A.Rt > A.R ? 6 : 1.5));
+    // Keep shell faint and scale gently with camera distance
+    let camScale = 1;
+    try {
+      const cam = S.graph.camera();
+      if (cam && cam.position) {
+        const dist = Math.hypot(cam.position.x - A.cx, cam.position.y - A.cy, cam.position.z - A.cz);
+        camScale = Math.max(0.92, Math.min(1.18, 0.92 + (dist / Math.max(120, A.R * 6)) * 0.26));
+        const fade = Math.max(0.10, Math.min(0.24, 0.24 - Math.max(0, (A.R * 2.2 - dist) / (A.R * 4)) * 0.14));
+        A.kShell.value = fade;
+        A.kBack.value = fade * 0.35;
+      }
+    } catch { /* ignore */ }
+    const R = A.R * camScale;
+    A.front.position.set(A.cx, A.cy, A.cz); A.back.position.set(A.cx, A.cy, A.cz); A.nebula.position.set(A.cx, A.cy, A.cz);
+    A.front.scale.setScalar(R); A.back.scale.setScalar(R); A.nebula.scale.setScalar(R * 0.78);
+    // Quiet orbit rings centred on (A.cx, A.cy, A.cz)
     const P = A.pos, C = A.col; let v = 0;
-    const seg = (x1, y1, z1, x2, y2, z2, r, g, b) => { if (v + 2 > 2400) return; let i = v * 3; P[i] = x1; P[i + 1] = y1; P[i + 2] = z1; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; i = v * 3; P[i] = x2; P[i + 1] = y2; P[i + 2] = z2; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; };
-    // orbit rings (thin, quiet)
-    for (const [rad, tl, rot, cr, cg, cb] of [[1.5, 0.45, 0, 0.13, 0.15, 0.3], [1.28, -0.35, 1.2, 0.1, 0.16, 0.26]]) {
+    const seg = (x1, y1, z1, x2, y2, z2, r, g, b) => { if (v + 2 > 400) return; let i = v * 3; P[i] = x1; P[i + 1] = y1; P[i + 2] = z1; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; i = v * 3; P[i] = x2; P[i + 1] = y2; P[i + 2] = z2; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; };
+    for (const [rad, tl, rot, cr, cg, cb] of [[1.38, 0.42, 0, 0.11, 0.13, 0.26], [1.22, -0.34, 1.2, 0.09, 0.14, 0.22]]) {
       const cs = Math.cos(rot), sn = Math.sin(rot); let px = null;
       for (let k = 0; k <= 72; k++) {
         const a = (k / 72) * Math.PI * 2; const ex = Math.cos(a) * R * rad, ey = Math.sin(a) * R * rad;
-        const X = ex * cs - ey * Math.sin(tl) * sn, Y = ex * sn + ey * Math.sin(tl) * cs, Z = ey * Math.cos(tl);
+        const X = A.cx + ex * cs - ey * Math.sin(tl) * sn, Y = A.cy + ex * sn + ey * Math.sin(tl) * cs, Z = A.cz + ey * Math.cos(tl);
         if (px) seg(px[0], px[1], px[2], X, Y, Z, cr, cg, cb); px = [X, Y, Z];
       }
     }
-    // plasma arcs: core outward to the glass, or to a real node ("reaching for data")
-    if (!A.reduce) for (const b of A.bolts) {
-      if (b.born < 0 || t - b.born > b.life) {
-        if (Math.random() < dt * 5) {
-          b.born = t; b.life = 0.5 + Math.random() * 0.9;
-          const n = A.pts.length && Math.random() < 0.6 ? A.pts[(Math.random() * A.pts.length) | 0] : null;
-          if (n && n.x != null) { b.tgt = [n.x, n.y, n.z || 0]; } else { const u = Math.random() * 2 - 1, th = Math.random() * 6.283, q = Math.sqrt(1 - u * u); b.tgt = [q * Math.cos(th) * R * 0.97, u * R * 0.97, q * Math.sin(th) * R * 0.97]; }
-        } else continue;
-      }
-      const age = (t - b.born) / b.life; const env = Math.sin(Math.min(1, age) * Math.PI) * (0.55 + 0.45 * Math.random());
-      const tg = b.tgt; const L = Math.hypot(tg[0], tg[1], tg[2]) || 1; const jit = L * 0.05;
-      let lx = 0, ly = 0, lz = 0;
-      for (let k = 1; k <= ATM_SEGS; k++) {
-        const f = k / ATM_SEGS; const w = Math.sin(f * Math.PI);
-        const x = tg[0] * f + (Math.random() - 0.5) * jit * w, y = tg[1] * f + (Math.random() - 0.5) * jit * w, z = tg[2] * f + (Math.random() - 0.5) * jit * w;
-        const g = env * (1 - f * 0.45); seg(lx, ly, lz, x, y, z, 0.55 * g, 0.5 * g, 1.0 * g); lx = x; ly = y; lz = z;
-      }
-    }
-    // outward moon: rays arrive while it works, a faint thread otherwise
-    const rays = busy ? 7 : (Math.sin(t * 0.7) > 0.93 ? 1 : 0);
-    for (let k = 0; k < rays; k++) {
-      const a = t * 1.7 + k * 0.9; const far = R * 2.6; const sx = mx + Math.cos(a) * far, sy = my + Math.sin(a * 1.3) * far * 0.6, sz = mz + Math.sin(a) * far;
-      let lx = sx, ly = sy, lz = sz; const g = busy ? 0.55 + 0.4 * Math.random() : 0.25;
-      for (let q = 1; q <= 5; q++) { const f = q / 5; const x = sx + (mx - sx) * f + (Math.random() - 0.5) * R * 0.03, y = sy + (my - sy) * f + (Math.random() - 0.5) * R * 0.03, z = sz + (mz - sz) * f + (Math.random() - 0.5) * R * 0.03; seg(lx, ly, lz, x, y, z, 0.35 * g * f, 0.8 * g * f, 1.0 * g * f); lx = x; ly = y; lz = z; }
-    }
-    if (busy) { const f = 1 / Math.hypot(mx, my, mz); seg(mx, my, mz, mx * f * R, my * f * R, mz * f * R, 0.3, 0.7, 0.9); } // data landing on the glass
     A.geo.setDrawRange(0, v); A.posA.needsUpdate = true; A.colA.needsUpdate = true;
   }
   function atmosphereStop() {
     const A = S && S.atm; if (!A) return; if (A.raf) cancelAnimationFrame(A.raf);
-    for (const m of [A.front, A.back, A.moon, A.moonGlow, A.lines]) { try { A.scene.remove(m); if (m.material) m.material.dispose(); } catch { /* ignore */ } }
-    try { A.geo.dispose(); } catch { /* ignore */ }
+    for (const m of [A.front, A.back, A.nebula, A.lines]) { try { A.scene.remove(m); if (m.material) m.material.dispose(); } catch { /* ignore */ } }
+    try { A.geo.dispose(); if (A.sphereGeo) A.sphereGeo.dispose(); } catch { /* ignore */ }
     S.atm = null;
   }
 
