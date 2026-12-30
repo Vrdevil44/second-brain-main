@@ -2869,7 +2869,7 @@ function expandQueryVariants(q, groups) {
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     $('#dump-clear').click(); closeDump(); toast('Saved ' + a.download + ' (stays on this device)');
   }
-  // Ask: the local deterministic MSP answer (no LLM, synthetic records only).
+  // Ask: the local deterministic answer (no LLM, synthetic records + graph nodes).
   async function localAsk() {
     const input = $('#askbar-input'), q = input.value.trim(); if (!q) return;
     const panel = $('#askbar-panel'), ans = $('#askbar-answer'), qEl = $('#askbar-question');
@@ -2877,7 +2877,7 @@ function expandQueryVariants(q, groups) {
     try {
       const r = await mspGet('/api/msp/ask?q=' + encodeURIComponent(q.slice(0, 200)) + '&limit=5');
       ans.textContent = r.answer || 'No match.';
-      $('#askbar-cites').replaceChildren(...(Array.isArray(r.matches) ? r.matches : []).map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || ''); return li; }));
+      $('#askbar-cites').replaceChildren(...[...(Array.isArray(r.nodeMatches) ? r.nodeMatches : []), ...(Array.isArray(r.matches) ? r.matches : [])].map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || m.id || ''); return li; }));
     } catch { ans.textContent = 'The local backend is offline. Ask needs it.'; }
   }
   $('#askbar-go').addEventListener('click', (e) => { e.stopImmediatePropagation(); void localAsk(); }, true);

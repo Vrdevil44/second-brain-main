@@ -1389,6 +1389,14 @@ export function getSyntheticMeta({
 
 const MAX_SEARCH_Q_LEN = 200;
 
+// Question words carry no signal ("Who is Lucia Fernandez?" must not match
+// every record whose facts contain "is"); dropped from search/ask tokens.
+const ASK_STOPWORDS = new Set([
+  "who", "what", "where", "when", "why", "how", "is", "are", "the", "a",
+  "an", "of", "for", "to", "in", "on", "at", "me", "tell", "about",
+  "show", "find", "does", "do", "did"
+]);
+
 function buildGraphContextIndex(graph) {
   const nodesById = new Map();
   for (const n of Array.isArray(graph?.nodes) ? graph.nodes : []) {
@@ -1437,7 +1445,9 @@ export function searchSyntheticRecords({
   }
 
   const qLower = cleanQ.toLowerCase();
-  const tokens = qLower.split(/[^a-z0-9-]+/).filter(Boolean);
+  const allTokens = qLower.split(/[^a-z0-9-]+/).filter(Boolean);
+  const meaningful = allTokens.filter((t) => !ASK_STOPWORDS.has(t));
+  const tokens = meaningful.length ? meaningful : allTokens;
   if (tokens.length === 0) {
     return { ok: false, status: 400, error: "q must contain at least one searchable token" };
   }
@@ -1517,6 +1527,56 @@ export function searchSyntheticRecords({
   };
 }
 
+// Ask also answers from the graph itself (people, places, topics, patterns),
+// not only the 10 client records: "Who is Lucia Fernandez?" must return her
+// node facts and relations, the way the original Second Brain Ask answered
+// from notes. Client nodes are skipped here; they are the records above.
+function searchGraphNodes(graph, cleanQ, cap) {
+  const qLower = cleanQ.toLowerCase();
+  const tokens = qLower.split(/[^a-z0-9-]+/).filter((t) => t && !ASK_STOPWORDS.has(t));
+  if (tokens.length === 0) return { total: 0, results: [] };
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const labelById = new Map(nodes.filter((n) => n?.id).map((n) => [n.id, n.label || n.id]));
+  const scored = [];
+  for (const node of nodes) {
+    if (!node?.id || String(node.id).startsWith("client-")) continue;
+    const label = String(node.label || node.id);
+    const labelLower = label.toLowerCase();
+    const domainText = `${node.domain || ""} ${node.kind || ""}`.toLowerCase();
+    const facts = (Array.isArray(node.facts) ? node.facts : [])
+      .map((f) => String(f?.text || f?.label || "").trim()).filter(Boolean);
+    const factText = facts.join(" ").toLowerCase();
+    const relations = edges
+      .filter((e) => e && (e.source === node.id || e.target === node.id))
+      .map((e) => `${labelById.get(e.source) || e.source} ${e.type || "RELATED_TO"} ${labelById.get(e.target) || e.target}`);
+    const relText = relations.join(" ").toLowerCase();
+    let score = 0;
+    const matchedFields = [];
+    const mark = (field, pts) => {
+      score += pts;
+      if (!matchedFields.includes(field)) matchedFields.push(field);
+    };
+    if (labelLower && qLower.includes(labelLower)) mark("label", 20);
+    for (const tok of tokens) {
+      if (labelLower.includes(tok)) mark("label", 6);
+      if (domainText.includes(tok)) mark("domain", 3);
+      if (factText.includes(tok)) mark("facts", 2);
+      if (relText.includes(tok)) mark("relations", 1);
+    }
+    // Threshold keeps relation-only noise out (e.g. "Rossi" must not pull in
+    // every person related to a Rossi client).
+    if (score >= 4) {
+      scored.push({
+        id: node.id, label, domain: node.domain || null, kind: node.kind || null,
+        score, matchedFields, facts: facts.slice(0, 3), relations: relations.slice(0, 6)
+      });
+    }
+  }
+  scored.sort((a, b) => (b.score - a.score) || a.label.localeCompare(b.label));
+  return { total: scored.length, results: scored.slice(0, cap) };
+}
+
 export function askSyntheticRecords({
   graph,
   stateFile,
@@ -1538,6 +1598,8 @@ export function askSyntheticRecords({
   if (!search.ok) return search;
 
   const matches = search.results;
+  const nodeSearch = searchGraphNodes(graph, search.q, cap);
+  const nodeMatches = nodeSearch.results;
   const staleSummary = {
     total: matches.length,
     fresh: matches.filter((m) => m.state === "fresh").length,
@@ -1556,9 +1618,17 @@ export function askSyntheticRecords({
       question: m.openQuestion
     }));
 
+  const nodeAnswer = nodeMatches.slice(0, 3).map((n) => {
+    const factPart = n.facts.length ? ` ${n.facts.slice(0, 2).join(" ")}` : "";
+    const relPart = n.relations.length ? ` Relations: ${n.relations.slice(0, 4).join("; ")}.` : "";
+    return `${n.label} (${n.domain || n.kind || "node"}):${factPart}${relPart}`;
+  }).join(" ");
+
   let answer;
-  if (matches.length === 0) {
-    answer = `No synthetic MSP records matched "${search.q}". Try a client name, client ID (e.g. CL-001), stack archetype (ARCH-08), region, or compliance framework.`;
+  if (matches.length === 0 && nodeMatches.length === 0) {
+    answer = `No synthetic MSP records matched "${search.q}", and no graph node matched either. Try a client name, client ID (e.g. CL-001), a person or place in the graph, stack archetype (ARCH-08), region, or compliance framework.`;
+  } else if (matches.length === 0) {
+    answer = nodeAnswer;
   } else {
     const header = `Matched ${search.totalMatches} synthetic MSP record(s) for "${search.q}" (showing ${matches.length}: ${staleSummary.fresh} fresh, ${staleSummary.stale} stale, ${staleSummary.missingInfo} missing-info).`;
     const details = matches.map((m) => {
@@ -1567,7 +1637,7 @@ export function askSyntheticRecords({
       const notePart = m.notes ? ` note: ${m.notes}` : "";
       return `${m.label} [${m.state}, ${agePart}, ${qPart}; matched: ${m.matchedFields.join(", ")}]${notePart}.`;
     });
-    answer = `${header} ${details.join(" ")}`;
+    answer = `${nodeAnswer ? nodeAnswer + " " : ""}${header} ${details.join(" ")}`;
   }
 
   return {
@@ -1580,9 +1650,12 @@ export function askSyntheticRecords({
     asOf: search.asOf,
     totalMatches: search.totalMatches,
     matchedCount: matches.length,
+    totalNodeMatches: nodeSearch.total,
+    matchedNodeCount: nodeMatches.length,
     staleSummary,
     openQuestions,
     matches,
+    nodeMatches,
     answer
   };
 }

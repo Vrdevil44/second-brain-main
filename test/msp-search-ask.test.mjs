@@ -146,3 +146,26 @@ test('3) HTTP GET /api/msp/search and /api/msp/ask enforce 400 validation, local
   const kb = await fetch(`${baseUrl}/api/knowledge-base.json`);
   assert.equal(kb.status, 404);
 });
+
+test('4) ask answers from graph nodes (people/places), not only client records', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-nodes-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+
+  // Person question: node facts + relations lead the answer; the 4 clients
+  // she manages follow as records (question words must not match all 10).
+  const who = askSyntheticRecords({ graph, stateFile, q: 'Who is Lucia Fernandez?', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(who.ok, true);
+  assert.equal(who.matchedNodeCount, 1);
+  assert.equal(who.nodeMatches[0].id, 'person-lucia-fernandez');
+  assert.match(who.answer, /Lucia Fernandez \(people\): Lucia Fernandez — Account Manager/);
+  assert.match(who.answer, /MANAGED_BY Lucia Fernandez/);
+  assert.equal(who.totalMatches, 4);
+
+  // Client-name ask stays record-only: no relation-noise node matches.
+  const rossi = askSyntheticRecords({ graph, stateFile, q: 'Rossi', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(rossi.matchedCount, 2);
+  assert.equal(rossi.matchedNodeCount, 0);
+  assert.deepEqual(rossi.nodeMatches, []);
+});
