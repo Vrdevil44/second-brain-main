@@ -1149,7 +1149,7 @@ function expandQueryVariants(q, groups) {
       graphData = data; // decrypted graph stays in memory only
       await loadKindRegistry(); // before first paint: both renderers colour from it
       await loadDocWorld(false);
-      $('#open-kb').hidden = true; // no Knowledge Base in synthetic mode (its file is never loaded)
+      // Knowledge Base is its own page now (kb.html), fed by /api/kb/*; knowledge-base.json is never loaded.
       await renderView();
       kickWindowSession();
       loadCensus(hashText); // after first paint; same failure discipline: any failure -> no census
@@ -7442,7 +7442,7 @@ function expandQueryVariants(q, groups) {
     $('#open-kb').focus();
   }
 
-  $('#open-kb').addEventListener('click', openKb);
+  // #open-kb is a plain link to kb.html (synthetic Knowledge Base page); the old in-page panel stays unused.
   $('#close-kb').addEventListener('click', closeKb);
   document.addEventListener('keydown', (e) => {
     const panel = $('#kb-panel');

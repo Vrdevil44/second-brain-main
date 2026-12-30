@@ -1,0 +1,24 @@
+.kb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.kb-t { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.kb-t b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+.kb-t span { color: var(--muted); font-size: 12px; }
+.kb-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.06); overflow: hidden; margin: 8px 0 2px; }
+.kb-bar i { display: block; height: 100%; background: linear-gradient(90deg, #6f58ea, #b9a8ff); }
+.kb-w10 { width: 10%; } .kb-w20 { width: 20%; } .kb-w30 { width: 30%; } .kb-w40 { width: 40%; } .kb-w50 { width: 50%; } .kb-w60 { width: 60%; } .kb-w70 { width: 70%; } .kb-w80 { width: 80%; } .kb-w90 { width: 90%; } .kb-w100 { width: 100%; } .kb-w0 { width: 0; }
+.kb-feed { display: flex; flex-direction: column; gap: 4px; }
+.kb-row { display: grid; grid-template-columns: 170px 90px 1fr; gap: 10px; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.kb-row time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.kb-chart { width: 100%; height: 220px; }
+.kb-chart .ax { stroke: var(--line); }
+.kb-chart .ln { fill: none; stroke: #b9a8ff; stroke-width: 2; }
+.kb-chart .ar { fill: rgba(154, 134, 255, 0.18); stroke: none; }
+.kb-chart text { fill: var(--muted); font-size: 10px; }
+.kb-flow { width: 100%; height: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.kb-flow .nd rect { fill: #0e0c1a; stroke: #6e7187; stroke-width: 1.4; }
+.kb-flow .nd.up rect { stroke: #3ddc97; } .kb-flow .nd.down rect { stroke: #ff6b6b; } .kb-flow .nd.unk rect { stroke: #6e7187; }
+.kb-flow .nd text { fill: var(--text); font-size: 12px; }
+.kb-flow .ed { stroke: #9a86ff; stroke-width: 1.4; fill: none; marker-end: url(#arr); }
+.kb-flow .ed.pulse { stroke-dasharray: 6 5; animation: kbdash 1s linear infinite; }
+@keyframes kbdash { to { stroke-dashoffset: -22; } }
+.kb-edit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.kb-sentinel { height: 40px; text-align: center; color: var(--muted); }

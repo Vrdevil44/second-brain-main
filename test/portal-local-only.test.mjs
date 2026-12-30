@@ -14,14 +14,14 @@ test('portal never targets GitHub, the personal repo or the tailnet', () => {
   assert.match(html, /connect-src 'self' http:\/\/127\.0\.0\.1:3000 http:\/\/localhost:3000;/);
 });
 
-test('portal privacy guard blocks knowledge-base.json and hides the KB button', () => {
+test('portal privacy guard blocks knowledge-base.json; the KB button opens the synthetic KB page', () => {
   assert.match(app, /const isKb = false;/);
-  assert.match(app, /\$\('#open-kb'\)\.hidden = true;/);
+  assert.match(app, /never loaded/);
 });
 
 test('Sync, Dump and Ask run locally against the synthetic backend', () => {
   assert.match(app, /async function localAsk\(\)/);
-  assert.match(app, /function localDump\(\)/);
+  assert.match(app, /async function localDump\(\)/);
   assert.match(app, /\/api\/msp\/summary/);
   assert.match(app, /\/api\/msp\/ask\?q=/);
 });

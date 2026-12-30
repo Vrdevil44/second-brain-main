@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Knowledge Base · Second Brain</title>
+  <link rel="stylesheet" href="docs.css">
+  <link rel="stylesheet" href="kb.css">
+</head>
+<body>
+  <header class="dx-top">
+    <a class="dx-back" href="index.html">← Brain graph</a>
+    <h1>Knowledge Base</h1>
+    <nav class="dx-tabs" id="dx-tabs" aria-label="Knowledge Base sections">
+      <button type="button" data-tab="dashboard" class="on">Dashboard</button>
+      <button type="button" data-tab="questions">Pending questions</button>
+      <button type="button" data-tab="feed">Log feed</button>
+      <button type="button" data-tab="process">Process graph</button>
+      <button type="button" data-tab="admin">Admin</button>
+    </nav>
+    <span class="dx-badge" id="dx-mode">checking…</span>
+    <button type="button" id="dx-reload" class="dx-btn dx-ghost">Reload</button>
+  </header>
+  <main id="dx-main" class="dx-main"><p class="dx-muted">Loading…</p></main>
+  <script src="config.js"></script>
+  <script src="kb.js"></script>
+</body>
+</html>
