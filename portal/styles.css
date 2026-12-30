@@ -2494,3 +2494,7 @@ body:has(.u-panel:not([hidden])) .patrol-card { display: none !important; }
 .btn:active, .btn-icon:active { transform: scale(.94); }
 .topbar-actions .btn-icon:hover svg { transform: translateY(-1px) scale(1.1); }
 .topbar-actions .btn-icon svg { transition: transform .18s ease, opacity .15s, color .15s; }
+
+.askbar-pending { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.askbar-pending ul { flex-basis: 100%; margin: 0 0 4px; padding-left: 18px; opacity: 0.8; font-size: 12px; }
+.askbar-pending-status { font-size: 12px; opacity: 0.85; }
