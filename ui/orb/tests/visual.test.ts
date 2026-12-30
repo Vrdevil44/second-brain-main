@@ -58,8 +58,8 @@ describe('shell: the composition around the orb', () => {
     const calls: string[] = [];
     const h: ShellHandlers = {
       onQueue: () => calls.push('queue'), onChanges: () => calls.push('changes'), onMode: (m) => calls.push(`mode:${m}`),
-      onDomain: (n) => calls.push(`domain:${n}`), onRelation: (k) => calls.push(`rel:${k}`), onSync: () => calls.push('sync'),
-      onDump: async (t) => { calls.push(`dump:${t}`); return 'Saved: X'; }, onAsk: async (t) => { calls.push(`ask:${t}`); return '2 found'; },
+      onDomain: (n) => calls.push(`domain:${n}`), onRelation: (k) => calls.push(`rel:${k}`), onSync: async () => { calls.push('sync'); return { state: 'done' as const, message: 'Synced' }; },
+      onDump: async () => { calls.push('dump'); return 'Saved x.json'; }, onAskType: async (t) => { calls.push(`type:${t}`); return '2 found'; }, onAsk: async (t) => { calls.push(`ask:${t}`); return '2 found'; }, onAskClear: () => { calls.push('clear'); },
     };
     const shell = createShell(root, h);
     shell.setDomains(st, new Set()); shell.setRelations(relations(st.edges, new Set(st.facts.map((f) => f.nodeId))), new Set()); shell.setFocusIdle(true, summarize(st));
@@ -69,7 +69,7 @@ describe('shell: the composition around the orb', () => {
     const t = await mount();
     expect(t.q('nav.lb-side').querySelectorAll('button').length).toBeGreaterThanOrEqual(4);
     expect(t.q('.lb-top h1').textContent).toBe('Second Brain');
-    expect(t.q('.lb-top [aria-label="Dump a note"]').textContent).toContain('Dump');
+    expect(t.q('.lb-top [aria-label="Dump a synthetic export"]').textContent).toContain('Dump');
     expect(t.q('.lb-top [aria-label="Sync"]').textContent).toContain('Sync');
     expect(t.q('.lb-doms')).toBeTruthy(); expect(t.q('.lb-idle').textContent).toContain('Focus');
     expect(t.q('form.lb-ask input[data-ask]').getAttribute('placeholder')).toBe('Ask your brain');
@@ -110,20 +110,24 @@ describe('shell: the composition around the orb', () => {
     t.shell.setMode('analyze');
     expect(['explore', 'map', 'connect', 'analyze'].map((m) => b(m).getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'true']);
   });
-  it('Ask sends the text and shows the short answer; an empty box does nothing', async () => {
+  it('Ask: typing filters, Enter opens the match, Escape clears; an empty box does nothing', async () => {
     const t = await mount(); const input = t.q<HTMLInputElement>('input[data-ask]'), form = t.q<HTMLFormElement>('form.lb-ask');
     form.dispatchEvent(new Event('submit', { cancelable: true })); await Promise.resolve();
     expect(t.calls.filter((c) => c.startsWith('ask'))).toHaveLength(0);
-    input.value = 'vpn'; form.dispatchEvent(new Event('submit', { cancelable: true })); await new Promise((r) => setTimeout(r, 0));
-    expect(t.calls).toContain('ask:vpn'); expect(t.q('.lb-msg').textContent).toBe('2 found');
-    input.value = 'x'; input.dispatchEvent(new Event('input')); expect(t.q('.lb-msg').textContent).toBe('');
+    input.value = 'vpn'; input.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 0));
+    expect(t.calls).toContain('type:vpn'); expect(t.q('.lb-msg').textContent).toBe('2 found');
+    form.dispatchEvent(new Event('submit', { cancelable: true })); await new Promise((r) => setTimeout(r, 0));
+    expect(t.calls).toContain('ask:vpn');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect([input.value, t.q('.lb-msg').textContent, t.calls.at(-1)]).toEqual(['', '', 'clear']);
+    input.value = 'x'; input.dispatchEvent(new Event('input')); input.value = ''; input.dispatchEvent(new Event('input')); // erasing by hand clears too
+    expect(t.calls.at(-1)).toBe('clear'); expect(t.q('.lb-msg').textContent).toBe('');
   });
-  it('Dump switches the box to dump mode and sends the text as a dump', async () => {
-    const t = await mount(); const input = t.q<HTMLInputElement>('input[data-ask]');
-    (t.root.querySelector('[aria-label="Dump a note"]') as HTMLButtonElement).click();
-    expect(t.q('form.lb-ask').dataset['mode']).toBe('dump'); expect(input.placeholder).toMatch(/^Dump a note/);
-    input.value = 'Wifi is guest'; t.q('form.lb-ask').dispatchEvent(new Event('submit', { cancelable: true })); await new Promise((r) => setTimeout(r, 0));
-    expect(t.calls).toContain('dump:Wifi is guest'); expect(t.q('form.lb-ask').dataset['mode']).toBe('ask'); expect(input.value).toBe('');
+  it('Dump is a real button: one click runs the export and shows its message (no dump mode in the Ask box)', async () => {
+    const t = await mount();
+    (t.root.querySelector('[aria-label="Dump a synthetic export"]') as HTMLButtonElement).click(); await new Promise((r) => setTimeout(r, 0));
+    expect(t.calls).toContain('dump'); expect(t.q('.lb-msg').textContent).toBe('Saved x.json');
+    expect(t.q('form.lb-ask').dataset['mode']).toBeUndefined(); expect(t.q<HTMLInputElement>('input[data-ask]').placeholder).toBe('Ask your brain');
   });
   it('the idle Focus card shows the four states and gives way to the panel', async () => {
     const t = await mount();
@@ -246,7 +250,7 @@ describe('shell: relation rows and the idle card per mode', () => {
   const mk = async () => {
     const root = document.createElement('div'); document.body.appendChild(root);
     const calls: string[] = [];
-    const shell = createShell(root, { onQueue() {}, onChanges() {}, onMode() {}, onDomain() {}, onRelation: (k) => calls.push(k), onSync() {}, onDump: async () => '', onAsk: async () => '' });
+    const shell = createShell(root, { onQueue() {}, onChanges() {}, onMode() {}, onDomain() {}, onRelation: (k) => calls.push(k), onSync: async () => ({ state: 'done' as const, message: 'Synced' }), onDump: async () => '', onAskType: async () => '', onAsk: async () => '', onAskClear() {} });
     const st = await new SyntheticSource().loadState();
     const rels = relations(st.edges, new Set(st.facts.map((f) => f.nodeId)));
     return { root, shell, st, rels, calls };

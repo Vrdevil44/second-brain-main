@@ -15,7 +15,7 @@ export function fakeServer(over: { status?: number; body?: unknown } = {}) {
   const extra = new Map<string, { notes: string | null; status: string; complianceReviewed: boolean; migrationPlanConfirmed: boolean; lastVerified: string }>();
   const ex = (c: Client) => { if (!extra.has(c.id)) extra.set(c.id, { notes: null, status: 'active', complianceReviewed: !c.reasons.includes('missing_compliance_confirmation'), migrationPlanConfirmed: true, lastVerified: '2026-11-24' }); return extra.get(c.id)!; };
   const rec = (c: Client) => ({ clientId: c.id, label: c.label, status: ex(c).status, state: c.state, flagged: c.state !== 'fresh', hasMissingInfo: c.reasons.some((r) => r.startsWith('missing_')), ageDays: c.age, lastVerified: ex(c).lastVerified, reasons: c.reasons, openQuestionId: c.state === 'fresh' ? null : 'Q-' + c.id, openQuestion: c.state === 'fresh' ? null : `${c.label}: please confirm.`, complianceReviewed: ex(c).complianceReviewed, migrationPlanConfirmed: ex(c).migrationPlanConfirmed, notes: ex(c).notes });
-  const s = { requireToken: null as string | null, tokens: [] as Array<{ method: string; url: string; token: string | null; contentType: string | null }>, down: false, recordsList: false, health: 'none' as 'none' | 'ok' | 'bad', calls: [] as Array<{ url: string; method: string; body?: unknown }>, clients, over, log, alsoFresh: null as string | null };
+  const s = { requireToken: null as string | null, tokens: [] as Array<{ method: string; url: string; token: string | null; contentType: string | null }>, down: false, recordsList: false, health: 'none' as 'none' | 'ok' | 'bad', exportMode: 'ok' as 'ok' | 'bad' | 'error', calls: [] as Array<{ url: string; method: string; body?: unknown }>, clients, over, log, alsoFresh: null as string | null };
   const summary = () => ({ source: 'synthetic-msp-copy', windowDays: 30, asOf: '2026-12-30', totalRecords: clients.length, fresh: clients.filter((c) => c.state === 'fresh').length,
     stale: clients.filter((c) => c.state === 'stale').length, missingInfo: clients.filter((c) => c.reasons.some((r) => r.startsWith('missing_'))).length, openQuestions: clients.filter((c) => c.state !== 'fresh').length });
   const json = (status: number, body: unknown) => ({ status, json: async () => body }) as Response;
@@ -36,6 +36,11 @@ export function fakeServer(over: { status?: number; body?: unknown } = {}) {
       edges: [
         { source: clients[0]!.id, target: 'msp-hub', type: 'SERVED_BY', weight: 1 }, { source: clients[1]!.id, target: 'msp-hub', type: 'SERVED_BY', weight: 1 }, { source: clients[2]!.id, target: 'msp-hub', type: 'SERVED_BY', weight: 1 },
         { source: clients[0]!.id, target: clients[3]!.id, type: 'DEPENDS_ON', weight: 1 }, { source: 'msp-hub', target: 'elsewhere', type: 'IGNORED', weight: 1 }, { nonsense: true }] });
+    if (path === '/api/msp/export') {
+      if (s.exportMode === 'error') return json(500, { ok: false, status: 500 });
+      if (s.exportMode === 'bad') return json(200, { nonsense: true });
+      return json(200, { ok: true, status: 200, source: 'synthetic-msp-copy', schemaVersion: 'msp-snapshot.v1', exportedAt: '2026-12-30T01:00:00.000Z', recordCount: clients.length, records: clients.map((c) => ({ clientId: c.id, label: c.label })), changelog: [] });
+    }
     if (path === '/api/msp/health' || path.startsWith('/api/msp/health?')) {
       if (s.health === 'none') return json(404, { ok: false, status: 404 });
       return json(200, s.health === 'ok' ? { ok: true, status: 'ok', uptimeSeconds: 7260, datasetRecordCount: clients.length, stateStatus: 'persisted', version: '1.0.0', writeAuth: s.requireToken === null ? 'disabled' : 'enabled' } : { ok: false, status: 503 });

@@ -1,6 +1,6 @@
 import { validatePatch } from './validate';
 import type { DataSource } from './DataSource';
-import type { Answered, Ask, BrainState, Edge, Fact, FactState, HistoryItem, Region, RecordDetail, RecordPatch, RecordStatus, Health } from './types';
+import type { Answered, Ask, BrainState, Edge, ExportFile, Fact, FactState, HistoryItem, Region, RecordDetail, RecordPatch, RecordStatus, Health } from './types';
 
 // Made-up client "Maple Dental". No personal data, ever.
 type Row = [region: string, kind: string, key: string, value: string, days: number, staleAfter: number, source: string, critical?: boolean];
@@ -168,6 +168,18 @@ export class SyntheticSource implements DataSource {
 
   async getHistory(limit = 200): Promise<HistoryItem[]> {
     return [...this.history].reverse().slice(0, limit).map((h) => ({ ts: h.ts, action: h.action, detail: h.detail, canUndo: !!h.undo }));
+  }
+
+  async exportSnapshot(): Promise<ExportFile> {
+    const facts = this.facts.map((f) => this.view(f));
+    const body = {
+      ok: true, source: 'synthetic-sample-offline',
+      label: 'SYNTHETIC SAMPLE DATA. Built-in offline mock, not read from the backend. Made-up client, no real data.',
+      exportedAt: new Date(this.now()).toISOString(), recordCount: facts.length,
+      records: facts.map((f) => ({ key: f.key, region: f.region, state: f.state, daysSinceVerified: f.daysSinceVerified, value: f.value })),
+      changelog: this.history.map((h) => ({ ts: h.ts, action: h.action, detail: h.detail })),
+    };
+    return { filename: `synthetic-sample-export-${body.exportedAt.slice(0, 10)}.json`, json: JSON.stringify(body, null, 2), origin: 'mock', recordCount: facts.length };
   }
 
   async undoLastFeed(): Promise<boolean> {

@@ -1,7 +1,7 @@
 import type { DataSource } from './DataSource';
 import { validatePatch } from './validate';
 import { answeredFrom, MspAuth, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseHealth, parseRecord, parseRecordList, parseSummary, type MspSummary } from './msp';
-import type { Answered, BrainState, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
+import type { Answered, BrainState, ExportFile, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 type Fetch = typeof fetch;
 /** Plain messages for the backend's PATCH error codes. */
@@ -111,6 +111,14 @@ export class LiveSource implements DataSource {
   }
 
   // Not part of the live contract yet.
+  /** The backend's own synthetic export (read only, no token). Anything unexpected counts as the backend being down. */
+  async exportSnapshot(): Promise<ExportFile> {
+    const r = await this.call('/api/msp/export');
+    const b = r.body as Record<string, unknown> | null;
+    if (r.status !== 200 || !b || b['ok'] !== true || typeof b['source'] !== 'string' || !Array.isArray(b['records'])) throw new MspDown(`export http ${r.status}`);
+    const day = typeof b['exportedAt'] === 'string' ? b['exportedAt'].slice(0, 10) : new Date().toISOString().slice(0, 10);
+    return { filename: `synthetic-export-${day}.json`, json: JSON.stringify(b, null, 2), origin: 'live', recordCount: b['records'].length };
+  }
   async feedFact(): Promise<Fact | null> { return null; }
   async confirmAsk(): Promise<Fact | null> { return null; }
   async searchFacts(): Promise<Fact[]> { return []; }

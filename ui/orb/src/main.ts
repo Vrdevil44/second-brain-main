@@ -5,7 +5,9 @@ import { toGraph } from './data/graph';
 import type { BrainState, Fact, Health } from './data/types';
 import { createOrb } from './scene/orb';
 import { watchCalm } from './ui/a11y';
+import { askLine, firstMatch, runDump, runSync } from './ui/actions';
 import { createChanges } from './ui/changes';
+import { saveFile } from './ui/download';
 import { chipCounts, localMatch, visibleIds, type Chip } from './ui/filter';
 import { createKeys } from './ui/keys';
 import { step } from './ui/nav';
@@ -93,27 +95,28 @@ async function boot() {
   };
   const go = (id: number, origin: Origin = 'keys') => { const f = state.facts.find((x) => x.id === id); if (f) pick(f, origin); };
 
+  const askFilter = async (text: string): Promise<string> => {
+    query = text; strip.setQuery(text); await recompute();
+    const ids = textIds ?? new Set<number>();
+    return askLine(text, state.facts.filter((f) => ids.has(f.id)));
+  };
   const shell = createShell(root, {
     onQueue: () => { changes.hide(); queue.toggle(); },
     onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
     onMode: (m) => { mode = m; orb.setMode(m); shell.setMode(m); paint(); },
     onRelation: (kind) => { if (relSel.has(kind)) relSel.delete(kind); else relSel.add(kind); paint(); },
     onDomain: (name) => { if (domainSel.has(name)) domainSel.delete(name); else domainSel.add(name); paint(); },
-    onSync: () => void reload(),
-    onDump: async (text) => {
-      if (src.mode === 'live') return 'Dump needs the write API, not on the live backend yet.';
-      const f = await src.feedFact(text);
-      if (!f) return 'Could not read that. Try "name is value".';
-      await reload(); return `Saved: ${f.key}`;
-    },
+    onSync: () => runSync({ reload, health, mode: () => src.mode }),
+    onDump: () => runDump(src, saveFile),
+    // Ask: typing filters the orb to matching records (same search as the panel), Enter opens the first match in Focus, Escape clears
+    onAskType: (text) => askFilter(text),
     onAsk: async (text) => {
-      query = text; strip.setQuery(text); await recompute();
-      const ids = textIds ?? new Set<number>();
-      const first = state.facts.find((f) => ids.has(f.id));
-      if (!first) return 'No match';
-      go(first.id, 'keys');
-      return ids.size === 1 ? first.key : `${ids.size} found`;
+      const line = await askFilter(text);
+      const first = firstMatch(state.facts, textIds, items.map((i) => i.factId));
+      if (first) go(first.id, 'keys');
+      return line || 'No match';
     },
+    onAskClear: () => { query = ''; strip.setQuery(''); void recompute(); },
   });
   const queue = createQueue(root, (id) => { queue.hide(); go(id, 'queue'); }, () => paint());
   const changes = createChanges(root, () => paint());
@@ -148,7 +151,7 @@ async function boot() {
   }, () => shell.focusSearch());
   // Escape clears a search first (after an open panel, which closes first), before the queue or changes list close.
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !e.defaultPrevented && strip.query() !== '' && !(e.target as HTMLElement | null)?.dataset?.['search'] && !(e.target as HTMLElement | null)?.dataset?.['token']) { e.preventDefault(); strip.clearQuery(); }
+    if (e.key === 'Escape' && !e.defaultPrevented && strip.query() !== '' && !(e.target as HTMLElement | null)?.dataset?.['search'] && !(e.target as HTMLElement | null)?.dataset?.['token'] && !(e.target as HTMLElement | null)?.dataset?.['ask']) { e.preventDefault(); strip.clearQuery(); }
   }, true);
   paint();
   void health();

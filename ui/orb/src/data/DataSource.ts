@@ -1,4 +1,4 @@
-import type { Answered, BrainState, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
+import type { Answered, BrainState, ExportFile, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 // The only door between the view and any data. Always async, so a network
 // source (the box) can replace the synthetic one without touching the UI.
@@ -18,6 +18,8 @@ export interface DataSource {
   searchFacts(query: string): Promise<Fact[]>;
   /** Newest first. `limit` caps the list. */
   getHistory(limit?: number): Promise<HistoryItem[]>;
+  /** A synthetic export as JSON text. Live: the backend's own export. Offline: a labelled sample of the built-in data. */
+  exportSnapshot(): Promise<ExportFile>;
   undoLastFeed(): Promise<boolean>;
   reset(): Promise<void>;
 }

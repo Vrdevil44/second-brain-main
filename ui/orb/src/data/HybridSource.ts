@@ -2,7 +2,7 @@ import type { DataSource } from './DataSource';
 import { LiveSource } from './LiveSource';
 import { MspDown } from './msp';
 import { SyntheticSource } from './SyntheticSource';
-import type { Answered, BrainState, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
+import type { Answered, BrainState, ExportFile, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 export type Mode = 'live' | 'mock';
 
@@ -49,6 +49,14 @@ export class HybridSource implements DataSource {
     if (this.mode === 'mock') return { kind: 'mock', uptimeSeconds: null, records: null };
     try { return await this.live.getHealth(); }
     catch (e) { if (e instanceof MspDown) { this.set('mock'); return { kind: 'down', uptimeSeconds: null, records: null }; } throw e; }
+  }
+  /** Backend export when live; if it fails or the backend is offline, the labelled sample export (never anything but synthetic data). */
+  async exportSnapshot(): Promise<ExportFile> {
+    if (this.mode === 'live') {
+      try { return await this.live.exportSnapshot(); }
+      catch (e) { if (!(e instanceof MspDown)) throw e; this.set('mock'); }
+    }
+    return this.mock.exportSnapshot();
   }
   private pick(): DataSource { return this.mode === 'live' ? this.live : this.mock; }
   feedFact(t: string): Promise<Fact | null> { return this.pick().feedFact(t); }

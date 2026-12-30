@@ -25,9 +25,12 @@ const svg = (d: string, n = 20) => `<svg aria-hidden="true" width="${n}" height=
 
 export interface ShellHandlers {
   onQueue(): void; onChanges(): void; onMode(m: ShellMode): void;
-  onDomain(name: string): void; /** A relation row was clicked: filter to it and light its edges. */ onRelation(kind: string): void; onSync(): void;
-  /** Dump: free text into the brain. Resolves to a short message to show. */ onDump(text: string): Promise<string>;
-  /** Ask: look something up. Resolves to a short message to show. */ onAsk(text: string): Promise<string>;
+  onDomain(name: string): void; /** A relation row was clicked: filter to it and light its edges. */ onRelation(kind: string): void;
+  /** Sync: refetch. The button shows the result. */ onSync(): Promise<{ state: 'done' | 'offline' | 'failed'; message: string }>;
+  /** Dump: save a synthetic export file. Resolves to a short message to show. */ onDump(): Promise<string>;
+  /** Ask, while typing: filter the orb to matching records. Resolves to a short line to show. */ onAskType(text: string): Promise<string>;
+  /** Ask, on Enter: open the matching record. Resolves to a short line to show. */ onAsk(text: string): Promise<string>;
+  /** Ask cleared with Escape: drop the filter. */ onAskClear(): void;
 }
 export interface Shell {
   /** The slot at the top of the domains panel where the search field lives. */ searchHost: HTMLElement;
@@ -39,7 +42,7 @@ export interface Shell {
   /** Relations legend: one row per kind with an icon in the relation's colour and a count of the records it touches. */ setRelations(rels: readonly Rel[], selected: ReadonlySet<string>): void;
   /** The idle Focus card: state counts, or `view` rows (Map, Connect and Analyze show their own). */ setFocusIdle(idle: boolean, base?: Summary, view?: { title: string; rows: ReadonlyArray<[string, string, string]> }): void;
   focusSearch(): void;
-  setSynced(label: string, tone: 'ok' | 'warn'): void;
+  /** A short line above the Ask box (role status). */ say(text: string): void;
   dispose(): void;
 }
 
@@ -80,7 +83,8 @@ const CSS = `
 .lb-ask:focus-within{border-color:#7fb0ff}
 .lb-ask input{flex:1;min-width:0;font:inherit;color:#e6ebff;background:none;border:0;outline:none}.lb-ask input::placeholder{color:#6b7592}
 .lb-ask button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;color:#c9d1e6;background:rgba(120,130,255,.14);border:1px solid rgba(130,150,255,.3);border-radius:10px;cursor:pointer}
-.lb-ask button[data-dump]{background:none;border-color:transparent;color:#8d97b2}.lb-ask button[data-dump][aria-pressed=true]{color:#fff;border-color:rgba(130,150,255,.4);background:rgba(120,130,255,.14)}
+.lb-top .act[aria-busy=true] svg{animation:lbspin 1s linear infinite}@keyframes lbspin{to{transform:rotate(360deg)}}.lb-calm .lb-top .act svg,.lb-top .act[data-state=offline]{animation:none}.lb-top .act[data-state=offline]{color:#ffb85a}.lb-top .act[data-state=done]{color:#5fe0b8}
+@media (prefers-reduced-motion:reduce){.lb-top .act svg{animation:none!important}}
 .lb-msg{align-self:center;min-height:0;max-width:100%;padding:0 12px;font-size:13px;color:#9fb0ff;background:rgba(5,7,16,.7);border:1px solid rgba(140,150,230,.2);border-radius:10px}
 .lb-msg:empty{display:none}.lb-msg:not(:empty){padding:5px 12px}
 .lb-modes{display:flex;gap:4px;align-self:center;padding:5px;background:rgba(5,7,16,.78);border:1px solid rgba(140,150,230,.2);border-radius:16px;backdrop-filter:blur(8px)}
@@ -116,9 +120,25 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
   // top bar: title, Dump and Sync. The status strip is placed at its right end by the strip itself.
   const top = mk('header', 'lb-top', root);
   const title = mk('h1', '', top); title.innerHTML = `${svg(ICON.logo, 20)}<span>Second Brain</span>`;
-  const dumpBtn = mk('button', 'act', top); dumpBtn.type = 'button'; dumpBtn.title = 'Dump a note into the brain'; dumpBtn.setAttribute('aria-label', 'Dump a note'); dumpBtn.innerHTML = `${svg(ICON.dump, 18)}<span>Dump</span>`; dumpBtn.setAttribute('aria-pressed', 'false');
-  const syncBtn = mk('button', 'act', top); syncBtn.type = 'button'; syncBtn.title = 'Sync with the backend'; syncBtn.setAttribute('aria-label', 'Sync'); syncBtn.innerHTML = `${svg(ICON.sync, 18)}<span>Sync</span>`;
-  syncBtn.addEventListener('click', () => h.onSync());
+  const dumpBtn = mk('button', 'act', top); dumpBtn.type = 'button'; dumpBtn.title = 'Download a synthetic export (JSON)'; dumpBtn.setAttribute('aria-label', 'Dump a synthetic export'); dumpBtn.innerHTML = `${svg(ICON.dump, 18)}<span>Dump</span>`;
+  const syncBtn = mk('button', 'act', top); syncBtn.type = 'button'; syncBtn.title = 'Sync with the backend'; syncBtn.setAttribute('aria-label', 'Sync'); syncBtn.innerHTML = `${svg(ICON.sync, 18)}<span>Sync</span>`; syncBtn.dataset['state'] = 'idle';
+  const syncLabel = syncBtn.querySelector('span')!;
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;
+  const setSync = (s: 'idle' | 'syncing' | 'done' | 'offline') => {
+    syncBtn.dataset['state'] = s; syncLabel.textContent = { idle: 'Sync', syncing: 'Syncing', done: 'Synced', offline: 'Offline' }[s];
+    syncBtn.disabled = s === 'syncing'; if (s === 'syncing') syncBtn.setAttribute('aria-busy', 'true'); else syncBtn.removeAttribute('aria-busy');
+  };
+  syncBtn.addEventListener('click', async () => {
+    if (syncBtn.disabled) return; clearTimeout(syncTimer); setSync('syncing');
+    let r: { state: 'done' | 'offline' | 'failed'; message: string };
+    try { r = await h.onSync(); } catch { r = { state: 'failed', message: 'Sync failed. Try again.' }; }
+    setSync(r.state === 'failed' ? 'idle' : r.state); msg.textContent = r.message;
+    if (r.state === 'done') syncTimer = setTimeout(() => setSync('idle'), 2000); // brief Synced, then back to Sync
+  });
+  dumpBtn.addEventListener('click', async () => {
+    if (dumpBtn.disabled) return; dumpBtn.disabled = true;
+    try { msg.textContent = await h.onDump(); } catch { msg.textContent = 'Could not save the export.'; } finally { dumpBtn.disabled = false; }
+  });
 
   // domains and relations panel
   doms = mk('section', 'lb-doms', root); doms.setAttribute('aria-label', 'Domains and relations');
@@ -143,16 +163,11 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
   ask.innerHTML = svg(ICON.ask, 20);
   const input = mk('input', '', ask); input.type = 'text'; input.autocomplete = 'off'; input.dataset['ask'] = '1'; input.placeholder = 'Ask your brain'; input.setAttribute('aria-label', 'Ask your brain');
   const send = mk('button', '', ask); send.type = 'submit'; send.title = 'Ask'; send.setAttribute('aria-label', 'Ask'); send.innerHTML = svg(ICON.send, 18);
-  let dumping = false;
-  const setDump = (on: boolean) => { dumping = on; dumpBtn.setAttribute('aria-pressed', String(on)); input.placeholder = on ? 'Dump a note, like "VPN licence is 40 seats"' : 'Ask your brain'; ask.dataset['mode'] = on ? 'dump' : 'ask'; if (on) { input.focus(); } };
-  dumpBtn.addEventListener('click', () => setDump(!dumping));
-  ask.addEventListener('submit', async (e) => {
-    e.preventDefault(); const text = input.value.trim(); if (!text) return;
-    send.disabled = true;
-    try { msg.textContent = await (dumping ? h.onDump(text) : h.onAsk(text)); if (dumping && !/not|could/i.test(msg.textContent ?? '')) { input.value = ''; setDump(false); } } finally { send.disabled = false; }
-  });
-  input.addEventListener('input', () => { if (msg.textContent) msg.textContent = ''; });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (input.value) { input.value = ''; msg.textContent = ''; } else { if (dumping) setDump(false); input.blur(); } } });
+  let typeSeq = 0;
+  const run = async (f: () => Promise<string>) => { const mine = ++typeSeq; let t = ''; try { t = await f(); } catch { t = 'Something went wrong. Try again.'; } if (mine === typeSeq) msg.textContent = t; };
+  ask.addEventListener('submit', async (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return; send.disabled = true; try { await run(() => h.onAsk(text)); } finally { send.disabled = false; } });
+  input.addEventListener('input', () => { const text = input.value; if (text.trim() === '') { typeSeq++; msg.textContent = ''; h.onAskClear(); } else void run(() => h.onAskType(text)); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (input.value) { input.value = ''; typeSeq++; msg.textContent = ''; h.onAskClear(); } else input.blur(); } });
   const modeBar = mk('div', 'lb-modes', dock); modeBar.setAttribute('role', 'group'); modeBar.setAttribute('aria-label', 'View mode');
   const modeBtns = MODES.map((m) => {
     const b = mk('button', '', modeBar); b.type = 'button'; b.dataset['mode'] = m.id; b.setAttribute('aria-pressed', String(m.id === 'explore')); b.innerHTML = `${svg(m.icon, 22)}${m.label}`;
@@ -198,7 +213,7 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
   return {
     searchHost: host, questionsButton: () => bQueue, setPressed, setMode, setDomains, setRelations, setFocusIdle,
     focusSearch() { if (doms.hidden) bDoms.click(); host.querySelector('input')?.focus(); },
-    setSynced() { /* the strip shows the status; kept for callers that want a label */ },
+    say(text: string) { msg.textContent = text; },
     dispose() { [side, top, doms, idle, dock, style].forEach((e) => e.remove()); },
   };
 }
