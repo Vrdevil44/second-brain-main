@@ -6028,3 +6028,48 @@ test('60) ask window+completeness call intersection and window-scoped queue posi
   assert.match(ask('which complete client should I call first?').answer,
     /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients/);
 });
+
+test('61) ask window-scoped group share, verified+complete call and queue intersections', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline: all 10 dated 2026-11-24 (36d ago), so the
+  // not-verified-in-30-days pool is all 10 and the
+  // verified-in-window pool is empty. Before, the window
+  // share answered the unscoped shared-manager list with no
+  // percentages and singletons dropped.
+  for (const q of ['what share of clients not verified in 30 days by account manager?',
+    '30 din se verified nahi wale clients ka share account manager ke hisaab se?']) {
+    assert.match(ask(q).answer,
+      /Share of not verified in the last 30 days clients by manager: Harpreet Gill 40\.0% \(4 of 10: CL-004 · Birchfieldline Hotel, CL-008 · Juniper Machining, CL-009 · Clearwaterline Chartered Accountants, CL-010 · Johansson Property Management\); Lucia Fernandez 40\.0% \(4 of 10: CL-001 · Rossi Fabrication, CL-003 · Rossi Foundation, CL-005 · MacLeod & Lindgren Engineering, CL-006 · Westbrook Wellness Clinic\); Kevin Nakamura 10\.0% \(1 of 10: CL-002 · Alder Manufacturing\); Tom Becker 10\.0% \(1 of 10: CL-007 · Ahmed Medical Clinic\)\./);
+  }
+  assert.match(ask('what share of clients not verified in 30 days by tech lead?').answer,
+    /Share of not verified in the last 30 days clients by tech lead: Yuki Tanabe 40\.0% \(4 of 10: CL-001 · Rossi Fabrication, CL-002 · Alder Manufacturing, CL-006 · Westbrook Wellness Clinic, CL-008 · Juniper Machining\); Emily Sorensen 30\.0% \(3 of 10: CL-003 · Rossi Foundation, CL-005 · MacLeod & Lindgren Engineering, CL-007 · Ahmed Medical Clinic\); Aisha Bello 10\.0% \(1 of 10: CL-009 · Clearwaterline Chartered Accountants\); Chris Petrakis 10\.0% \(1 of 10: CL-010 · Johansson Property Management\); Marcus Whitfield 10\.0% \(1 of 10: CL-004 · Birchfieldline Hotel\)\./);
+  // Empty pool: share undefined, never the unscoped list.
+  const emptyShare = ask('what share of clients verified in the last 30 days by account manager?').answer;
+  assert.match(emptyShare,
+    /Share of verified in the last 30 days clients by manager: no verified in the last 30 days clients \(0 of 10\), so the share is undefined for every manager\./);
+  assert.doesNotMatch(emptyShare, /Clients sharing a manager/);
+
+  // Plain verified + complete call intersection: before,
+  // CL-001 (missing-info) answered.
+  for (const q of ['which verified complete client should I call first?',
+    'verified aur complete client ko pehle call karun to kise?']) {
+    assert.match(ask(q).answer,
+      /Call first among complete and verified clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete and verified clients in the flagged queue \(4th of 10 overall; complete means no missing information, but the record is still stale and flagged\)\. Next complete and verified in queue: CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic\./);
+  }
+
+  // Queue position intersections: completeness axis joins
+  // the window scope instead of being swallowed by it.
+  assert.match(ask('what position is Birchfieldline in the queue among complete clients not verified in 30 days?').answer,
+    /CL-004 · Birchfieldline Hotel is 1st of 3 among complete and not verified in the last 30 days clients in the flagged call queue\. Overall: CL-004 · Birchfieldline Hotel is 4th of 10/);
+  assert.match(ask('what position is Rossi in the queue among missing info clients not verified in 30 days?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 7 among missing-info and not verified in the last 30 days clients \(1st of 10 overall\); CL-003 · Rossi Foundation is 3rd of 7 among missing-info and not verified in the last 30 days clients \(3rd of 10 overall\)/);
+  // Guards: bare window position and bare missing-info
+  // position unchanged.
+  assert.match(ask('what position is Birchfieldline in the queue among missing info clients?').answer,
+    /CL-004 · Birchfieldline Hotel is not a missing-info client, so it holds no position among missing-info clients \(7 missing-info in the queue\)/);
+});

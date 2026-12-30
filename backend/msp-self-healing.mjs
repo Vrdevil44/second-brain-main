@@ -2430,6 +2430,60 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     && !wantsQueuePosition
     && meaningful.some((t) => ["many", "percentage", "percent",
       "proportion", "share", "count", "counts"].includes(t)));
+  // Window-scoped group share ("what share of clients not
+  // verified in 30 days by account manager / tech lead?",
+  // Hinglish "30 din se verified nahi wale clients ka share
+  // account manager ke hisaab se?"): each group's slice of
+  // the window pool. Before, the shared-manager list answered
+  // unscoped with no percentages and singletons dropped, and
+  // the verified-in-window form (empty pool) still listed the
+  // unscoped sharing groups as if they were the share. An
+  // empty pool's share is undefined, never 0%.
+  const windowGroupShareAsk = verifiedWindowMatch &&
+    !stateGroupAsk && !stateGroupFootprintAsk &&
+    stateGroupKinds.length === 1 &&
+    meaningful.some((t) => ["share", "percentage", "percent",
+      "proportion"].includes(t)) &&
+    meaningful.some((t) => ["clients", "client", "records",
+      "record"].includes(t)) &&
+    !meaningful.some((t) => ["users", "user", "devices",
+      "device", "questions", "question"].includes(t))
+    ? stateGroupKinds[0] : null;
+  if (windowGroupShareAsk && evaluatedRecords.length) {
+    const days = Number(verifiedWindowMatch[1]);
+    const insideWindow = (r) =>
+      r.ageDays !== null && r.ageDays <= days;
+    const pool = evaluatedRecords.filter((r) =>
+      verifiedWindowOutside ? !insideWindow(r) : insideWindow(r));
+    const poolLabel = verifiedWindowOutside
+      ? `not verified in the last ${days} days`
+      : `verified in the last ${days} days`;
+    const labelById = new Map(nodes.map((n) =>
+      [n.id, String(n.label || n.id)]));
+    const poolIds = new Set(pool.map((r) => r.clientId));
+    const byGroup = new Map();
+    for (const e of edges) {
+      if (e?.type !== windowGroupShareAsk.type) continue;
+      if (!poolIds.has(e.source)) continue;
+      const rawTarget = labelById.get(e.target) || String(e.target);
+      const target = windowGroupShareAsk.transform
+        ? windowGroupShareAsk.transform(rawTarget) : rawTarget;
+      if (!byGroup.has(target)) byGroup.set(target, []);
+      byGroup.get(target).push(labelById.get(e.source) || e.source);
+    }
+    const rows = [...byGroup.entries()]
+      .map(([name, clients]) => ({ name, clients: clients.sort() }))
+      .sort((a, b) => (b.clients.length - a.clients.length) ||
+        a.name.localeCompare(b.name));
+    const assigned = new Set(rows.flatMap((r) => r.clients)).size;
+    const unassigned = pool.length - assigned;
+    const shareNote = pool.length > 0 && unassigned > 0
+      ? ` (${unassigned} of ${pool.length} ${poolLabel} clients have no ${windowGroupShareAsk.noun} recorded, so shares are of all ${pool.length} ${poolLabel} clients and need not sum to 100%)`
+      : "";
+    parts.push(pool.length > 0
+      ? `Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: ${rows.map((r) => `${r.name} ${(Math.round((r.clients.length / pool.length) * 1000) / 10).toFixed(1)}% (${r.clients.length} of ${pool.length}: ${r.clients.join(", ")})`).join("; ")}${shareNote}.`
+      : `Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: no ${poolLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${windowGroupShareAsk.noun}.`);
+  }
   // Region-compare asks ("average users in BC vs Alberta",
   // "compare total devices in Canada and USA") want the two
   // regions side by side; the target filter listed their union
@@ -2550,9 +2604,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
-  const wantsSharedManager = !stateGroupAsk && !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
+  const wantsSharedManager = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
     meaningful.some((t) => ["manager", "managers"].includes(t));
-  const wantsSharedTechLead = !stateGroupAsk && !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
+  const wantsSharedTechLead = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
   // Record-age asks ("average age of records?", "median record age")
@@ -4399,9 +4453,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
                 ? !hasMissingInfoReasons(r.reasons)
                 : hasMissingInfoReasons(r.reasons)) }
         : null;
+      // Plain verified/unverified + completeness is likewise
+      // an intersection: "which verified complete client
+      // should I call first?" named CL-001 (missing-info)
+      // because the verified scope alone won the chain.
+      const verifiedCompletenessCall = !windowScopedCall &&
+          (verifiedScopedCall || unverifiedScopedCall) &&
+          (completeScopedCall || missingScopedCall)
+        ? { label: `${completeScopedCall ? "complete" : "missing-info"} and ${verifiedScopedCall ? "verified" : "unverified"}`,
+            queue: flagged.filter((r) =>
+              (verifiedScopedCall
+                ? r.ageDays !== null : r.ageDays === null) &&
+              (completeScopedCall
+                ? !hasMissingInfoReasons(r.reasons)
+                : hasMissingInfoReasons(r.reasons))) }
+        : null;
       const scopedCall = freshScopedCall ? null
         : windowCompletenessCall ? windowCompletenessCall
         : windowScopedCall ? windowScopedCall
+        : verifiedCompletenessCall ? verifiedCompletenessCall
         : unverifiedScopedCall
           ? { label: "unverified",
               queue: flagged.filter((r) => r.ageDays === null) }
@@ -4498,7 +4568,31 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // both Rossis sit in the not-verified-in-window pool,
       // and the verified-in-window form gave flagged places
       // with no not-in-scope honesty.
-      const queueScope = verifiedWindowMatch
+      // Completeness is its own scope axis: window/verified +
+      // completeness position asks intersect, never the base
+      // scope alone ("Birchfieldline among complete clients
+      // not verified in 30 days" answered 4th of 10 window-only
+      // instead of 1st of 3 complete).
+      const completenessQueueScope = (meaningful.includes("complete") &&
+            !meaningful.includes("incomplete") &&
+            !stateWordNegated(meaningful, ["complete"])) ||
+          (meaningful.includes("missing") &&
+            stateWordNegated(meaningful, ["missing"])) ||
+          (meaningful.includes("incomplete") &&
+            stateWordNegated(meaningful, ["incomplete"]))
+        ? { label: "complete", article: "a complete",
+            queue: flagged.filter((r) =>
+              !hasMissingInfoReasons(r.reasons)) }
+        : meaningful.includes("incomplete") ||
+            (meaningful.includes("missing") &&
+              !stateWordNegated(meaningful, ["missing"])) ||
+            (meaningful.includes("complete") &&
+              stateWordNegated(meaningful, ["complete"]))
+          ? { label: "missing-info", article: "a missing-info",
+              queue: flagged.filter((r) =>
+                hasMissingInfoReasons(r.reasons)) }
+          : null;
+      const baseQueueScope = verifiedWindowMatch
         ? (() => {
             const days = Number(verifiedWindowMatch[1]);
             const insideWindow = (r) =>
@@ -4528,24 +4622,6 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             !stateWordNegated(meaningful, ["fresh"])
         ? { label: "fresh", article: "a fresh",
             queue: oldestFirst.filter((r) => !r.flagged) }
-        : (meaningful.includes("complete") &&
-              !meaningful.includes("incomplete") &&
-              !stateWordNegated(meaningful, ["complete"])) ||
-            (meaningful.includes("missing") &&
-              stateWordNegated(meaningful, ["missing"])) ||
-            (meaningful.includes("incomplete") &&
-              stateWordNegated(meaningful, ["incomplete"]))
-          ? { label: "complete", article: "a complete",
-              queue: flagged.filter((r) =>
-                !hasMissingInfoReasons(r.reasons)) }
-          : meaningful.includes("incomplete") ||
-              (meaningful.includes("missing") &&
-                !stateWordNegated(meaningful, ["missing"])) ||
-              (meaningful.includes("complete") &&
-                stateWordNegated(meaningful, ["complete"]))
-            ? { label: "missing-info", article: "a missing-info",
-                queue: flagged.filter((r) =>
-                  hasMissingInfoReasons(r.reasons)) }
             : meaningful.includes("fresh") &&
                 stateWordNegated(meaningful, ["fresh"])
               ? { label: "not fresh", article: "a not-fresh",
@@ -4556,6 +4632,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
                     queue: flagged.filter((r) =>
                       r.status !== "stale") }
                 : null;
+      const queueScope = baseQueueScope && completenessQueueScope
+        ? { label: `${completenessQueueScope.label} and ${baseQueueScope.label}`,
+            article: `a ${completenessQueueScope.label}-and-${baseQueueScope.label.replaceAll(" ", "-")}`,
+            queue: baseQueueScope.queue.filter((r) =>
+              completenessQueueScope.label === "complete"
+                ? !hasMissingInfoReasons(r.reasons)
+                : hasMissingInfoReasons(r.reasons)) }
+        : baseQueueScope || completenessQueueScope;
       const inScope = (r) => queueScope?.queue.some((s) =>
         s.clientId === r.clientId);
       if (!wantedId && queueNameMatches.length === 0 &&
