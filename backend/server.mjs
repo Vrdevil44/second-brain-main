@@ -1732,10 +1732,17 @@ const server = http.createServer((req, res) => {
         windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
         asOf: sp.has("asOf") ? sp.get("asOf") : undefined
       });
+      // A structured MSP answer (aggregate/ordinal, compare, relation, ...)
+      // counts as matched even when no record rows matched: otherwise the
+      // documentation fallback below replaces a real computed answer with
+      // generic doc hits (seen live: "sixth city by devices" -> 117 docs).
       const mspMatched = Boolean(
         (Array.isArray(out.matchedRecords) && out.matchedRecords.length > 0)
         || Number(out.matchedCount) > 0
         || (Array.isArray(out.matches) && out.matches.length > 0)
+        || out.aggregate || out.compare || out.clientRelation || out.connections
+        || out.targetFilter || out.termFilter || out.siblingClients
+        || out.personClients || out.rosterExclusion
       );
       const isMspStatusQuery = /\b(stale|fresh|missing|overdue|outdated|which\s+clients?|how\s+many\s+clients?|open\s+questions?|needs?\s+attention)\b/i.test(qStr);
       if (out.ok && !isMspStatusQuery) {

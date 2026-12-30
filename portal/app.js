@@ -710,7 +710,10 @@ function expandQueryVariants(q, groups) {
     if (fc && fc.carriesFacts) {
       const live = pairedCensus && pairedCensus.facts && Number.isFinite(pairedCensus.facts.live)
         ? pairedCensus.facts.live : null;
-      parts.push(nf.format(fc.things) + ' things',
+      // Things = everything drawn (same number as the orbit HUD and the
+      // nodes chip), not only fact-carrying nodes: with the documentation
+      // world merged the meta line said 45 things beside a 486 orbit.
+      parts.push(nf.format(c.nodes !== null ? c.nodes : fc.things) + ' things',
         live !== null ? nf.format(live) + ' ' + 'live facts' : nf.format(fc.facts) + ' facts');
     } else if (c.nodes !== null) parts.push(nf.format(c.nodes) + ' nodes');
     if (fc) parts.push(nf.format(fc.relations) + ' relations');
