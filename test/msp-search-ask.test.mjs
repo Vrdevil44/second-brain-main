@@ -6419,3 +6419,40 @@ test('70) ask generic ordinals past thirtieth (English, digit, Hinglish, hundred
   assert.match(ask('who is the second last city by devices?').answer,
     /Second last location by total devices: Seattle, WA \(36 devices total across 1 client; bottom level 7 held by Portland, OR\)\./);
 });
+
+test('71) ask ordinal ratio/workload + Hinglish 41..60', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-ordinal-ratio-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, Hinglish iktalisva (41st) fell into a generic match,
+  // ordinal+ratio answered total devices or the highest headline,
+  // and ordinal+workload answered the most-clients tie. Expected
+  // levels derived read-only from graph.json by the QA seat:
+  // manager ratio Kevin 1.68, Harpreet 1.49, Lucia 1.46, Tom 1.45;
+  // workload levels 4 (Harpreet/Lucia) then 1 (Kevin/Tom); client
+  // ratio third level CL-002 1.68; city ratio second Calgary 1.63.
+  assert.match(ask('iktalisva city devices mein kaun hai?').answer,
+    /Forty-first distinct level by total devices per location: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('bayalisva manager devices mein kaun hai?').answer,
+    /Forty-second distinct level by devices per manager: none, there are only 4 distinct levels \(276, 272, 187, 128\)\./);
+  assert.match(ask('who is the second manager by devices per user ratio?').answer,
+    /Second distinct level by devices per user ratio per manager: Harpreet Gill \(1\.49 devices per user, 128 devices \/ 86 users across 4 clients; top level 1\.68 held by Kevin Nakamura\)\./);
+  assert.match(ask('which manager has the highest devices per user ratio?').answer,
+    /Highest devices per user ratio by manager: Kevin Nakamura \(1\.68 devices per user, 276 devices \/ 164 users across 1 client\)\./);
+  assert.match(ask('who is the second manager by workload?').answer,
+    /Second distinct level by clients per manager: Kevin Nakamura and Tom Becker \(1 client each; top level 4 held by Harpreet Gill and Lucia Fernandez\)\./);
+  assert.match(ask('dusra manager workload mein kaun hai?').answer,
+    /Second distinct level by clients per manager: Kevin Nakamura and Tom Becker/);
+  assert.match(ask('who is the third client by devices per user?').answer,
+    /Third distinct level by devices per user per client: CL-002 · Alder Manufacturing \(1\.68 devices per user, 276 devices, 164 users; top level 2\.00 held by CL-008/);
+  assert.match(ask('who is the second city by devices per user ratio?').answer,
+    /Second distinct level by devices per user ratio per location: Calgary, AB \(1\.63 devices per user, 338 devices \/ 207 users across 2 clients; top level 1\.71 held by Seattle, WA\)\./);
+  // Guards: plain ratio/workload headlines unchanged.
+  assert.match(ask('which city has the highest devices per user ratio?').answer,
+    /Highest devices per user ratio by location: Seattle, WA/);
+  assert.match(ask('average devices per user').answer,
+    /Average devices per user: 1\.53 \(863 devices \/ 565 users across 10 clients\)/);
+});

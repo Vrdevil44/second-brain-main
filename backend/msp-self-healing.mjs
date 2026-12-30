@@ -1841,6 +1841,29 @@ const HINGLISH_TOKENS = new Map([
   ["adhtisva", "38th"], ["adhtisvi", "38th"],
   ["untalisva", "39th"], ["untalisvi", "39th"],
   ["chalisva", "40th"], ["chalisvi", "40th"],
+  // Hinglish ordinals 41..60, same digit-token mapping; without
+  // these "iktalisva city" fell into a generic match while the
+  // English forty-first answered honest-none.
+  ["iktalisva", "41st"], ["iktalisvi", "41st"],
+  ["bayalisva", "42nd"], ["bayalisvi", "42nd"],
+  ["taintalisva", "43rd"], ["taintalisvi", "43rd"],
+  ["chavalisva", "44th"], ["chavalisvi", "44th"],
+  ["paintalisva", "45th"], ["paintalisvi", "45th"],
+  ["chhiyalisva", "46th"], ["chhiyalisvi", "46th"],
+  ["saintalisva", "47th"], ["saintalisvi", "47th"],
+  ["adtalisva", "48th"], ["adtalisvi", "48th"],
+  ["unchasva", "49th"], ["unchasvi", "49th"],
+  ["pachasva", "50th"], ["pachasvi", "50th"],
+  ["ikyavanva", "51st"], ["ikyavanvi", "51st"],
+  ["bavanva", "52nd"], ["bavanvi", "52nd"],
+  ["tirpanva", "53rd"], ["tirpanvi", "53rd"],
+  ["chauvanva", "54th"], ["chauvanvi", "54th"],
+  ["pachpanva", "55th"], ["pachpanvi", "55th"],
+  ["chhappanva", "56th"], ["chhappanvi", "56th"],
+  ["sattavanva", "57th"], ["sattavanvi", "57th"],
+  ["athavanva", "58th"], ["athavanvi", "58th"],
+  ["unsathva", "59th"], ["unsathvi", "59th"],
+  ["sathva", "60th"], ["sathvi", "60th"],
   // Call-queue Hinglish ("dusre number par kisko call karun?",
   // "aakhri number par kisko call karun?", "pehle number par
   // kisko call karun?"): kisko/karun/aakhri fell out of the
@@ -3074,6 +3097,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             ? `Most clients overall: tie between ${names} (${topCount} each, managed + tech-led combined).`
             : `Most clients overall: ${names} (${topCount}, managed + tech-led combined).`;
       }
+      // Ordinal workload asks ("second manager by workload",
+      // Hinglish "dusra manager workload mein") want that
+      // distinct client-count level; before, the ordinal was
+      // ignored and the most-clients tie answered.
+      const WORKLOAD_ORDINALS = ordinalLookup();
+      const workloadOrdWord = meaningful.find((t) => WORKLOAD_ORDINALS[t]);
+      const workloadOrd = workloadOrdWord ? WORKLOAD_ORDINALS[workloadOrdWord] : null;
+      if (workloadOrd && !wantsOverallPersonClients) {
+        const ordered = wantsFewest ? [...managerRanking].reverse() : managerRanking;
+        const levels = [...new Set(ordered.map((r) => r.count))];
+        const word = workloadOrdWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+          ordinalWordFor(parseInt(d, 10)));
+        const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+        if (workloadOrd <= levels.length) {
+          const level = levels[workloadOrd - 1];
+          const picks = ordered.filter((r) => r.count === level);
+          const topNames = ordered.filter((r) => r.count === levels[0])
+            .map((r) => r.manager);
+          headline = `${capWord} distinct level by clients per manager: ${picks.map((r) => r.manager).join(" and ")} (${level} client${level === 1 ? "" : "s"}${picks.length > 1 ? " each" : ""}; top level ${levels[0]} held by ${topNames.join(" and ")}).`;
+        } else {
+          headline = `${capWord} distinct level by clients per manager: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
+        }
+      }
       parts.push(`${headline} Clients per manager: ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
     } else {
       parts.push("No MANAGED_BY relations in the graph, so no managers are recorded.");
@@ -3128,6 +3174,27 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           : leaders.length > 1
             ? `Most clients: tie between ${leaders.join(" and ")} (${edgeCount} each). `
             : `Most clients: ${leaders[0]} (${edgeCount}). `;
+      }
+      // Ordinal tech-lead workload, same distinct-level rule
+      // as the manager workload branch above.
+      const TL_WORKLOAD_ORDINALS = ordinalLookup();
+      const tlOrdWord = meaningful.find((t) => TL_WORKLOAD_ORDINALS[t]);
+      const tlOrd = tlOrdWord ? TL_WORKLOAD_ORDINALS[tlOrdWord] : null;
+      if (tlOrd && !wantsOverallPersonClients) {
+        const ordered = wantsFewest ? [...techLeadRanking].reverse() : techLeadRanking;
+        const levels = [...new Set(ordered.map((r) => r.count))];
+        const word = tlOrdWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+          ordinalWordFor(parseInt(d, 10)));
+        const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+        if (tlOrd <= levels.length) {
+          const level = levels[tlOrd - 1];
+          const picks = ordered.filter((r) => r.count === level);
+          const topNames = ordered.filter((r) => r.count === levels[0])
+            .map((r) => r.lead);
+          headline = `${capWord} distinct level by clients per tech lead: ${picks.map((r) => r.lead).join(" and ")} (${level} client${level === 1 ? "" : "s"}${picks.length > 1 ? " each" : ""}; top level ${levels[0]} held by ${topNames.join(" and ")}). `;
+        } else {
+          headline = `${capWord} distinct level by clients per tech lead: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+        }
       }
       parts.push(`${headline}Tech leads (${techLeadRanking.length}): ${techLeadRanking.map((r) => `${r.lead} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
     } else {
@@ -3488,7 +3555,33 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             ? [...ratioRows].reverse() : ratioRows;
           const lead = ordered[0];
           const unit = `${groupRatioPair.num} per ${groupRatioPair.den === "users" ? "user" : "device"}`;
-          parts.push(`${wantsLowestRatio ? "Lowest" : "Highest"} ${unit} ratio by ${group.noun}: ${lead.name} (${fmtRatio(lead.ratio)} ${unit}, ${lead.numTotal} ${groupRatioPair.num} / ${lead.denTotal} ${groupRatioPair.den} across ${lead.clients} client${lead.clients === 1 ? "" : "s"}). ${group.label} by ${unit} ratio: ${ordered.map((r) => `${r.name} ${fmtRatio(r.ratio)} (${r.numTotal} ${groupRatioPair.num}, ${r.denTotal} ${groupRatioPair.den}, ${r.clients} client${r.clients === 1 ? "" : "s"})`).join("; ")}.`);
+          // Ordinal group-ratio asks ("second city by devices
+          // per user ratio") want that distinct ratio level;
+          // before, the ordinal was ignored and the highest
+          // headline answered a second-place ask.
+          const RATIO_ORDINALS = ordinalLookup();
+          const ratioOrdinalWord = meaningful.find((t) => RATIO_ORDINALS[t]);
+          const ratioOrdinal = ratioOrdinalWord
+            ? RATIO_ORDINALS[ratioOrdinalWord] : null;
+          let ratioHeadline = `${wantsLowestRatio ? "Lowest" : "Highest"} ${unit} ratio by ${group.noun}: ${lead.name} (${fmtRatio(lead.ratio)} ${unit}, ${lead.numTotal} ${groupRatioPair.num} / ${lead.denTotal} ${groupRatioPair.den} across ${lead.clients} client${lead.clients === 1 ? "" : "s"}).`;
+          if (ratioOrdinal) {
+            const levels = [...new Set(ordered.map((r) =>
+              Math.round(r.ratio * 1e9) / 1e9))];
+            const word = ratioOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+              ordinalWordFor(parseInt(d, 10)));
+            const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+            if (ratioOrdinal <= levels.length) {
+              const level = levels[ratioOrdinal - 1];
+              const picks = ordered.filter((r) =>
+                Math.abs(r.ratio - level) < 1e-9);
+              const topNames = ordered.filter((r) =>
+                Math.abs(r.ratio - levels[0]) < 1e-9).map((r) => r.name);
+              ratioHeadline = `${capWord} distinct level by ${unit} ratio per ${group.noun}: ${picks.map((r) => r.name).join(" and ")} (${fmtRatio(level)} ${unit}${picks.length > 1 ? " each" : `, ${picks[0].numTotal} ${groupRatioPair.num} / ${picks[0].denTotal} ${groupRatioPair.den} across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}`}; top level ${fmtRatio(levels[0])} held by ${topNames.join(" and ")}).`;
+            } else {
+              ratioHeadline = `${capWord} distinct level by ${unit} ratio per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.map(fmtRatio).join(", ")}).`;
+            }
+          }
+          parts.push(`${ratioHeadline} ${group.label} by ${unit} ratio: ${ordered.map((r) => `${r.name} ${fmtRatio(r.ratio)} (${r.numTotal} ${groupRatioPair.num}, ${r.denTotal} ${groupRatioPair.den}, ${r.clients} client${r.clients === 1 ? "" : "s"})`).join("; ")}.`);
           continue;
         }
       }
@@ -3860,9 +3953,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? { num: ratioMetricOrder[0],
               den: ratioMetricOrder[0] === "devices" ? "users" : "devices" }
           : null;
-      const wantsRatio = ratioPair !== null &&
-        !meaningful.some((t) => ["manager", "managers", "manages", "managed",
-          "tech", "lead", "leads"].includes(t));
+      // A manager/tech-lead word used to exclude the ratio path
+      // entirely, so "second manager by devices per user ratio"
+      // answered the total-devices ranking; the ratio branch
+      // below now ranks holders by summed ratio instead.
+      const wantsRatio = ratioPair !== null;
       // Metric-vs-metric asks ("which clients have more devices
       // than users?", Hinglish "devices users se zyada wale
       // clients") compare the two footprint counts per client;
@@ -4052,6 +4147,65 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(rows.length
           ? `Clients with ${compareLabel} (${rows.length} of ${clientCount}): ${rows.map((r) => `${r.label} ${r.devices} devices, ${r.users} users${comparePair.minDiff !== undefined ? ` (${Math.abs(r.devices - r.users)} ${r.devices >= r.users ? "more devices" : "more users"})` : ""}`).join("; ")}.`
           : `Clients with ${compareLabel} (0 of ${clientCount}): none.`);
+      } else if (wantsRatio && (meaningful.some((t) =>
+          ["manager", "managers", "manages", "managed"].includes(t)) ||
+          (meaningful.includes("tech") &&
+            meaningful.some((t) => ["lead", "leads"].includes(t))))) {
+        // Holder ratio asks ("second manager by devices per
+        // user ratio", "which manager has the highest devices
+        // per user?") divide each holder's summed footprint;
+        // before, the total-devices ranking answered and the
+        // ratio (and any ordinal) was ignored.
+        const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
+        const unit = `${ratioPair.num} per ${ratioPair.den === "users" ? "user" : "device"}`;
+        const byClientId = new Map(clientFootprintRanking.map((r) => [r.clientId, r]));
+        const roleGroups = [
+          ...(meaningful.some((t) => ["manager", "managers", "manages", "managed"].includes(t))
+            ? [{ type: "MANAGED_BY", noun: "manager", plural: "Managers" }] : []),
+          ...(meaningful.includes("tech") && meaningful.some((t) => ["lead", "leads"].includes(t))
+            ? [{ type: "TECH_LEAD", noun: "tech lead", plural: "Tech leads" }] : [])
+        ];
+        for (const group of roleGroups) {
+          const byHolder = new Map();
+          for (const e of edges) {
+            if (e?.type !== group.type || !byClientId.has(e.source)) continue;
+            const holder = nodeById.get(e.target)?.label || String(e.target);
+            if (!byHolder.has(holder)) byHolder.set(holder, []);
+            byHolder.get(holder).push(byClientId.get(e.source));
+          }
+          const holders = [...byHolder.entries()].map(([holder, clients]) => {
+            const numTotal = clients.reduce((acc, c) => acc + (c[ratioPair.num] || 0), 0);
+            const denTotal = clients.reduce((acc, c) => acc + (c[ratioPair.den] || 0), 0);
+            return { holder, clients, numTotal, denTotal,
+              ratio: denTotal > 0 ? numTotal / denTotal : null };
+          }).filter((h) => h.ratio !== null)
+            .sort((a, b) => (b.ratio - a.ratio) || a.holder.localeCompare(b.holder));
+          const ordered = wantsFewest ? [...holders].reverse() : holders;
+          const HOLDER_RATIO_ORDINALS = ordinalLookup();
+          const ordWord = meaningful.find((t) => HOLDER_RATIO_ORDINALS[t]);
+          const ord = ordWord ? HOLDER_RATIO_ORDINALS[ordWord] : null;
+          let headline;
+          if (ord) {
+            const levels = [...new Set(ordered.map((h) =>
+              Math.round(h.ratio * 1e9) / 1e9))];
+            const word = ordWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+              ordinalWordFor(parseInt(d, 10)));
+            const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+            if (ord <= levels.length) {
+              const level = levels[ord - 1];
+              const picks = ordered.filter((h) => Math.abs(h.ratio - level) < 1e-9);
+              const topNames = ordered.filter((h) =>
+                Math.abs(h.ratio - levels[0]) < 1e-9).map((h) => h.holder);
+              headline = `${capWord} distinct level by ${unit} ratio per ${group.noun}: ${picks.map((h) => h.holder).join(" and ")} (${fmt(level)} ${unit}${picks.length > 1 ? " each" : `, ${picks[0].numTotal} ${ratioPair.num} / ${picks[0].denTotal} ${ratioPair.den} across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"}`}; top level ${fmt(levels[0])} held by ${topNames.join(" and ")}).`;
+            } else {
+              headline = `${capWord} distinct level by ${unit} ratio per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.map(fmt).join(", ")}).`;
+            }
+          } else {
+            const lead = ordered[0];
+            headline = `${wantsFewest ? "Lowest" : "Highest"} ${unit} ratio by ${group.noun}: ${lead.holder} (${fmt(lead.ratio)} ${unit}, ${lead.numTotal} ${ratioPair.num} / ${lead.denTotal} ${ratioPair.den} across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}).`;
+          }
+          parts.push(`${headline} ${group.plural} by ${unit} ratio: ${ordered.map((h) => `${h.holder} ${fmt(h.ratio)} (${h.numTotal} ${ratioPair.num}, ${h.denTotal} ${ratioPair.den}, ${h.clients.length} client${h.clients.length === 1 ? "" : "s"})`).join("; ")}.`);
+        }
       } else if (wantsRatio) {
         const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
         const rows = clientFootprintRanking
@@ -4066,10 +4220,32 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           const unit = `${ratioPair.num} per ${ratioPair.den === "users" ? "user" : "device"}`;
           const edgeRatio = wantsFewest ? rows[rows.length - 1].ratio : rows[0].ratio;
           const edgeRows = rows.filter((r) => Math.abs(r.ratio - edgeRatio) < 1e-9);
-          const ratioHeadline = wantsMost || wantsFewest
+          const ordered = wantsFewest ? [...rows].reverse() : rows;
+          // Ordinal client-ratio asks ("third client by devices
+          // per user") want that distinct ratio level; before,
+          // only the average headline and list answered.
+          const CLIENT_RATIO_ORDINALS = ordinalLookup();
+          const ratioOrdWord = meaningful.find((t) => CLIENT_RATIO_ORDINALS[t]);
+          const ratioOrd = ratioOrdWord ? CLIENT_RATIO_ORDINALS[ratioOrdWord] : null;
+          let ratioHeadline = wantsMost || wantsFewest
             ? `${wantsFewest ? "Lowest" : "Highest"} ${unit}: ${edgeRows.map((r) => r.label).join(" and ")} (${fmt(edgeRatio)} ${unit}${edgeRows.length > 1 ? " each" : ""}).`
             : `Average ${unit}: ${fmt(overall)} (${numTotal} ${ratioPair.num} / ${denTotal} ${ratioPair.den} across ${rows.length} clients).`;
-          const ordered = wantsFewest ? [...rows].reverse() : rows;
+          if (ratioOrd) {
+            const levels = [...new Set(ordered.map((r) =>
+              Math.round(r.ratio * 1e9) / 1e9))];
+            const word = ratioOrdWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+              ordinalWordFor(parseInt(d, 10)));
+            const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+            if (ratioOrd <= levels.length) {
+              const level = levels[ratioOrd - 1];
+              const picks = ordered.filter((r) => Math.abs(r.ratio - level) < 1e-9);
+              const topNames = ordered.filter((r) =>
+                Math.abs(r.ratio - levels[0]) < 1e-9).map((r) => r.label);
+              ratioHeadline = `${capWord} distinct level by ${unit} per client: ${picks.map((r) => r.label).join(" and ")} (${fmt(level)} ${unit}${picks.length > 1 ? " each" : `, ${picks[0].devices} devices, ${picks[0].users} users`}; top level ${fmt(levels[0])} held by ${topNames.join(" and ")}).`;
+            } else {
+              ratioHeadline = `${capWord} distinct level by ${unit} per client: none, there are only ${levels.length} distinct levels (${levels.map(fmt).join(", ")}).`;
+            }
+          }
           parts.push(`${ratioHeadline} ${unit[0].toUpperCase()}${unit.slice(1)} by client: ${ordered.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`);
         } else {
           parts.push(`No client footprint facts record both users and devices yet, so no ${ratioPair.num}-per-${ratioPair.den === "users" ? "user" : "device"} ratio can be computed.`);
