@@ -29,3 +29,26 @@ export interface BrainState {
   fresh: number;
   feeds: number;
 }
+
+export type RecordStatus = 'active' | 'attention' | 'remediation';
+/** One client record, as the detail and edit view reads it. Same shape live or mock. */
+export interface RecordDetail {
+  factId: number;
+  label: string;
+  state: 'fresh' | 'stale' | 'missing';
+  ageDays: number;
+  lastVerified: string | null;     // YYYY-MM-DD
+  status: RecordStatus | null;
+  complianceReviewed: boolean;
+  migrationPlanConfirmed: boolean;
+  notes: string | null;
+  question: string | null;
+}
+/** The only fields an edit may carry. Mirrors the backend allow-list. */
+export interface RecordPatch {
+  notes?: string;
+  lastVerified?: string;
+  complianceReviewed?: boolean;
+  migrationPlanConfirmed?: boolean;
+  status?: RecordStatus;
+}

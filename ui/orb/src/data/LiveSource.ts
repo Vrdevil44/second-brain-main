@@ -1,8 +1,25 @@
 import type { DataSource } from './DataSource';
-import { answeredFrom, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseSummary, type MspSummary } from './msp';
-import type { Answered, BrainState, Fact, HistoryItem } from './types';
+import { validatePatch } from './validate';
+import { answeredFrom, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseRecord, parseSummary, type MspSummary } from './msp';
+import type { Answered, BrainState, Fact, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 type Fetch = typeof fetch;
+/** Plain messages for the backend's PATCH error codes. */
+function refusal(status: number, body: unknown): string {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  const field = typeof b['field'] === 'string' ? b['field'] : '';
+  if (status === 404) return 'That record is gone.';
+  if (status === 413) return 'Notes are too long (1000 max).';
+  if (status === 422) return 'That looks like a secret. Not saved.';
+  switch (b['error']) {
+    case 'unknown_field': return "That field can't be edited.";
+    case 'empty_value': return field === 'notes' ? "Notes can't be empty." : "That value can't be empty.";
+    case 'invalid_type': return 'That switch must be on or off.';
+    case 'invalid_date': return 'Use a date like 2026-12-29.';
+    case 'invalid_value': return 'Pick active, attention or remediation.';
+    default: return 'Not saved.';
+  }
+}
 const REFUSALS: Record<number, string> = { 400: 'Type an answer first.', 404: 'That record is gone.', 413: 'That answer is too long.', 422: 'That looks like a secret. Not saved.' };
 
 /** Reads the synthetic MSP backend over loopback. Throws MspDown when it cannot be reached or sends something unexpected. */
@@ -47,15 +64,35 @@ export class LiveSource implements DataSource {
     return answeredFrom(prev, parseAnswer(r.body));
   }
 
+  async getRecord(factId: number): Promise<RecordDetail | null> {
+    const clientId = this.ids.get(factId);
+    if (!clientId) return null;
+    const r = await this.call(`/api/msp/records/${encodeURIComponent(clientId)}`);
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw new MspDown(`http ${r.status}`);
+    return parseRecord(r.body, factId);
+  }
+
+  async patchRecord(factId: number, patch: RecordPatch): Promise<RecordDetail | null> {
+    const clientId = this.ids.get(factId);
+    if (!clientId) return null;
+    const v = validatePatch({ ...patch });
+    if (!v.ok) throw new MspRefused(v.message); // stopped here, nothing is sent
+    const r = await this.call(`/api/msp/records/${encodeURIComponent(clientId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v.patch) });
+    if (r.status >= 400 && r.status < 500) throw new MspRefused(refusal(r.status, r.body));
+    if (r.status !== 200) throw new MspDown(`http ${r.status}`);
+    return parseRecord(r.body, factId);
+  }
+
   // Not part of the live contract yet.
   async feedFact(): Promise<Fact | null> { return null; }
   async confirmAsk(): Promise<Fact | null> { return null; }
   async searchFacts(): Promise<Fact[]> { return []; }
-  /** Newest first, answers only. Shows which record, and when. */
+  /** Newest first, answers and edits. Shows which record, and when. */
   async getHistory(limit = 8): Promise<HistoryItem[]> {
     const r = await this.call(`/api/msp/changelog?limit=${Math.max(1, Math.min(200, Math.floor(limit)))}`);
     if (r.status !== 200) throw new MspDown(`http ${r.status}`);
-    return parseChangelog(r.body).map((c) => ({ ts: c.at, action: 'Answered', detail: this.labels.get(c.clientId) ?? c.clientId, canUndo: false }));
+    return parseChangelog(r.body).map((c) => ({ ts: c.at, action: c.action === 'patch' ? 'Edited' : 'Answered', detail: this.labels.get(c.clientId) ?? c.clientId, canUndo: false }));
   }
   async undoLastFeed(): Promise<boolean> { return false; }
   async reset(): Promise<void> {}

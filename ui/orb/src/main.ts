@@ -52,9 +52,14 @@ async function boot() {
     } finally {
       if (src.mode === 'mock') strip.setMode('mock');
     }
-  }, () => { orb.hold(false); });
+  }, () => { orb.hold(false); }, {
+    load: (id) => src.getRecord(id),
+    // after a save the strip, queue, orb and changes list are rebuilt from a fresh read of the server
+    save: async (id, patch) => { const r = await src.patchRecord(id, patch); if (r) await reload(); return r; },
+  });
   const orb = createOrb(root, state, { onPick: pick });
-  src.onMode((m) => { strip.setMode(m); if (m === 'live') { panel.close(); void reload(); } else void reload(); });
+  // The ids of one data source mean nothing to the other, so an open panel is locked (its text stays on screen) and the page reloads.
+  src.onMode((m) => { strip.setMode(m); panel.freeze(m === 'mock' ? 'Backend offline. Showing sample data.' : 'Backend is back. Reopen the record.'); void reload(); });
   strip.setMode(src.mode);
   createKeys((dir) => {
     const next = step(items, openId, dir, lastIndex);

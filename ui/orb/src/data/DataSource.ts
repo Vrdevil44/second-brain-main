@@ -1,4 +1,4 @@
-import type { Answered, BrainState, Fact, HistoryItem } from './types';
+import type { Answered, BrainState, Fact, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 // The only door between the view and any data. Always async, so a network
 // source (the box) can replace the synthetic one without touching the UI.
@@ -8,6 +8,10 @@ export interface DataSource {
   confirmAsk(askId: string): Promise<Fact | null>;
   /** Answer a stale or missing fact. Local state only. Null if blank or nothing to answer. */
   answerFact(factId: number, answer: string): Promise<Answered | null>;
+  /** Record detail for the panel. Null if the fact is unknown. */
+  getRecord(factId: number): Promise<RecordDetail | null>;
+  /** Save allow-listed fields. Throws a short, safe message when refused. */
+  patchRecord(factId: number, patch: RecordPatch): Promise<RecordDetail | null>;
   searchFacts(query: string): Promise<Fact[]>;
   /** Newest first. `limit` caps the list. */
   getHistory(limit?: number): Promise<HistoryItem[]>;

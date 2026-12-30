@@ -1,5 +1,6 @@
+import { validatePatch } from './validate';
 import type { DataSource } from './DataSource';
-import type { Answered, Ask, BrainState, Edge, Fact, FactState, HistoryItem, Region } from './types';
+import type { Answered, Ask, BrainState, Edge, Fact, FactState, HistoryItem, Region, RecordDetail, RecordPatch, RecordStatus } from './types';
 
 // Made-up client "Maple Dental". No personal data, ever.
 type Row = [region: string, kind: string, key: string, value: string, days: number, staleAfter: number, source: string, critical?: boolean];
@@ -51,6 +52,7 @@ export class SyntheticSource implements DataSource {
   private facts: StoredFact[] = [];
   private asks: Ask[] = [];
   private history: Hist[] = [];
+  private extras = new Map<number, { notes: string | null; status: RecordStatus; complianceReviewed: boolean; migrationPlanConfirmed: boolean }>();
 
   constructor(private now: () => number = Date.now) { this.seed(); }
 
@@ -58,6 +60,7 @@ export class SyntheticSource implements DataSource {
   private seed() {
     this.facts = ROWS.map((r, i) => ({ id: i, nodeId: 'n' + i, regionId: r[0], kind: r[1], key: r[2], value: r[3], source: r[6], lastVerified: this.ago(r[4]), staleAfterDays: r[5], critical: !!r[7] }));
     this.asks = [];
+    this.extras = new Map();
     this.history = [{ ts: new Date(this.now()).toISOString(), action: 'Loaded', detail: 'Made-up client: Maple Dental' }];
   }
   private age(f: StoredFact) { return Math.floor((this.now() - new Date(f.lastVerified).getTime()) / DAY); }
@@ -124,6 +127,34 @@ export class SyntheticSource implements DataSource {
     this.asks = this.asks.filter((a) => a.factId !== f.id);
     this.record('Answered', f.key);
     return { before, after: this.view(f) };
+  }
+
+  private detail(f: StoredFact): RecordDetail {
+    this.syncAsks();
+    const v = this.view(f), x = this.extras.get(f.id);
+    return {
+      factId: f.id, label: f.key, state: v.state === 'fresh' ? 'fresh' : v.state === 'missing' ? 'missing' : 'stale', ageDays: v.daysSinceVerified,
+      lastVerified: f.lastVerified.slice(0, 10), status: x?.status ?? 'active', complianceReviewed: x?.complianceReviewed ?? true, migrationPlanConfirmed: x?.migrationPlanConfirmed ?? true,
+      notes: x?.notes ?? null, question: this.asks.find((a) => a.factId === f.id)?.question ?? null,
+    };
+  }
+  async getRecord(factId: number): Promise<RecordDetail | null> {
+    const f = this.facts.find((x) => x.id === factId);
+    return f ? this.detail(f) : null;
+  }
+  /** Local edit of the allow-listed fields. Same rules as the backend. */
+  async patchRecord(factId: number, patch: RecordPatch): Promise<RecordDetail | null> {
+    const f = this.facts.find((x) => x.id === factId);
+    if (!f) return null;
+    const v = validatePatch({ ...patch });
+    if (!v.ok) throw new Error(v.message);
+    const cur = this.extras.get(f.id) ?? { notes: null, status: 'active' as RecordStatus, complianceReviewed: true, migrationPlanConfirmed: true };
+    const p = v.patch;
+    if (p.lastVerified) f.lastVerified = new Date(`${p.lastVerified}T00:00:00Z`).toISOString();
+    this.extras.set(f.id, { notes: p.notes ?? cur.notes, status: p.status ?? cur.status, complianceReviewed: p.complianceReviewed ?? cur.complianceReviewed, migrationPlanConfirmed: p.migrationPlanConfirmed ?? cur.migrationPlanConfirmed });
+    if (this.status(f) === 'fresh') this.asks = this.asks.filter((a) => a.factId !== f.id);
+    this.record('Edited', f.key);
+    return this.detail(f);
   }
 
   async searchFacts(query: string): Promise<Fact[]> {

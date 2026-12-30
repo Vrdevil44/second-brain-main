@@ -2,7 +2,7 @@ import type { DataSource } from './DataSource';
 import { LiveSource } from './LiveSource';
 import { MspDown } from './msp';
 import { SyntheticSource } from './SyntheticSource';
-import type { Answered, BrainState, Fact, HistoryItem } from './types';
+import type { Answered, BrainState, Fact, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 export type Mode = 'live' | 'mock';
 
@@ -29,17 +29,27 @@ export class HybridSource implements DataSource {
     try { return await this.live.answerFact(factId, answer); }
     catch (e) { if (e instanceof MspDown) { this.set('mock'); throw new MspDown('Backend offline. Showing sample data.'); } throw e; }
   }
+  async getRecord(factId: number): Promise<RecordDetail | null> {
+    if (this.mode === 'mock') return this.mock.getRecord(factId);
+    try { return await this.live.getRecord(factId); }
+    catch (e) { if (e instanceof MspDown) { this.set('mock'); throw new MspDown('Backend offline. Showing sample data.'); } throw e; }
+  }
+  async patchRecord(factId: number, patch: RecordPatch): Promise<RecordDetail | null> {
+    if (this.mode === 'mock') return this.mock.patchRecord(factId, patch);
+    try { return await this.live.patchRecord(factId, patch); }
+    catch (e) { if (e instanceof MspDown) { this.set('mock'); throw new MspDown('Backend offline. Showing sample data.'); } throw e; }
+  }
   private pick(): DataSource { return this.mode === 'live' ? this.live : this.mock; }
   feedFact(t: string): Promise<Fact | null> { return this.pick().feedFact(t); }
   confirmAsk(id: string): Promise<Fact | null> { return this.pick().confirmAsk(id); }
   searchFacts(q: string): Promise<Fact[]> { return this.pick().searchFacts(q); }
-  /** Answers only, newest first. Live changelog when up; on the mock, the answers given on this page. */
+  /** Answers and edits, newest first. Live changelog when up; on the mock, what was done on this page. */
   async getHistory(limit = 8): Promise<HistoryItem[]> {
     if (this.mode === 'live') {
       try { return await this.live.getHistory(limit); }
       catch (e) { if (!(e instanceof MspDown)) throw e; this.set('mock'); }
     }
-    return (await this.mock.getHistory()).filter((h) => h.action === 'Answered').slice(0, limit);
+    return (await this.mock.getHistory()).filter((h) => h.action === 'Answered' || h.action === 'Edited').slice(0, limit);
   }
   undoLastFeed(): Promise<boolean> { return this.pick().undoLastFeed(); }
   reset(): Promise<void> { return this.pick().reset(); }

@@ -12,8 +12,9 @@ const CSS = `.lb-changes{position:absolute;z-index:3;left:16px;top:64px;width:mi
 const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 export const ICON_HISTORY = 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2';
 const CHECK = 'M5 12l5 5 9-10';
+const PENCIL = 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4';
 
-/** Newest-first list of recent answers: a check, the record, and how long ago. Rows use textContent only. */
+/** Newest-first list of recent answers and edits: a check or pencil, the record, and how long ago. Rows use textContent only. */
 export function createChanges(root: HTMLElement, onChange: (open: boolean) => void = () => {}): Changes {
   const style = document.createElement('style'); style.textContent = CSS; root.appendChild(style);
   const el = document.createElement('div');
@@ -27,8 +28,8 @@ export function createChanges(root: HTMLElement, onChange: (open: boolean) => vo
     }
     const ul = document.createElement('ul');
     for (const it of items) {
-      const li = document.createElement('li'); li.title = `Answered ${it.ts}`;
-      li.innerHTML = svg(CHECK);
+      const li = document.createElement('li'); li.title = `${it.action} ${it.ts}`;
+      li.innerHTML = svg(it.action === 'Edited' ? PENCIL : CHECK);
       const k = document.createElement('span'); k.className = 'k'; k.textContent = it.detail;
       const a = document.createElement('span'); a.className = 'a'; a.textContent = ago(it.ts);
       li.append(k, a); ul.appendChild(li);

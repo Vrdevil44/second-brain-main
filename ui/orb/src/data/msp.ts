@@ -1,5 +1,5 @@
 import { REGIONS } from './SyntheticSource';
-import type { Answered, Ask, BrainState, Fact, FactState } from './types';
+import type { Answered, Ask, BrainState, Fact, FactState, RecordDetail } from './types';
 
 /**
  * Typed view of the synthetic MSP backend (docs/msp-api-contract.md): GET /api/msp/graph,
@@ -103,12 +103,27 @@ export function answeredFrom(prev: Fact, a: MspAnswer): Answered {
   return { before: { ...prev }, after: mk(a.after, 'fresh') };
 }
 
-export interface MspChange { at: string; clientId: string; afterStatus: string }
+export interface MspChange { at: string; clientId: string; afterStatus: string; action: 'answer' | 'patch' }
 /** GET /api/msp/changelog, newest first. Answer text is deliberately not read: the view shows who and when, not what was typed. */
 export function parseChangelog(raw: unknown): MspChange[] {
   if (!isObj(raw) || !Array.isArray(raw['entries'])) throw new MspDown('changelog shape');
   return raw['entries'].map((e) => {
     if (!isObj(e)) throw new MspDown('changelog entry');
-    return { at: str(e['at'], 'entry.at'), clientId: str(e['clientId'], 'entry.client'), afterStatus: isObj(e['after']) ? strOrNull(e['after']['status']) ?? '' : '' };
+    return { at: str(e['at'], 'entry.at'), clientId: str(e['clientId'], 'entry.client'), afterStatus: isObj(e['after']) ? strOrNull(e['after']['status']) ?? '' : '', action: e['action'] === 'patch' ? 'patch' : 'answer' };
   });
+}
+
+const STATUS = ['active', 'attention', 'remediation'] as const;
+/** GET or PATCH /api/msp/records/:id. Returns the record mapped to what the panel reads. */
+export function parseRecord(raw: unknown, factId: number): RecordDetail {
+  if (!isObj(raw) || raw['ok'] !== true || !isObj(raw['record'])) throw new MspDown('record shape');
+  const r = raw['record'];
+  const state = r['state'];
+  if (state !== 'fresh' && state !== 'stale' && state !== 'missing-info') throw new MspDown('record.state');
+  const status = STATUS.find((s) => s === r['status']) ?? null;
+  return {
+    factId, label: str(r['label'], 'record.label'), state: state === 'missing-info' ? 'missing' : state, ageDays: numOrNull(r['ageDays'], 'record.ageDays') ?? OLD,
+    lastVerified: strOrNull(r['lastVerified']), status, complianceReviewed: r['complianceReviewed'] === true, migrationPlanConfirmed: r['migrationPlanConfirmed'] === true,
+    notes: strOrNull(r['notes']), question: strOrNull(r['openQuestion']),
+  };
 }
