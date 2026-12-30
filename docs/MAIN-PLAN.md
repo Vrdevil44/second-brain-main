@@ -1,0 +1,77 @@
+# Second Brain — Main Dev House Plan
+
+Single canonical plan for **Max + Claude + Antigravity + Vibhu**. Every seat appends dated updates to the **Seat Updates Log** below.
+
+---
+
+## 1. Architecture (Locked)
+- **Code on laptop:** `c:\Users\vrdik\Desktop\Max\second-brain-main` (local Node 24+ dev, zero cloud dependency).
+- **Sync via GitHub:** `Vrdevil44/second-brain-main` (`main` branch, LF line endings via `.gitattributes`, clean synthetic history).
+- **Display via Vercel (LATER — PREP ONLY):** Static display of `ui/orb/dist` configured in root `vercel.json`; API base via env (`VITE_MSP_API_BASE`) with automatic mock fallback when unreachable. **No Vercel deploy or cutover until Vibhu approves.**
+- **Data on dedicated box (LATER):** Self-hosted synthetic/operational data hub with durable state, write-token guard (`MSP_WRITE_TOKEN`), rate limiting, export/import snapshots, and rotated backups. **No box migration or real data until Vibhu approves.**
+
+---
+
+## 2. Seat Ownership
+| Seat | Owns | Must NOT Touch |
+| :--- | :--- | :--- |
+| **Claude** | `ui/orb/` visual rebuild, 3D orb/jaali/panels UX, concept docs | `backend/`, `scripts/` |
+| **Antigravity** | `backend/`, engine, `scripts/`, `test/`, `docs/msp-api-contract.md`, `docs/local-demo-runbook.md`, root `vercel.json` prep | `ui/orb/` source, `portal/knowledge-base.json` |
+| **Max** | Manager, independent GitHub & fresh-clone verification, hourly updates to Vibhu | Direct code edits |
+| **Vibhu** | Final eye, product direction, visual approval, Vercel/box cutover & remediation calls | — |
+
+---
+
+## 3. Urgent Visual Target — `[FOR VIBHU REVIEW]`
+Vibhu rejected the previous planet-only orb look (*"ye brain nahi lag raha"*). Target sits between the old portal's dense jaali/panels and the approved orb glow:
+- **Canvas:** Pure black void background
+- **Centerpiece:** Big cortex-folded teal / purple / pink orb with dense node **jaali** (mesh/lattice) and a glowing **star-heart core**
+- **Left rail:** Icon sidebar + **Domains / Relations** panel
+- **Top bar:** **Dump** / **Sync** / **Synced** controls
+- **Right panel:** **Focus** panel
+- **Bottom bar:** **Ask** + **Explore / Map / Connect / Analyze** controls
+- **Explicit exclusions:** **No lat/lon**
+- **Definition of done:** **Screenshot proof required before marking done**
+
+---
+
+## 4. Current Verified Status (as of 2026-12-29)
+- **GitHub `origin/main` baseline:** `a7fa6b0` (clean LF checkouts verified on both Windows ROG and fresh Linux clone)
+- **Key milestones landed:**
+  - `75a53e1` — Consolidated `second-brain-demo` (synthetic MSP dataset) + `brain-office` architecture docs
+  - `beaead0` — Scrubbed engine, 3D portal, 10-client synthetic MSP demo, 235 unit tests (`0` PII hits)
+  - `6baf63a..6dd82da` — Fast Windows/Linux core `npm test`, local `127.0.0.1:3000` backend wiring, self-healing loop (`/staleness`, `/questions`, `/answer`, `/changelog`, `/summary`, `/graph`), E2E flow test, runbook
+  - `805c343` / `6347e3a` — Scoped local-orb CORS + one-command `npm run dev:all` serving new Orb (`4173`) + Backend (`3000`) + Legacy Portal (`4174`)
+  - `256e685` / `8dc4fad` / `7016c9a` / `6d7cbd0` — `GET/PATCH /api/msp/records/:id`, `GET /api/msp/records`, `GET /api/msp/health`, timing-safe `MSP_WRITE_TOKEN` guard, per-IP write rate limit (`429`), security headers, structured access logs
+  - `dd07576` — Cross-platform `.gitattributes` (`eol=lf`) + canonical LF `backend-manifest.json` (verified green on fresh Linux clone)
+  - `958d04f` / `a7fa6b0` — State portability (`/export`, `/import`, `/meta`) + rotated backup & isolated restore drill (`npm run backup`, `npm run restore-drill`)
+  - `21cfa76` / `df82bf7` / `19cfa22` / `a23c954` / `720dada` / `4b7be6d` — Claude `ui/orb` integration, live API wiring, search/filter, write-token UI, accessibility
+
+---
+
+## 5. Active Task List
+| Task | Owner | Status | Marker |
+| :--- | :--- | :--- | :--- |
+| Visual rebuild of `ui/orb` to match brain jaali/panels target + screenshot proof | Claude | `in_progress` | `[FOR VIBHU REVIEW]` |
+| Synthetic MSP backend API, persistence, write guard, rate limit, portability, backup/restore drill | Antigravity | `done` | `[FOR MAX REVIEW]` |
+| `docs/MAIN-PLAN.md` + Vercel display prep (`vercel.json` + display-mode privacy test, no deploy) | Antigravity | `in_progress` | `[FOR MAX REVIEW]` |
+| Remediation decision on `portal/knowledge-base.json` (currently blocked `404` on backend & excluded from display) | Vibhu | `parked` | `[FOR VIBHU REVIEW]` |
+| Vercel display cutover & box data-hub deployment | Vibhu + Max | `parked` (later) | `[FOR VIBHU REVIEW]` |
+
+---
+
+## 6. Definitions, Review Markers & Scope-Creep Guard
+- **Review markers:**
+  - `[FOR MAX REVIEW]` — Ready for manager verification (tests, hashes, fresh-clone check).
+  - `[FOR VIBHU REVIEW]` — Requires owner eye/decision (visual sign-off, cutover, remediation).
+- **Hard guardrails (never violated):**
+  1. **Synthetic data only:** Zero personal data, family names, personal hosts, or real credentials in repo, logs, or API responses.
+  2. **`portal/knowledge-base.json` blocked:** Never loaded or served by backend (`HTTP 404`) and excluded from Vercel display output (`ui/orb/dist`).
+  3. **Immutability:** `portal/graph.json` and `demo/clients/master/clients.csv` are never mutated by runtime writes (writes go only to gitignored `.brain/`).
+  4. **Lane discipline:** Never edit another seat's active directory; always `git pull --rebase` before pushing.
+  5. **Scope-creep guard:** No new frameworks, no premature Vercel deploy, no box migration, no speculative endpoints outside the active manager call.
+
+---
+
+## 7. Seat Updates Log (Append-Only)
+- **2026-12-29 18:40 MST — Antigravity:** Created `docs/MAIN-PLAN.md`, added Vercel display prep (`vercel.json` targeting `ui/orb/dist`, `docs/vercel-display-env.example`, and `test/vercel-display-prep.test.mjs` proving `knowledge-base.json` is never exposed in display mode). `[FOR MAX REVIEW]`

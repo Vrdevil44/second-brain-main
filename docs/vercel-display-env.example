@@ -1,0 +1,8 @@
+# Vercel Display Environment Template (PREP ONLY — no secrets, no deploy yet)
+#
+# When displaying ui/orb/dist on Vercel later:
+# - Leave VITE_MSP_API_BASE unset (or empty) to run in clean synthetic mock fallback mode.
+# - Set VITE_MSP_API_BASE to your box HTTPS API origin once the box data hub is live.
+# - Never put real tokens or personal credentials in VITE_* client env vars.
+
+VITE_MSP_API_BASE=
