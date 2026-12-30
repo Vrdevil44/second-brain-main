@@ -11,6 +11,7 @@ import { createKeys } from './ui/keys';
 import { step } from './ui/nav';
 import { createPanel } from './ui/panel';
 import { createQueue } from './ui/queue';
+import { createShell, type ShellMode } from './ui/shell';
 import { createStrip } from './ui/strip';
 import { isAllClear, queueFromGraph, summarizeGraph, type QueueItem } from './ui/summary';
 
@@ -25,6 +26,8 @@ async function boot() {
   const src = createSource(() => tokens.get());
   let rejected = false, needed = false, lastHealth: Health | null = null;
   let state: BrainState = await src.loadState();
+  let panelOpen = false, mode: ShellMode = 'explore';
+  const domainSel = new Set<string>();
   let items: QueueItem[] = [];
   let openId: number | null = null, lastIndex = -1;
   // filter: typed text (matched by the server when it can, else here) and the chips that are on
@@ -33,10 +36,16 @@ async function boot() {
 
   const paint = () => {
     const g = toGraph(state); // typed graph adapter: same shape from live or mock
-    const base = summarizeGraph(g), visible = visibleIds(g, textIds, chips);
+    const base = summarizeGraph(g);
+    let visible = visibleIds(g, textIds, chips);
+    if (domainSel.size) { // a domain picked in the left panel narrows everything else
+      const inDomain = new Set(state.facts.filter((f) => domainSel.has(f.region)).map((f) => f.id));
+      visible = visible ? new Set([...visible].filter((id) => inDomain.has(id))) : inDomain;
+    }
     items = queueFromGraph(g).filter((i) => !visible || visible.has(i.factId));
     strip.update({ counts: chipCounts(g, textIds), base, open: items.length, queueOpen: queue.isOpen(), changesOpen: changes.isOpen(), chips });
     queue.render(items, visible !== null);
+    shell.setDomains(state, domainSel); shell.setPressed({ queue: queue.isOpen(), changes: changes.isOpen() }); shell.setFocusIdle(!panelOpen, base);
     orb.setQuiet(isAllClear(base));
     orb.setFilter(visible);
   };
@@ -61,16 +70,37 @@ async function boot() {
   const backTo = (id: number, origin: Origin): (() => HTMLElement | null) => () => {
     const mark = origin === 'marker' ? document.querySelector<HTMLElement>(`.lb-mark[data-fact="${id}"]`) : null;
     if (mark && mark.style.visibility !== 'hidden') return mark;
-    return strip.queueButton();
+    return shell.questionsButton();
   };
   const pick = (f: Fact, origin: Origin = 'marker') => {
-    openId = f.id; lastIndex = items.findIndex((i) => i.factId === f.id);
+    openId = f.id; lastIndex = items.findIndex((i) => i.factId === f.id); panelOpen = true; shell.setFocusIdle(false);
     if (narrow?.matches) { queue.hide(); changes.hide(); } // on a small screen the panel takes the space
     orb.focus(f.id); orb.hold(true);
     panel.open(f, state.asks.find((a) => a.factId === f.id)?.question ?? `Is ${f.key.toLowerCase()} still right?`, backTo(f.id, origin));
   };
   const go = (id: number, origin: Origin = 'keys') => { const f = state.facts.find((x) => x.id === id); if (f) pick(f, origin); };
 
+  const shell = createShell(root, {
+    onQueue: () => { changes.hide(); queue.toggle(); },
+    onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
+    onMode: (m) => { mode = m; orb.setMode(m); shell.setMode(m); },
+    onDomain: (name) => { if (domainSel.has(name)) domainSel.delete(name); else domainSel.add(name); paint(); },
+    onSync: () => void reload(),
+    onDump: async (text) => {
+      if (src.mode === 'live') return 'Dump needs the write API, not on the live backend yet.';
+      const f = await src.feedFact(text);
+      if (!f) return 'Could not read that. Try "name is value".';
+      await reload(); return `Saved: ${f.key}`;
+    },
+    onAsk: async (text) => {
+      query = text; strip.setQuery(text); await recompute();
+      const ids = textIds ?? new Set<number>();
+      const first = state.facts.find((f) => ids.has(f.id));
+      if (!first) return 'No match';
+      go(first.id, 'keys');
+      return ids.size === 1 ? first.key : `${ids.size} found`;
+    },
+  });
   const queue = createQueue(root, (id) => { queue.hide(); go(id, 'queue'); }, () => paint());
   const changes = createChanges(root, () => paint());
   const strip = createStrip(root, {
@@ -80,7 +110,7 @@ async function boot() {
     onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
     onChip: (c) => { if (chips.has(c)) chips.delete(c); else chips.add(c); paint(); },
     onQuery: (t) => { query = t; clearTimeout(timer); if (t.trim() === '') void recompute(); else timer = setTimeout(() => void recompute(), 150); },
-  });
+  }, { searchHost: shell.searchHost, slim: true });
   const panel = createPanel(root, async (factId, answer) => {
     try {
       const res = await src.answerFact(factId, answer);
@@ -90,18 +120,18 @@ async function boot() {
     } finally {
       if (src.mode === 'mock') strip.setMode('mock');
     }
-  }, () => { orb.hold(false); }, {
+  }, () => { orb.hold(false); panelOpen = false; shell.setFocusIdle(true); }, {
     load: (id) => src.getRecord(id),
     save: async (id, patch) => { try { const r = await src.patchRecord(id, patch); if (r) await reload(); return r; } catch (e) { askToken(e); throw e; } },
   });
   const orb = createOrb(root, state, { onPick: (f) => pick(f, 'marker') });
   // The ids of one data source mean nothing to the other, so an open panel is locked (its text stays on screen) and the page reloads.
   src.onMode((m) => { strip.setMode(m); lock(); panel.freeze(m === 'mock' ? 'Backend offline. Showing sample data.' : 'Backend is back. Reopen the record.'); void reload(); });
-  strip.setMode(src.mode); lock();
+  strip.setMode(src.mode); lock(); orb.setMode(mode); shell.setMode(mode);
   createKeys((dir) => {
     const next = step(items, openId, dir, lastIndex);
     if (next) go(next.factId);
-  }, () => strip.openSearch());
+  }, () => shell.focusSearch());
   // Escape clears a search first (after an open panel, which closes first), before the queue or changes list close.
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !e.defaultPrevented && strip.query() !== '' && !(e.target as HTMLElement | null)?.dataset?.['search'] && !(e.target as HTMLElement | null)?.dataset?.['token']) { e.preventDefault(); strip.clearQuery(); }

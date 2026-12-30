@@ -2,7 +2,7 @@ import type { QueueItem } from './summary';
 
 export interface Queue { render(items: QueueItem[], filtered?: boolean): void; toggle(): boolean; hide(): void; isOpen(): boolean; dispose(): void }
 
-const CSS = `.lb-queue{position:absolute;z-index:3;left:16px;top:var(--lb-top,64px);width:min(280px,calc(100% - 32px));max-height:calc(100% - 120px);overflow:auto;box-sizing:border-box;background:#070a13;border:1px solid #222a3e;border-radius:14px;padding:6px;font:15px system-ui,sans-serif;color:#c9d1e6;animation:lbin .2s ease-out}
+const CSS = `.lb-queue{position:absolute;z-index:3;left:var(--lb-left,16px);top:var(--lb-top,64px);width:min(280px,calc(100% - 32px));max-height:calc(100% - 120px);overflow:auto;box-sizing:border-box;background:#070a13;border:1px solid #222a3e;border-radius:14px;padding:6px;font:15px system-ui,sans-serif;color:#c9d1e6;animation:lbin .2s ease-out}
 .lb-queue[hidden]{display:none}.lb-queue ul{list-style:none;margin:0;padding:0}
 .lb-queue button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;border-radius:10px;padding:9px 10px;cursor:pointer}
 .lb-queue button:hover{background:#111628}.lb-queue :focus-visible{outline:2px solid #7fb0ff}

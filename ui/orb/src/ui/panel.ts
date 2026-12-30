@@ -28,8 +28,8 @@ const svg = (d: string, n = 20) =>
   `<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const STATUSES: Array<[RecordStatus, string]> = [['active', 'Active'], ['attention', 'Attention'], ['remediation', 'Remediation']];
 
-const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:56px;width:min(300px,calc(100% - 32px));box-sizing:border-box;background:#070a13;border:1px solid #222a3e;border-radius:14px;padding:14px;color:#c9d1e6;font:15px system-ui,sans-serif;animation:lbin .2s ease-out}
-.lb-panel[hidden],.lb-panel [hidden]{display:none!important}.lb-panel h2{font-size:16px;margin:0;flex:1}
+const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:64px;width:min(300px,calc(100% - 32px));box-sizing:border-box;background:rgba(4,6,14,.74);backdrop-filter:blur(10px);border:1px solid rgba(140,150,230,.18);border-radius:14px;padding:14px;color:#c9d1e6;font:15px system-ui,sans-serif;animation:lbin .2s ease-out}
+.lb-panel[hidden],.lb-panel [hidden]{display:none!important}.lb-panel h2{font-size:16px;margin:0;flex:1}.lb-panel .cap{display:flex;align-items:center;gap:8px;padding-bottom:8px;margin-bottom:6px;border-bottom:1px solid rgba(140,150,230,.14);color:#8d97b2;font-size:13px}.lb-panel .cap i{width:8px;height:8px;border-radius:50%;background:#8a8cff;box-shadow:0 0 8px #8a8cff}
 .lb-panel .hd{display:flex;align-items:center;gap:4px}.lb-panel .st{display:flex;align-items:center;gap:6px;margin:8px 0 6px;color:#ffb85a}
 .lb-panel .st.missing{color:#8fb0ff}.lb-panel .st.fresh{color:#5fe0b8}.lb-panel .st .d{margin-left:auto;font-size:13px;color:#8d97b2}.lb-panel p{margin:6px 0 10px;max-height:9em;overflow:auto}
 .lb-panel .row{display:flex;gap:8px;align-items:center}.lb-panel form{display:flex;flex-direction:column;gap:8px}
@@ -42,7 +42,7 @@ const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:56px;width:min
 .lb-panel :focus-visible{outline:2px solid #7fb0ff}.lb-panel .note{margin-top:10px;font-size:14px;line-height:1.6}
 .lb-panel .note div{color:#8d97b2}.lb-panel .note .after{color:#5fe0b8}
 @keyframes lbin{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){.lb-panel{animation:none}}.lb-calm .lb-panel{animation:none}
-@media (max-width:560px){.lb-panel{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:62%;overflow:auto}}`;
+@media (max-width:560px){.lb-panel{z-index:5;left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:62%;overflow:auto}}`;
 
 const word = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const when = (d: number) => (d === 0 ? 'today' : `${d}d`);
@@ -61,7 +61,7 @@ export function createPanel(
   const el = document.createElement('div');
   el.className = 'lb-panel'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Open question');
   const editBtn = record ? `<button type="button" data-edit aria-label="Edit record" aria-pressed="false" title="Edit record" disabled>${svg(ICON.edit)}</button>` : '';
-  el.innerHTML = `<div class="hd"><h2></h2>${editBtn}<button type="button" data-x aria-label="Close" title="Close">${svg(ICON.close)}</button></div>
+  el.innerHTML = `<div class="cap"><i></i>Focus</div><div class="hd"><h2></h2>${editBtn}<button type="button" data-x aria-label="Close" title="Close">${svg(ICON.close)}</button></div>
 <div class="st"></div><p class="q"></p>
 <form class="row ans"><input type="text" name="a" aria-label="Your answer" autocomplete="off"><button class="go" type="submit" aria-label="Save answer" title="Save answer">${svg(ICON.check)}</button></form>
 <form class="ed" hidden>

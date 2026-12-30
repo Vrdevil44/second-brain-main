@@ -143,7 +143,7 @@ describe('focus rings and the strip on a small screen', () => {
   });
   it('panel, queue, changes and strip all have a narrow-screen rule', () => {
     for (const f of ['panel', 'queue', 'changes', 'strip']) expect(readFileSync(`src/ui/${f}.ts`, 'utf8')).toContain('max-width:560px');
-    expect(readFileSync('src/ui/panel.ts', 'utf8')).toMatch(/max-width:560px\)\{\.lb-panel\{left:8px;right:8px;top:auto;bottom:8px/);
+    expect(readFileSync('src/ui/panel.ts', 'utf8')).toMatch(/max-width:560px\)\{\.lb-panel\{z-index:5;left:8px;right:8px;top:auto;bottom:8px/);
   });
 });
 
