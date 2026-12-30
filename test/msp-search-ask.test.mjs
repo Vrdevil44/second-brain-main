@@ -3933,3 +3933,101 @@ test('25) ask person footprint totals, overall person ranking and role differenc
   const neg = ask('clients not managed by Lucia');
   assert.match(neg.answer, /Clients not managed by Lucia Fernandez \(6 of 10\)/);
 });
+
+test('26) ask person footprint average/median, common percentage denominator and Hinglish role difference answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-footprint-average-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // QA-derived from graph.json footprint facts + edges: Lucia
+  // managed CL-001/003/005/006 users 21/5/62/40 = 128 total,
+  // average 32.0, median 30.5; Yuki tech-led CL-001/002/006/008
+  // devices 36/276/62/4 = 378, average 94.5; Harpreet managed
+  // CL-004/008/009/010 users 43/2/39/2 = 86, average 21.5.
+  // All 10 stale, 0 fresh, so Lucia's fresh average has no set.
+  for (const c of [
+    { q: 'average users per Lucia client',
+      has: ['Average users across those 4 clients: 32.0 per client (128 users total;'] },
+    { q: 'average devices per Yuki client',
+      has: ['Average devices across those 4 clients: 94.5 per client (378 devices total;'] },
+    { q: 'median users per Lucia client',
+      has: ['Median users across those 4 clients: 30.5 per client'] },
+    { q: "average users of Lucia's stale clients",
+      has: ['4 stale:', 'Average users across those 4 clients: 32.0 per client'] },
+    { q: 'average users per Harpreet client',
+      has: ['Average users across those 4 clients: 21.5 per client (86 users total;'] },
+    { q: 'Lucia ke clients ke ausat users kitne hain',
+      has: ['Average users across those 4 clients: 32.0 per client'] },
+    { q: 'average users per Lucia client except CL-001',
+      has: ['Average users across those 3 clients: 35.7 per client (107 users total;'] }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    for (const label of c.has) assert.ok(r.answer.includes(label), `${c.q} missing ${label}`);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+  // Empty set: no invented average over Lucia's 0 fresh clients.
+  const freshAvg = ask("average users of Lucia's fresh clients");
+  assert.deepEqual(freshAvg.personClients.clientIds, []);
+  assert.match(freshAvg.answer,
+    /none fresh\. No average users to report across those 0 clients: none in that set\./);
+  assert.ok(!freshAvg.answer.includes('32.0'), 'fresh average must not reuse her overall average');
+  // Guards: roster average and plain person list unchanged.
+  const rosterAvg = ask('average users per client');
+  assert.match(rosterAvg.answer, /Average users per client: 56\.5 \(565 users total across 10 clients, median 39\.5\)\./);
+  const plain = ask('which clients does Lucia manage?');
+  assert.ok(!plain.answer.includes('Average'), 'plain list must not add averages');
+
+  // Percentage + state shares inside the two-person set (2 of 2),
+  // never the roster (2 of 10); the roster-share form stays 20%.
+  for (const c of [
+    { q: 'what percentage of common clients of Lucia and Yuki are stale?',
+      ids: ['CL-001', 'CL-006'],
+      head: /^100% of common clients of Lucia Fernandez and Yuki Tanabe are stale \(2 of 2\)\./ },
+    { q: 'what percentage of common clients of Lucia and Yuki are fresh?',
+      ids: [],
+      head: /^0% of common clients of Lucia Fernandez and Yuki Tanabe are fresh \(0 of 2\)\./ },
+    { q: 'what percentage of clients managed by Lucia and tech-led by Yuki are stale?',
+      ids: ['CL-001', 'CL-006'],
+      head: /^100% of clients managed by Lucia Fernandez and tech-led by Yuki Tanabe are stale \(2 of 2\)\./ },
+    { q: 'what percentage of clients managed by Lucia but not tech-led by Yuki are stale?',
+      ids: ['CL-003', 'CL-005'],
+      head: /^100% of clients managed by Lucia Fernandez but not tech-led by Yuki Tanabe are stale \(2 of 2\)\./ }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    assert.deepEqual(r.personClients.clientIds, c.ids, c.q);
+    assert.match(r.answer, c.head, c.q);
+    assert.ok(!r.answer.includes('of 10'), `${c.q} must not use the roster denominator`);
+  }
+
+  // Hinglish role difference: kept person first, dropped role
+  // second. Explicit "manager wale" for Yuki drops her empty
+  // managed set (nothing excluded, said plainly); no cue drops
+  // her tech-led set, which is where her clients live.
+  for (const c of [
+    { q: 'Lucia ke clients Yuki ke tech-lead wale chhod ke',
+      ids: ['CL-003', 'CL-005'], excluded: ['CL-001', 'CL-006'],
+      head: /Clients managed by Lucia Fernandez but not tech-led by Yuki Tanabe \(2\):/ },
+    { q: 'Lucia ke clients Yuki ke manager wale chhod ke',
+      ids: ['CL-001', 'CL-003', 'CL-005', 'CL-006'], excluded: [],
+      head: /but not managed by Yuki Tanabe \(4\):.*Yuki Tanabe manages no clients, so nothing was excluded\./ },
+    { q: 'Yuki ke tech-lead clients Lucia ke manager wale chhod ke',
+      ids: ['CL-002', 'CL-008'], excluded: ['CL-001', 'CL-006'],
+      head: /Clients tech-led by Yuki Tanabe but not managed by Lucia Fernandez \(2\):/ },
+    { q: 'Lucia ke clients Yuki ke clients ke alawa',
+      ids: ['CL-003', 'CL-005'], excluded: ['CL-001', 'CL-006'],
+      head: /Clients managed by Lucia Fernandez but not tech-led by Yuki Tanabe \(2\):/ }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    assert.deepEqual(r.personClients.clientIds, c.ids, c.q);
+    assert.deepEqual(r.personClients.excludedIds, c.excluded, c.q);
+    assert.match(r.answer, c.head, c.q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+});

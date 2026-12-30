@@ -3119,8 +3119,13 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // ("Lucia ke clients CL-001 ke alawa baaki dikhao") stays here.
   // Two-person role difference ("clients managed by Lucia but not
   // tech-led by Yuki") negates only the second role, so it stays
-  // here instead of yielding to the roster complement.
-  if (personNegationRole(tokens) && !(wantsManaged && wantsTechLead)) return null;
+  // here instead of yielding to the roster complement. The
+  // Hinglish form ("Lucia ke clients Yuki ke tech-lead wale chhod
+  // ke") names the kept person first and the dropped role second;
+  // it also stays here, never the roster complement.
+  const hinglishMarker = /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ);
+  if (personNegationRole(tokens) && !(wantsManaged && wantsTechLead)
+    && !hinglishMarker) return null;
   if (has("remaining") && !explicitIds.length
     && /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)) return null;
   const exclusion = hasExclusionIntent(tokens);
@@ -3152,7 +3157,8 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // a person-person difference ("how many more clients does Lucia
   // manage than Kevin?") wants the count gap. Before this only the
   // first person answered and the second name was silently dropped.
-  if ((!exclusion || personNegationRole(tokens)) && !explicitIds.length && !tokens.includes("or")) {
+  if ((!exclusion || personNegationRole(tokens) || hinglishMarker)
+    && !explicitIds.length && !tokens.includes("or")) {
     const namedPeople = people
       .map((p) => {
         const parts = String(p.label || "").toLowerCase()
@@ -3203,6 +3209,74 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           ? `${subject} (${list.length}), ${shown.length} ${twoStateLabel}: ${shown.map((c) => c.label).join("; ")}.`
           : `${subject} (${list.length}), none ${twoStateLabel}: none.` };
       };
+      // Percentage + state inside a two-person set ("what
+      // percentage of common clients of Lucia and Yuki are
+      // stale?") shares within THAT set (2 of 2 = 100%), never
+      // the roster (2 of 10). Without a state the roster share
+      // answers, as before.
+      const scopedSharePrefix = (setLabel, set, shown) => {
+        if (!wantsPercentageAsk(tokens) || !twoState) return "";
+        return `${sharePercent(shown.length, set.length)} of ${setLabel} are ${twoStateLabel} (${shown.length} of ${set.length}). `;
+      };
+      // Hinglish two-person difference ("Lucia ke clients Yuki ke
+      // tech-lead wale chhod ke", "Yuki ke tech-lead clients Lucia
+      // ke manager wale chhod ke", "Lucia ke clients Yuki ke
+      // clients ke alawa"): the first person is kept, the second
+      // person's named role is dropped. Before this the form fell
+      // to the roster complement or read "tech-lead" as an unknown
+      // client and listed nobody. A role cue in each person's own
+      // segment wins; no cue defaults to managed when they manage
+      // any, else tech-led (Yuki's clients are her tech-led set),
+      // while an explicit "manager wale" for Yuki drops her empty
+      // managed set and excludes nothing, said plainly.
+      const markerAt = tokens.findIndex((t) =>
+        ["except", "besides", "without"].includes(t));
+      if (exclusion && hinglishMarker && markerAt > namedPeople[1].at
+        && !has("both", "common", "shared", "same", "all")
+        && !/\bdono\b/i.test(cleanQ)) {
+        const segmentRole = (from, to) => {
+          const seg = tokens.slice(from, to);
+          if (seg.some((t) => ["tech", "lead", "leads", "tech-lead", "tech-led"].includes(t))) return "TECH_LEAD";
+          if (seg.some((t) => ["manages", "manage", "managed", "manager"].includes(t))) return "MANAGED_BY";
+          return null;
+        };
+        const resolveSide = (x, cue) => {
+          const managedClients = clientsOf("MANAGED_BY", x.person.id);
+          const techClients = clientsOf("TECH_LEAD", x.person.id);
+          const type = cue || (managedClients.length ? "MANAGED_BY" : "TECH_LEAD");
+          return {
+            type,
+            label: String(x.person.label || x.person.id),
+            clients: type === "MANAGED_BY" ? managedClients : techClients,
+            phrase: type === "MANAGED_BY"
+              ? `managed by ${x.person.label}` : `tech-led by ${x.person.label}`
+          };
+        };
+        const kept = resolveSide(namedPeople[0],
+          segmentRole(namedPeople[0].at, namedPeople[1].at));
+        const dropped = resolveSide(namedPeople[1],
+          segmentRole(namedPeople[1].at, markerAt));
+        const droppedIds = new Set(dropped.clients.map((c) => c.id));
+        const rest = kept.clients.filter((c) => !droppedIds.has(c.id));
+        const removed = kept.clients.filter((c) => droppedIds.has(c.id));
+        const applied = applyTwoState(
+          `Clients ${kept.phrase} but not ${dropped.phrase}`, rest);
+        const nothingNote = dropped.clients.length
+          ? (removed.length ? ""
+            : ` None of the clients ${dropped.phrase} were among them, so nothing was excluded.`)
+          : ` ${dropped.label} ${dropped.type === "MANAGED_BY" ? "manages no clients" : "is not tech lead for any client"}, so nothing was excluded.`;
+        return {
+          ...base,
+          state: twoState,
+          excludedIds: removed
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          clientIds: applied.shown
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          text: scopedSharePrefix(
+            `clients ${kept.phrase} but not ${dropped.phrase}`,
+            rest, applied.shown) + applied.text + nothingNote
+        };
+      }
       const wantsDifference = tokens.includes("than")
         && has("more", "fewer", "less");
       if (wantsDifference && (wantsManaged || wantsTechLead)) {
@@ -3268,7 +3342,9 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
               state: twoState,
               clientIds: applied.shown
                 .map((c) => String(c.label).split(" ")[0]).sort(),
-              text: applied.text
+              text: scopedSharePrefix(
+                `clients ${kept.phrase} but not ${dropped.phrase}`,
+                rest, applied.shown) + applied.text
             };
           }
           const leadIds = new Set(clientsOf("TECH_LEAD", lead.id).map((c) => c.id));
@@ -3283,9 +3359,12 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           const applied = applyTwoState(
             `Clients managed by ${manager.label} and tech-led by ${lead.label}`,
             both);
-          const sharePrefix = wantsPercentageAsk(tokens) && rosterTotal
-            ? `${sharePercent(applied.shown.length, rosterTotal)} of clients (${applied.shown.length} of ${rosterTotal}) are managed by ${manager.label} and tech-led by ${lead.label}. `
-            : "";
+          const sharePrefix = scopedSharePrefix(
+            `clients managed by ${manager.label} and tech-led by ${lead.label}`,
+            both, applied.shown)
+            || (wantsPercentageAsk(tokens) && rosterTotal
+              ? `${sharePercent(applied.shown.length, rosterTotal)} of clients (${applied.shown.length} of ${rosterTotal}) are managed by ${manager.label} and tech-led by ${lead.label}. `
+              : "");
           return {
             ...base,
             state: twoState,
@@ -3323,9 +3402,12 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             && n.id.startsWith("client-")).length;
         const applied = applyTwoState(
           `Common clients of ${first.label} and ${second.label}`, common);
-        const sharePrefix = wantsPercentageAsk(tokens) && rosterTotal
-          ? `${sharePercent(applied.shown.length, rosterTotal)} of clients (${applied.shown.length} of ${rosterTotal}) are common to ${first.label} and ${second.label}. `
-          : "";
+        const sharePrefix = scopedSharePrefix(
+          `common clients of ${first.label} and ${second.label}`,
+          common, applied.shown)
+          || (wantsPercentageAsk(tokens) && rosterTotal
+            ? `${sharePercent(applied.shown.length, rosterTotal)} of clients (${applied.shown.length} of ${rosterTotal}) are common to ${first.label} and ${second.label}. `
+            : "");
         return {
           ...base,
           state: twoState,
@@ -3588,7 +3670,13 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // "how many devices do Lucia's clients have in total?", Hinglish
   // "Lucia ke clients ke total users kitne hain?") lead the list
   // with the summed footprint; before only the client list answered
-  // and the number asked for never appeared.
+  // and the number asked for never appeared. Average / median asks
+  // scoped to a person ("average users per Lucia client", "median
+  // users per Lucia client", Hinglish "Lucia ke clients ke ausat
+  // users kitne hain?") report that person's per-client figure,
+  // never the roster average and never an invented figure over an
+  // empty set ("average users of Lucia's fresh clients" has no
+  // average to report).
   const footprintMetrics = [
     ...(has("users", "user") ? ["users"] : []),
     ...(has("devices", "device") ? ["devices"] : [])
@@ -3596,6 +3684,10 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const wantsFootprintTotal = footprintMetrics.length > 0
     && (has("total", "kitne", "kul", "altogether", "combined", "sum")
       || (tokens.includes("how") && tokens.includes("many")));
+  const wantsFootprintAverage = footprintMetrics.length > 0
+    && has("average", "mean");
+  const wantsFootprintMedian = footprintMetrics.length > 0
+    && has("median");
   const footprintOf = (clientId) => {
     const node = nodes.find((n) => n?.id === clientId);
     for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
@@ -3609,13 +3701,36 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     return { users: 0, devices: 0 };
   };
   const footprintSuffix = (shown) => {
-    if (!wantsFootprintTotal) return "";
+    if (!wantsFootprintTotal && !wantsFootprintAverage
+      && !wantsFootprintMedian) return "";
     return footprintMetrics.map((metric) => {
-      const sum = shown.reduce((acc, c) => acc + footprintOf(c.id)[metric], 0);
+      const values = shown.map((c) => footprintOf(c.id)[metric]);
+      const sum = values.reduce((acc, v) => acc + v, 0);
       const breakdown = shown.length
         ? ` (${shown.map((c) => `${c.label} ${footprintOf(c.id)[metric]}`).join("; ")})`
         : "";
-      return ` Total ${metric} across those ${shown.length} client${shown.length === 1 ? "" : "s"}: ${sum}${breakdown}.`;
+      const parts = [];
+      if (wantsFootprintAverage || wantsFootprintMedian) {
+        if (!shown.length) {
+          parts.push(` No ${wantsFootprintAverage ? "average" : "median"} ${metric} to report across those 0 clients: none in that set.`);
+        } else {
+          const sorted = [...values].sort((a, b) => a - b);
+          const average = (Math.round((sum / shown.length) * 10) / 10).toFixed(1);
+          const median = shown.length % 2
+            ? sorted[(shown.length - 1) / 2]
+            : (sorted[shown.length / 2 - 1] + sorted[shown.length / 2]) / 2;
+          const stat = wantsFootprintAverage && wantsFootprintMedian
+            ? `Average ${metric} across those ${shown.length} clients: ${average} per client, median ${median}`
+            : wantsFootprintAverage
+              ? `Average ${metric} across those ${shown.length} clients: ${average} per client`
+              : `Median ${metric} across those ${shown.length} clients: ${median} per client`;
+          parts.push(` ${stat} (${sum} ${metric} total${breakdown ? `; ${breakdown.slice(2, -1)}` : ""}).`);
+        }
+      }
+      if (wantsFootprintTotal) {
+        parts.push(` Total ${metric} across those ${shown.length} client${shown.length === 1 ? "" : "s"}: ${sum}${breakdown}.`);
+      }
+      return parts.join("");
     }).join("");
   };
   const describe = (clients, verb, before) => {
