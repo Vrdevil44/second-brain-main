@@ -6073,3 +6073,38 @@ test('61) ask window-scoped group share, verified+complete call and queue inters
   assert.match(ask('what position is Birchfieldline in the queue among missing info clients?').answer,
     /CL-004 · Birchfieldline Hotel is not a missing-info client, so it holds no position among missing-info clients \(7 missing-info in the queue\)/);
 });
+
+test('62) ask window-scoped group share ordinal distinct level', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline: not-verified-in-30-days pool is all 10.
+  // Manager shares: Harpreet/Lucia 40% tied top, Kevin/Tom
+  // 10%. City shares: Metro Vancouver 40%, Calgary/Fraser
+  // Valley 20%, Portland/Seattle 10%. Before, the ordinal
+  // was ignored and only the full share list answered.
+  for (const q of ['who is the second manager by share of clients not verified in 30 days?',
+    '30 din se verified nahi wale clients ke share mein dusra manager kaun hai?']) {
+    assert.match(ask(q).answer,
+      /Second distinct share level by manager among not verified in the last 30 days clients: Kevin Nakamura and Tom Becker \(10\.0% each, 1 of 10; top level 40\.0% held by Harpreet Gill and Lucia Fernandez\)\. Share of not verified in the last 30 days clients by manager:/);
+  }
+  assert.match(ask('who is the second city by share of clients not verified in 30 days?').answer,
+    /Second distinct share level by city among not verified in the last 30 days clients: Calgary, AB and Fraser Valley, BC \(20\.0% each, 2 of 10; top level 40\.0% held by Metro Vancouver, BC\)\./);
+  assert.match(ask('who is the third city by share of clients not verified in 30 days?').answer,
+    /Third distinct share level by city among not verified in the last 30 days clients: Portland, OR and Seattle, WA \(10\.0% each, 1 of 10;/);
+  // Beyond the distinct levels: honest none, levels named.
+  assert.match(ask('who is the fourth city by share of clients not verified in 30 days?').answer,
+    /Fourth distinct share level by city among not verified in the last 30 days clients: none, there are only 3 distinct share levels \(40\.0%, 20\.0%, 10\.0%\)\./);
+  // Empty pool: share undefined, no ordinal pick invented.
+  const empty = ask('who is the second manager by share of clients verified in the last 30 days?').answer;
+  assert.match(empty,
+    /Share of verified in the last 30 days clients by manager: no verified in the last 30 days clients \(0 of 10\), so the share is undefined for every manager\./);
+  assert.doesNotMatch(empty, /distinct share level/);
+  // Guard: plain share list unchanged, no ordinal headline.
+  assert.doesNotMatch(
+    ask('what share of clients not verified in 30 days by account manager?').answer,
+    /distinct share level/);
+});

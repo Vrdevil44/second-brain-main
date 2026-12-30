@@ -2480,8 +2480,52 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const shareNote = pool.length > 0 && unassigned > 0
       ? ` (${unassigned} of ${pool.length} ${poolLabel} clients have no ${windowGroupShareAsk.noun} recorded, so shares are of all ${pool.length} ${poolLabel} clients and need not sum to 100%)`
       : "";
+    // Ordinal form ("second manager by share of clients not
+    // verified in 30 days?"): the ordinal names a distinct
+    // share level, ties at that level named together, like
+    // the ordinal most-common form. Before, the ordinal was
+    // ignored and only the full share list answered, so the
+    // tied top level read as the answer to "second".
+    const WINDOW_SHARE_ORDINALS = { second: 2, "2nd": 2,
+      third: 3, "3rd": 3, fourth: 4, "4th": 4, fifth: 5,
+      "5th": 5 };
+    const ordinalWord = meaningful.find((t) =>
+      WINDOW_SHARE_ORDINALS[t]);
+    const ordinal = ordinalWord
+      ? WINDOW_SHARE_ORDINALS[ordinalWord] : null;
+    const sharePct = (n) =>
+      `${(Math.round((n / pool.length) * 1000) / 10).toFixed(1)}%`;
+    let ordinalHeadline = "";
+    if (ordinal && pool.length > 0 && rows.length) {
+      const levels = [...new Set(rows.map((r) =>
+        r.clients.length))];
+      const word = ordinalWord.replace(/^\d/, (d) =>
+        ["", "first", "second", "third", "fourth",
+          "fifth"][Number(d)]);
+      const cap = `${word[0].toUpperCase()}${word.slice(1)}`;
+      if (ordinal <= levels.length) {
+        const level = levels[ordinal - 1];
+        const atLevel = rows.filter((r) =>
+          r.clients.length === level);
+        const top = rows.filter((r) =>
+          r.clients.length === levels[0]);
+        ordinalHeadline = `${cap} distinct share level by ` +
+          `${windowGroupShareAsk.noun} among ${poolLabel} ` +
+          `clients: ${atLevel.map((r) => r.name).join(" and ")} ` +
+          `(${sharePct(level)} each, ${level} of ${pool.length}; ` +
+          `top level ${sharePct(levels[0])} held by ` +
+          `${top.map((r) => r.name).join(" and ")}). `;
+      } else {
+        ordinalHeadline = `${cap} distinct share level by ` +
+          `${windowGroupShareAsk.noun} among ${poolLabel} ` +
+          `clients: none, there ${levels.length === 1
+            ? "is only 1 distinct share level"
+            : `are only ${levels.length} distinct share levels`} ` +
+          `(${levels.map((n) => sharePct(n)).join(", ")}). `;
+      }
+    }
     parts.push(pool.length > 0
-      ? `Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: ${rows.map((r) => `${r.name} ${(Math.round((r.clients.length / pool.length) * 1000) / 10).toFixed(1)}% (${r.clients.length} of ${pool.length}: ${r.clients.join(", ")})`).join("; ")}${shareNote}.`
+      ? `${ordinalHeadline}Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: ${rows.map((r) => `${r.name} ${(Math.round((r.clients.length / pool.length) * 1000) / 10).toFixed(1)}% (${r.clients.length} of ${pool.length}: ${r.clients.join(", ")})`).join("; ")}${shareNote}.`
       : `Share of ${poolLabel} clients by ${windowGroupShareAsk.noun}: no ${poolLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${windowGroupShareAsk.noun}.`);
   }
   // Region-compare asks ("average users in BC vs Alberta",
