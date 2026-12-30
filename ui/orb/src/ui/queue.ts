@@ -7,7 +7,7 @@ const CSS = `.lb-queue{position:absolute;z-index:3;left:var(--lb-left,16px);top:
 .lb-queue button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;border-radius:10px;padding:6px 8px;cursor:pointer}
 .lb-queue button:hover{background:#111628}.lb-queue :focus-visible{outline:2px solid #7fb0ff}
 .lb-queue .k{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lb-queue .a{font-size:13px;color:#ffb85a}
-.lb-queue li[data-state=missing] .a{color:#8fb0ff}.lb-queue .empty{padding:10px;color:#5fe0b8;display:flex;align-items:center;gap:8px}
+.lb-queue li[data-state=missing] .a{color:#8fb0ff}.lb-queue li[data-state=fresh] .a{color:#5fe0b8}.lb-queue .empty{padding:10px;color:#5fe0b8;display:flex;align-items:center;gap:8px}
 @keyframes lbin{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){.lb-queue{animation:none}}
 @media (max-width:560px){.lb-queue{left:8px;right:8px;width:auto;max-height:calc(100% - var(--lb-top,64px) - 8px)}}.lb-calm .lb-queue{animation:none}`;
 const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
@@ -35,9 +35,9 @@ export function createQueue(root: HTMLElement, onPick: (factId: number) => void,
     for (const it of items) {
       const li = document.createElement('li'); li.dataset.state = it.state; li.dataset.fact = String(it.factId);
       const b = document.createElement('button'); b.type = 'button'; b.title = it.question; b.setAttribute('aria-label', `${it.key}: ${it.question}`);
-      b.innerHTML = svg(it.state === 'missing' ? ASK : CLOCK);
+      b.innerHTML = svg(it.state === 'missing' ? ASK : it.state === 'fresh' ? LEAF : CLOCK);
       const k = document.createElement('span'); k.className = 'k'; k.textContent = it.key;
-      const a = document.createElement('span'); a.className = 'a'; a.textContent = it.state === 'missing' ? '?' : `${it.days}d`;
+      const a = document.createElement('span'); a.className = 'a'; a.textContent = it.state === 'missing' ? '?' : it.days === 0 ? 'today' : `${it.days}d`;
       b.append(k, a); b.addEventListener('click', () => onPick(it.factId)); li.appendChild(b); ul.appendChild(li);
     }
     el.replaceChildren(ul);

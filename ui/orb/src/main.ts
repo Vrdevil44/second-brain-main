@@ -16,7 +16,7 @@ import { createQueue } from './ui/queue';
 import { relations, touched } from './ui/relations';
 import { createShell, type ShellMode } from './ui/shell';
 import { createStrip } from './ui/strip';
-import { isAllClear, queueFromGraph, tallyFromSummary, tallyOf, type QueueItem } from './ui/summary';
+import { isAllClear, chipList, queueFromGraph, tallyFromSummary, tallyOf, type QueueItem } from './ui/summary';
 
 // Orb view. Reads the local synthetic MSP backend when it is up, the built-in synthetic mock when it is not.
 // No storage. Chrome is icon-led, text-light.
@@ -56,7 +56,7 @@ async function boot() {
     shell.setRelations(rels, relSel);
     items = queueFromGraph(g).filter((i) => !visible || visible.has(i.factId));
     strip.update({ counts: base, base, open: base.open, queueOpen: queue.isOpen(), changesOpen: changes.isOpen(), chips });
-    queue.render(items, visible !== null);
+    queue.render(chips.size ? chipList(g, visible) : items, visible !== null); // a chip opens the records that make its count
     shell.setDomains(state, domainSel); shell.setPressed({ queue: queue.isOpen(), changes: changes.isOpen() }); const rgb = (c: readonly number[]) => `rgb(${c.map((n) => Math.round(n * 255)).join(',')})`;
     const view = mode === 'map' ? { title: 'Domains', rows: state.regions.map((r) => [r.name, String(state.facts.filter((f) => f.region === r.name).length), `rgb(${r.color})`] as [string, string, string]).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 4) }
       : mode === 'connect' ? { title: 'Relations', rows: rels.slice(0, 4).map((r) => [r.label, String(r.facts.size), rgb(r.color)] as [string, string, string]) }
@@ -136,7 +136,7 @@ async function boot() {
     onQueue: () => { changes.hide(); queue.toggle(); },
     onRetry: () => void reload(),
     onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
-    onChip: (c) => { if (chips.has(c)) chips.delete(c); else chips.add(c); if (c === 'stale' || c === 'missing') { if (chips.has(c)) { changes.hide(); if (!queue.isOpen()) queue.toggle(); } else if (!chips.has('stale') && !chips.has('missing')) queue.hide(); } paint(); }, // the stale list opens only from its chip
+    onChip: (c) => { if (chips.has(c)) chips.delete(c); else chips.add(c); if (c === 'stale' || c === 'missing' || c === 'fresh') { if (chips.has(c)) { changes.hide(); if (!queue.isOpen()) queue.toggle(); } else if (!chips.has('stale') && !chips.has('missing') && !chips.has('fresh')) queue.hide(); } paint(); }, // the stale list opens only from its chip
     onQuery: (t) => { tf.search.text = t; clearTimeout(timer); if (t.trim() === '') void recomputeSearch(); else timer = setTimeout(() => void recomputeSearch(), 150); },
   }, { searchHost: shell.searchHost, slim: true });
   const panel = createPanel(root, async (factId, answer) => {

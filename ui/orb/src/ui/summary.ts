@@ -20,7 +20,7 @@ export const summarize = (st: BrainState): Summary => summarizeGraph(toGraph(st)
 
 export const isAllClear = (s: Summary) => s.total > 0 && s.stale + s.missing + s.alarm === 0;
 
-export interface QueueItem { factId: number; key: string; state: 'stale' | 'missing' | 'alarm'; days: number; question: string }
+export interface QueueItem { factId: number; key: string; state: 'stale' | 'missing' | 'alarm' | 'fresh'; days: number; question: string }
 
 /**
  * Open questions, oldest first. Missing nodes have never been answered, so they lead.
@@ -34,6 +34,20 @@ export function queueFromGraph(g: GraphPayload): QueueItem[] {
   }
   const rank = (i: QueueItem) => (i.state === 'missing' ? 0 : 1);
   return items.sort((a, b) => rank(a) - rank(b) || b.days - a.days || a.factId - b.factId);
+}
+/**
+ * The list a count chip opens: every record that belongs to the chip(s) that are on, open questions first, then by age.
+ * (With no chip on, the list is just the open questions.) Same graph the counts come from.
+ */
+export function chipList(g: GraphPayload, visible: ReadonlySet<number> | null): QueueItem[] {
+  const open = new Map(queueFromGraph(g).map((i) => [i.factId, i] as const));
+  const out: QueueItem[] = [];
+  for (const n of g.nodes) {
+    if (visible && !visible.has(n.id)) continue;
+    out.push(open.get(n.id) ?? { factId: n.id, key: n.label, state: n.state === 'fresh' ? 'fresh' : n.state === 'missing' ? 'missing' : n.flagged ? 'alarm' : 'stale', days: n.ageDays, question: n.question ?? '' });
+  }
+  const rank = (i: QueueItem) => (i.state === 'fresh' ? 1 : 0);
+  return out.sort((a, b) => rank(a) - rank(b) || b.days - a.days || a.factId - b.factId);
 }
 export const buildQueue = (st: BrainState): QueueItem[] => queueFromGraph(toGraph(st));
 

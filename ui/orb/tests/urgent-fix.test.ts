@@ -10,7 +10,7 @@ import { createTextFilters, visibleIds } from '../src/ui/filter';
 import { createQueue } from '../src/ui/queue';
 import { createShell, type ShellHandlers } from '../src/ui/shell';
 import { createStrip } from '../src/ui/strip';
-import { queueFromGraph, tallyFromSummary, tallyOf } from '../src/ui/summary';
+import { chipList, queueFromGraph, tallyFromSummary, tallyOf } from '../src/ui/summary';
 import { BASE, fakeServer } from './helpers/fakeServer';
 
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers(); });
@@ -193,8 +193,8 @@ describe('quiet stale list', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); expect(q.isOpen()).toBe(false);
     q.toggle(); root.querySelector<HTMLButtonElement>('li button')!.click(); expect(picked).toEqual([3]); expect(q.isOpen()).toBe(false);
   });
-  it('the page opens it only from the Stale or Missing chip', () => {
-    expect(read('src/main.ts')).toMatch(/c === 'stale' \|\| c === 'missing'\)[^]*queue\.toggle\(\)/);
+  it('the page opens it only from the Fresh, Stale or Missing chip', () => {
+    expect(read('src/main.ts')).toMatch(/c === 'stale' \|\| c === 'missing' \|\| c === 'fresh'\)[^]*queue\.toggle\(\)/);
   });
 });
 
@@ -207,5 +207,21 @@ describe('Missing chip matches the Missing count', () => {
     expect(g.nodes.some((n) => n.state === 'stale' && n.missingInfo)).toBe(true); // overlaps with stale, as the backend reports
     const items = queueFromGraph(g).filter((i) => ids!.has(i.factId));
     expect(items.length).toBeGreaterThan(0);
+  });
+});
+
+describe('every chip list has exactly its chip count, from one fetch', () => {
+  it('Fresh, Stale and Missing lists equal the backend summary numbers', async () => {
+    const srv = fakeServer(), src = new HybridSource(new LiveSource(BASE, srv.fetch, 500)); await src.loadState();
+    await src.answerFact((await src.loadState()).facts.find((f) => f.state === 'stale')!.id, 'ok'); // one record becomes fresh
+    const calls = srv.calls.length, st = await src.loadState(), g = toGraph(st), s = src.summary!;
+    expect(srv.calls.slice(calls).filter((c) => c.url.endsWith('/api/msp/graph') || c.url.endsWith('/api/msp/summary')).map((c) => c.url.split('/').pop())).toEqual(['graph', 'summary']); // one fetch of each
+    const n = (c: 'fresh' | 'stale' | 'missing') => chipList(g, visibleIds(g, null, new Set([c]))).length;
+    expect(n('fresh')).toBe(s.fresh); expect(s.fresh).toBeGreaterThan(1);
+    expect(n('stale')).toBe(s.stale); expect(n('missing')).toBe(s.missingInfo);
+    expect(chipList(g, visibleIds(g, null, new Set(['fresh'] as const))).every((i) => i.state === 'fresh')).toBe(true);
+  });
+  it('the page never counts on its own while Synced: totals come from the summary payload only', () => {
+    expect(read('src/main.ts')).toMatch(/src\.summary \? tallyFromSummary\(src\.summary\)/);
   });
 });
