@@ -2031,7 +2031,9 @@ function expandQueryVariants(q, groups) {
       const domainToType = { people: 'person', projects: 'project', topics: 'topic', places: 'target', patterns: 'idea', library: 'cluster' };
       domainToType.conversations = 'conversation'; // Births 2: conversations domain -> its own type (never 'cluster')
       domainToType.skills = 'skill'; // Births 1: skills domain -> its own type (not 'cluster': clusters anchor the 2D layout)
-      const rawType = n.type || domainToType[n.domain] || 'unknown';
+      // Unmapped domains (e.g. synthetic MSP 'systems' hub) fall back to the
+      // node's own kind when it is a known type, instead of rendering UNKNOWN.
+      const rawType = n.type || domainToType[n.domain] || n.kind || 'unknown';
       const type = NODE_TYPES.includes(rawType) ? rawType : 'unknown';
       const size = clamp(Number(n.size) || 1, 1, 1000);
       const label = String(n.label == null ? id : n.label).slice(0, 120);
