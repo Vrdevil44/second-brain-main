@@ -16,7 +16,7 @@ import { createQueue } from './ui/queue';
 import { relations, touched } from './ui/relations';
 import { createShell, type ShellMode } from './ui/shell';
 import { createStrip } from './ui/strip';
-import { isAllClear, queueFromGraph, tallyOf, type QueueItem } from './ui/summary';
+import { isAllClear, queueFromGraph, tallyFromSummary, tallyOf, type QueueItem } from './ui/summary';
 
 // Orb view. Reads the local synthetic MSP backend when it is up, the built-in synthetic mock when it is not.
 // No storage. Chrome is icon-led, text-light.
@@ -42,7 +42,7 @@ async function boot() {
 
   const paint = () => {
     const g = toGraph(state); // typed graph adapter: same shape from live or mock
-    const base = tallyOf(g); // one tally for the strip, the open-question button, the queue and the domain list
+    const base = src.summary ? tallyFromSummary(src.summary) : tallyOf(g); // Synced: the backend's own summary. Offline sample: counted from the sample. One tally for strip, open button, queue and domains.
     let visible = visibleIds(g, tf.combined(), chips);
     if (domainSel.size) { // a domain picked in the left panel narrows everything else
       const inDomain = new Set(state.facts.filter((f) => domainSel.has(f.region)).map((f) => f.id));

@@ -10,7 +10,7 @@ import { createTextFilters } from '../src/ui/filter';
 import { createQueue } from '../src/ui/queue';
 import { createShell, type ShellHandlers } from '../src/ui/shell';
 import { createStrip } from '../src/ui/strip';
-import { queueFromGraph, tallyOf } from '../src/ui/summary';
+import { queueFromGraph, tallyFromSummary, tallyOf } from '../src/ui/summary';
 import { BASE, fakeServer } from './helpers/fakeServer';
 
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers(); });
@@ -155,5 +155,28 @@ describe('brain, not planet; orb big; panels small', () => {
     expect(Number(/\.lb-doms\{[^}]*width:(\d+)px/.exec(sh)![1])).toBeLessThanOrEqual(190);
     expect(Number(/\.lb-panel\{[^}]*width:min\((\d+)px/.exec(pn)![1])).toBeLessThanOrEqual(260);
     expect(Number(/color: 0x8f9dff, opacity: ([\d.]+)/.exec(o)![1])).toBeLessThanOrEqual(0.1);
+  });
+});
+
+describe('live counts equal the backend summary', () => {
+  it('Synced: strip, open button, queue and domains show the summary payload, with readable labels', async () => {
+    const srv = fakeServer(), src = new HybridSource(new LiveSource(BASE, srv.fetch, 500)), st = await src.loadState();
+    const payload = (await (await srv.fetch(`${BASE}/api/msp/summary`)).json()) as { totalRecords: number; fresh: number; stale: number; missingInfo: number; openQuestions: number };
+    expect(src.mode).toBe('live');
+    const t = tallyFromSummary(src.summary!);
+    expect(t).toMatchObject({ total: payload.totalRecords, fresh: payload.fresh, stale: payload.stale, missing: payload.missingInfo, open: payload.openQuestions });
+    const root = document.createElement('div'); document.body.appendChild(root);
+    const shell = createShell(root, shellHandlers()), strip = createStrip(root, stripHandlers() as never, { searchHost: shell.searchHost, slim: true }), queue = createQueue(root, noop);
+    strip.update({ counts: t, base: t, open: t.open, queueOpen: false, changesOpen: false, chips: new Set() });
+    queue.render(queueFromGraph(toGraph(st))); shell.setDomains(st, new Set());
+    const lab = (k: string) => Number((root.querySelector(`[aria-label^="${k}:"]`)!.getAttribute('aria-label') ?? '').split(': ')[1]);
+    expect(lab('Fresh')).toBe(payload.fresh); expect(lab('Stale')).toBe(payload.stale); expect(lab('Missing information')).toBe(payload.missingInfo); expect(lab('Open questions')).toBe(payload.openQuestions);
+    expect(Number(root.querySelector<HTMLElement>('.lb-queue')!.dataset['count'])).toBe(payload.openQuestions);
+    expect([...root.querySelectorAll('.lb-doms li .n')].reduce((a, n) => a + Number(n.textContent), 0)).toBe(payload.totalRecords);
+    expect(root.querySelector('.lb-strip')!.textContent).toMatch(/Fresh/); expect(root.querySelector('.lb-strip')!.textContent).toMatch(/Stale/); expect(root.querySelector('.lb-strip')!.textContent).toMatch(/Missing/); expect(root.querySelector('.lb-strip')!.textContent).toMatch(/Open/);
+  });
+  it('offline sample has no backend summary, so the sample is counted from itself', async () => {
+    const srv = fakeServer(); srv.down = true; const src = new HybridSource(new LiveSource(BASE, srv.fetch, 500)); await src.loadState();
+    expect(src.summary).toBeNull();
   });
 });

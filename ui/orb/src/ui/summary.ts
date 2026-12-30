@@ -1,5 +1,6 @@
 import type { GraphPayload } from '../data/graph';
 import { toGraph } from '../data/graph';
+import type { MspSummary } from '../data/msp';
 import type { BrainState } from '../data/types';
 
 export interface Summary { fresh: number; stale: number; missing: number; alarm: number; total: number }
@@ -42,3 +43,9 @@ export const buildQueue = (st: BrainState): QueueItem[] => queueFromGraph(toGrap
  */
 export interface Tally extends Summary { open: number }
 export function tallyOf(g: GraphPayload): Tally { return { ...summarizeGraph(g), open: queueFromGraph(g).length }; }
+
+/**
+ * Live (Synced): the numbers are the backend's own summary (totalRecords, fresh, stale, missingInfo, openQuestions), never a tally of sample data.
+ * `missing` is the server's "missing information" flag count, which can overlap with stale, exactly as the server reports it.
+ */
+export const tallyFromSummary = (s: MspSummary): Tally => ({ fresh: s.fresh, stale: s.stale, missing: s.missingInfo, alarm: 0, total: s.totalRecords, open: s.openQuestions });

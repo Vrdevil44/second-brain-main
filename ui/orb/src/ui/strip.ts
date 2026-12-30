@@ -37,6 +37,7 @@ const ICON = {
   check: 'M5 12l5 5 9-10',
 };
 const COLOR = { fresh: '#5fe0b8', stale: '#ffb85a', missing: '#8fb0ff', alarm: '#ff8080' } as const;
+const WORD = { fresh: 'Fresh', stale: 'Stale', missing: 'Missing', alarm: 'Flagged' } as const;
 const LABEL = { fresh: 'Fresh', stale: 'Stale', missing: 'Missing information', alarm: 'Flagged' } as const;
 const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const BOX = 'display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;color:#aab3c9;background:none;border:1px solid #222a3e;border-radius:10px;font:inherit;cursor:pointer';
@@ -164,12 +165,12 @@ export function createStrip(root: HTMLElement, h: StripHandlers, o: StripOptions
       chip.setAttribute('aria-label', lab); chip.title = done ? 'All clear' : on ? `${LABEL[k]} (filter on)` : `Show only ${LABEL[k].toLowerCase()}`;
       if (!done) { (chip as HTMLButtonElement).type = 'button'; chip.setAttribute('aria-pressed', String(on)); chip.addEventListener('click', () => h.onChip(k)); } else chip.setAttribute('role', 'img');
       chip.style.cssText = `display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 8px;font:inherit;color:${COLOR[k]};background:${on ? '#18213a' : 'none'};border:1px solid ${on ? COLOR[k] : 'transparent'};border-radius:10px;cursor:${done ? 'default' : 'pointer'};opacity:${c[k] === 0 && !on ? 0.55 : 1}`;
-      chip.innerHTML = svg(ICON[k]); chip.append(String(c[k])); return chip;
+      chip.innerHTML = svg(ICON[k]); chip.append(String(c[k])); if (!done) { const w = document.createElement('span'); w.textContent = WORD[k]; w.style.cssText = 'font-size:12px;opacity:.8'; chip.append(w); } return chip;
     }));
     bar.replaceChildren(...kinds.map((k) => {
       const seg = document.createElement('i'); seg.style.cssText = `display:block;height:100%;background:${COLOR[k]};width:${base.total ? (base[k] / base.total) * 100 : 0}%`; return seg;
     }));
-    btn.innerHTML = svg(done ? ICON.fresh : ICON.queue); if (!done) btn.append(String(v.open));
+    btn.innerHTML = svg(done ? ICON.fresh : ICON.queue); if (!done) { btn.append(String(v.open)); const w = document.createElement('span'); w.textContent = 'Open'; w.style.cssText = 'font-size:12px;opacity:.8'; btn.append(w); }
     btn.setAttribute('aria-label', done ? 'Open questions: none, all clear' : `Open questions: ${v.open}`); btn.title = done ? 'All clear' : 'Open questions';
     sync(); fit();
   };
