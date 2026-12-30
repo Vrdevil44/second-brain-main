@@ -220,6 +220,22 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(ask('how many clients per manager?').answer, /Clients per manager: Harpreet Gill 4/);
   assert.match(ask('who manages the fewest clients?').answer, /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)/);
 
+  // Roster / changelog / next-step asks answer directly, no token noise.
+  const roster = ask('list all clients');
+  assert.equal(roster.aggregate.exclusive, true);
+  assert.match(roster.answer, /Clients \(10\): CL-001 · Rossi Fabrication; CL-002/);
+  assert.match(roster.answer, /CL-010 · Johansson Property Management\./);
+  assert.doesNotMatch(roster.answer, /Fraser Valley, BC \(places\)/);
+
+  const changed = ask('what changed recently?');
+  assert.equal(changed.aggregate.exclusive, true);
+  assert.match(changed.answer, /No changes recorded yet: the changelog is empty/);
+  assert.doesNotMatch(changed.answer, /No synthetic MSP records matched/);
+
+  const nextStep = ask('what should I do next?');
+  assert.equal(nextStep.aggregate.exclusive, true);
+  assert.match(nextStep.answer, /Needs attention \(10 flagged, oldest first\): CL-001/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

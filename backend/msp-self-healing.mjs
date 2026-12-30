@@ -1593,7 +1593,8 @@ const AGGREGATE_VOCAB = new Set([
   "newest", "overdue", "urgent", "priority", "pending", "unanswered",
   "verified", "unverified", "recent", "recently", "waiting", "flagged",
   "action", "actions", "next", "first", "manages", "managed", "manager",
-  "managers", "most", "fewest", "least", "busiest", "per", "each"
+  "managers", "most", "fewest", "least", "busiest", "per", "each",
+  "changed", "changes", "change", "update", "updates", "should", "i"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1629,7 +1630,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
      "waiting", "flagged", "action", "actions", "next"].includes(t));
   const wantsQuestions = meaningful.includes("questions") || meaningful.includes("question");
   const wantsOldest = meaningful.includes("oldest");
-  const wantsNewest = meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently");
+  // "list all clients" wants the roster itself, not token matches on "all".
+  const wantsClientList =
+    meaningful.some((t) => ["list", "all"].includes(t)) &&
+    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
+    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers"].includes(t));
+  // "what changed recently?" is about the changelog, not the newest record.
+  const wantsChanges = meaningful.some((t) => ["changed", "changes", "change", "update", "updates"].includes(t));
+  const wantsNewest = !wantsChanges &&
+    (meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently"));
   // Manager-ranking asks ("who manages the most clients?", "clients per
   // manager") rank people by MANAGED_BY edges. Token search cannot answer
   // these: it matched stray fact words and named two random clients.
@@ -1663,7 +1672,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push("No MANAGED_BY relations in the graph, so no manager ranking exists.");
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsClientList || wantsChanges;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1681,6 +1690,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(flagged.length
         ? `Needs attention (${flagged.length} flagged, oldest first): ${flagged.slice(0, 10).map(describe).join("; ")}.`
         : "Nothing needs attention: no records are flagged.");
+    }
+    if (wantsClientList) {
+      const roster = [...evaluatedRecords].sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
+      parts.push(`Clients (${roster.length}): ${roster.map((r) => r.label).join("; ")}.`);
+    }
+    if (wantsChanges) {
+      const total = Number(summary.changelogTotal || 0);
+      parts.push(total
+        ? `Changes recorded: ${total} changelog entr${total === 1 ? "y" : "ies"}.`
+        : "No changes recorded yet: the changelog is empty, so nothing has been updated since the synthetic records were seeded.");
     }
     if (wantsQuestions) {
       const flagged = oldestFirst.filter((r) => r.flagged);
