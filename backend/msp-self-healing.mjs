@@ -2599,6 +2599,50 @@ function matchClientTargets(nodes, edges, tokens) {
   return matchedTargets;
 }
 
+// Per-target negation: each named target carries its own not/outside/
+// neither/nor ("not in Seattle and not running ARCH-02", "in Seattle
+// but not running ARCH-02", "neither in Seattle nor running
+// ARCH-02"). Before this one boolean negated the whole AND, so
+// "not in Seattle and not running ARCH-02" listed the ARCH-02
+// runners and "in Seattle but not running ARCH-02" listed everyone
+// outside ARCH-02. A negation word counts only when filler words
+// alone sit between it and the target name, so "not stale in
+// Seattle" and "not in Seattle running ARCH-02" keep Seattle /
+// ARCH-02 positive respectively.
+function negatedTargetIds(matchedTargets, tokens) {
+  const GENERIC = new Set([
+    "decision", "record", "standard", "privacy", "law", "card",
+    "payments", "security", "requirements", "and", "wa", "ab", "or", "bc"
+  ]);
+  const FILLER = new Set(["in", "running", "subject", "to", "located",
+    "are", "is", "be", "those", "ones", "one", "clients", "client",
+    "the", "a", "an"]);
+  const negated = new Set();
+  for (const t of matchedTargets) {
+    const labelTokens = t.label.toLowerCase().split(/[^a-z0-9-]+/)
+      .filter(Boolean)
+      .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x]))
+      .filter((x) => x.length >= 3 && !GENERIC.has(x));
+    for (let i = 0; i < tokens.length; i++) {
+      if (!labelTokens.includes(tokens[i])) continue;
+      for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
+        if (["not", "outside", "neither", "nor"].includes(tokens[j])) {
+          negated.add(t.id);
+          break;
+        }
+        if (!FILLER.has(tokens[j])) break;
+      }
+      if (negated.has(t.id)) break;
+    }
+  }
+  return negated;
+}
+function targetPhraseFor(matchedTargets, negIds) {
+  return matchedTargets
+    .map((t) => `${negIds.has(t.id) ? "not " : ""}${TARGET_REL_PHRASE[t.type]} ${t.label}`)
+    .join(" and ");
+}
+
 // Person-scoped client asks ("show Lucia's clients", "clients managed by
 // Lucia Fernandez", "which clients does Lucia manage?", "clients where
 // Yuki Tanabe is tech lead") want that person's clients by role, from the
@@ -2675,6 +2719,35 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // whole roster.
   const matchedTargets = matchClientTargets(nodes, edges, tokens);
   const side = exclusion ? exclusionSideTokens(tokens, cleanQ) : [];
+  // Sibling / compare asks naming this person only as the excluded
+  // group ("share a tech lead with CL-001 except Lucia's clients",
+  // "compare CL-001 and CL-002 and CL-003 except Lucia's clients",
+  // Hinglish "... Yuki ke clients ke alawa") want that person's
+  // clients subtracted from the sibling / compared set. Reading the
+  // name here listed the person's own clients instead. Yield to
+  // those paths; the person named outside the exclusion side (the
+  // list owner) stays here.
+  if (exclusion && explicitIds.length
+    && (has("share", "shares", "sharing", "shared", "same",
+      "compare", "common", "vs", "versus")
+      || /\baur (clients?|kaun)\b/i.test(cleanQ))) {
+    const personParts = label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+    if (/\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)) {
+      // The excluded person sits after the anchor ID, right before
+      // the marker ("CL-001 ke manager ke aur clients Yuki ke
+      // clients ke alawa"). The list owner sits first with the
+      // excluded client ID at the end ("Lucia ke aur clients kaun
+      // se hain CL-001 ke alawa") and stays on this path.
+      const lastAt = Math.max(...personParts.map((p) => side.lastIndexOf(p)));
+      const anchorAt = side.findIndex((t) => /^cl-\d+$/.test(t));
+      if (lastAt > anchorAt && lastAt >= side.length - 6
+        && !/^cl-\d+$/.test(side[side.length - 1] || "")) return null;
+    } else if (personParts.some((p) => side.includes(p))
+      && !personParts.some((p) =>
+        exclusionOutsideTokens(tokens, cleanQ).includes(p))) {
+      return null;
+    }
+  }
   // Roster complement ("clients except those managed by Lucia in
   // Seattle", Hinglish "sab clients Lucia ke Seattle wale clients ke
   // alawa") excludes the person+target group from the WHOLE roster,
@@ -2697,18 +2770,26 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   }
   const targetLabelTokens = matchedTargets.flatMap((t) =>
     t.label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean));
-  const negated = matchedTargets.length > 0
-    && (has("not", "outside")
-      || (exclusion && !explicitIds.length
-        && side.some((t) => targetLabelTokens.includes(t))));
+  // Each target negates on its own ("not in Seattle and not running
+  // ARCH-02" leaves both out of the person's list; "in Seattle but
+  // not running ARCH-02" keeps Seattle). The bare except-target
+  // form ("Lucia's clients except Seattle") negates every target
+  // named on the exclusion side, as before.
+  let negIds = negatedTargetIds(matchedTargets, tokens);
+  if (!negIds.size && exclusion && !explicitIds.length
+    && side.some((t) => targetLabelTokens.includes(t))) {
+    negIds = new Set(matchedTargets.map((t) => t.id));
+  }
+  const negated = negIds.size > 0;
   const targetPhrase = matchedTargets.length
-    ? `${negated ? "not " : ""}${matchedTargets
-      .map((t) => `${TARGET_REL_PHRASE[t.type]} ${t.label}`).join(" and ")}`
+    ? targetPhraseFor(matchedTargets, negIds)
     : "";
   if (matchedTargets.length) {
-    const inTarget = (c) => matchedTargets.every((t) =>
-      edges.some((e) => e?.type === t.type && e?.source === c.id && e?.target === t.id));
-    const keep = (c) => (negated ? !inTarget(c) : inTarget(c));
+    const keep = (c) => matchedTargets.every((t) => {
+      const held = edges.some((e) =>
+        e?.type === t.type && e?.source === c.id && e?.target === t.id);
+      return negIds.has(t.id) ? !held : held;
+    });
     managed = managed.filter(keep);
     techLead = techLead.filter(keep);
   }
@@ -2823,6 +2904,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     targetIds: matchedTargets.map((t) => t.id),
     targetTypes: [...new Set(matchedTargets.map((t) => t.type))],
     targetNegated: negated,
+    negatedTargetIds: [...negIds],
     notInTargetIds: matchedTargets.length
       ? notHeld.map((c) => String(c.label).split(" ")[0])
       : [],
@@ -2844,6 +2926,12 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
   if (!has("clients", "client", "records", "record")) return null;
+  // Compare / commonality asks naming two or more clients ("compare
+  // CL-001 and CL-002 and CL-003 except Lucia's clients") subtract
+  // inside the compared set, never from the whole roster.
+  if (explicitIds.length > 1
+    && has("compare", "common", "vs", "versus", "share", "shared",
+      "sharing", "same")) return null;
   // Person negation ("clients not managed by Lucia") and the
   // Hinglish remaining form ("Lucia ke alawa baaki clients") are the
   // same roster complement as the exclusion-marker form, with the
@@ -3148,8 +3236,24 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // the answer is the complement, whichever marker word was used.
   // A state group on the side ("in Seattle except stale ones")
   // subtracts inside the base set instead of negating it.
-  const negated = !clientExclusion && !scopedGroup && !stateGroup
-    && !personComplement
+  // Per-target negation ("clients not in Seattle and not running
+  // ARCH-02", "in Seattle but not running ARCH-02", "neither in
+  // Seattle nor running ARCH-02") filters each target on its own;
+  // the old single boolean complemented the whole AND and listed
+  // the group asked to leave out. It composes with a named-client
+  // or state-group exclusion after it.
+  const negIds = (!scopedGroup && !personComplement)
+    ? negatedTargetIds(matchedTargets, tokens) : new Set();
+  if (negIds.size) {
+    clientIds = allClientIds.filter((clientId) =>
+      matchedTargets.every((t) => {
+        const held = clientEdges.some((e) =>
+          e.source === clientId && e.target === t.id);
+        return negIds.has(t.id) ? !held : held;
+      }));
+  }
+  const negated = !negIds.size && !clientExclusion && !scopedGroup
+    && !stateGroup && !personComplement
     && (has("not", "no", "without", "outside") || hasExclusionIntent(tokens));
   if (negated) clientIds = allClientIds.filter((id) => !clientIds.includes(id));
   const targetCount = clientIds.length;
@@ -3191,9 +3295,11 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const phraseTargets = personComplement
     ? personComplement.targets
     : scopedGroup ? baseTargets : matchedTargets;
-  const targetPhrase = phraseTargets
-    .map((t) => `${REL_PHRASE[t.type]} ${t.label}`)
-    .join(" and ");
+  const targetPhrase = (negIds.size && phraseTargets === matchedTargets)
+    ? targetPhraseFor(phraseTargets, negIds)
+    : phraseTargets
+      .map((t) => `${REL_PHRASE[t.type]} ${t.label}`)
+      .join(" and ");
   const besidesPart = personComplement
     ? ""
     : excludedPerson && heldExcluded.length
@@ -3244,6 +3350,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ])].sort(),
     excludedState: stateGroup ? stateGroup.state : null,
     excludedTargetIds: scopedGroup ? excludedTargets.map((t) => t.id) : [],
+    negatedTargetIds: [...negIds],
     excludedPersonId: excludedPerson ? excludedPerson.id : null,
     unknownIds,
     notInTargetIds: notInTarget.map((c) => String(c.label).split(" ")[0]),
@@ -3417,11 +3524,24 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
   if (!anchors.length) return null;
   let excluded = [];
   let unknownIds = [];
+  // Person-group exclusion inside the sibling set ("share a tech
+  // lead with CL-001 except Lucia's clients", Hinglish "... Yuki ke
+  // clients ke alawa"): that person's clients leave the sibling
+  // list. Hinglish names the excluded group right before the
+  // marker, so only a person named in the last few side tokens
+  // counts there; a person named earlier is context, not exclusion.
+  let excludedPerson = null;
   if (exclusion) {
     excluded = resolveExcludedClients(nodes, side, excludedSideIds)
       .filter((c) => !anchors.some((a) => a.id === c.id));
     unknownIds = findUnknownExclusions(nodes, side, excludedSideIds, excluded);
+    if (!excluded.length && !unknownIds.length) {
+      excludedPerson = resolveExcludedPerson(nodes, edges,
+        hinglishMarker ? side.slice(-6) : side);
+    }
   }
+  const excludedPersonIds = new Set(
+    (excludedPerson?.clients || []).map((c) => c.id));
   const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
   const stateLabel = stateGroupLabel(state);
   const inState = (clientId) => {
@@ -3434,6 +3554,7 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
   const heldExcludedIds = new Set();
   const stateExcludedIds = new Set();
   const targetExcludedIds = new Set();
+  const personExcludedIds = new Set();
   const sentences = [];
   if (unknownIds.length) {
     sentences.push(`No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name.`);
@@ -3472,10 +3593,11 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
           if (excluded.some((c) => c.id === s.id)) continue;
           if (inExcludedState(s)) stateExcludedIds.add(s.id);
           else if (inExcludedTarget(s)) targetExcludedIds.add(s.id);
+          else if (excludedPersonIds.has(s.id)) personExcludedIds.add(s.id);
         }
         const remaining = allSiblings.filter((s) =>
           !excluded.some((c) => c.id === s.id) && !inExcludedState(s)
-          && !inExcludedTarget(s));
+          && !inExcludedTarget(s) && !excludedPersonIds.has(s.id));
         const siblings = remaining.filter((s) => inState(s.id));
         for (const s of siblings) siblingIds.add(String(s.label).split(" ")[0]);
         const besidesPart = [
@@ -3484,7 +3606,9 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
           stateGroup ? `except ${stateGroup.phrase}` : "",
           excludedTargets.length
             ? `except those ${excludedTargets
-              .map((t) => `${TARGET_REL_PHRASE[t.type]} ${t.label}`).join(" and ")}` : ""
+              .map((t) => `${TARGET_REL_PHRASE[t.type]} ${t.label}`).join(" and ")}` : "",
+          excludedPerson
+            ? `except ${excludedPerson.label}'s clients` : ""
         ].filter(Boolean).join(" ");
         const besidesSuffix = besidesPart ? ` ${besidesPart}` : "";
         const subject = `Clients sharing ${intent.noun} with ${anchor.label} (${targetLabel})${besidesSuffix}`;
@@ -3496,7 +3620,8 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
           sentences.push(`${subject}: ${remaining.length}, none ${stateLabel}.`);
         } else if (state) {
           sentences.push(`${subject}: ${remaining.length}, ${siblings.length} ${stateLabel}: ${siblings.map((s) => s.label).join("; ")}.`);
-        } else if (heldHere.length || stateGroup || excludedTargets.length) {
+        } else if (heldHere.length || stateGroup || excludedTargets.length
+          || excludedPerson) {
           sentences.push(`${subject} (${siblings.length} of ${allSiblings.length}): ${siblings.map((s) => s.label).join("; ")}.`);
         } else {
           sentences.push(`${subject} (${siblings.length}): ${siblings.map((s) => s.label).join("; ")}.`);
@@ -3512,6 +3637,9 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
   if (excludedTargets.length && !targetExcludedIds.size) {
     sentences.unshift(`No clients sharing with ${anchors.map((a) => a.label).join(" and ")} are ${excludedTargets.map((t) => `${TARGET_REL_PHRASE[t.type]} ${t.label}`).join(" and ")}, so nothing was excluded for that group.`);
   }
+  if (excludedPerson && !personExcludedIds.size) {
+    sentences.unshift(`None of ${excludedPerson.label}'s clients are among the clients sharing with ${anchors.map((a) => a.label).join(" and ")}, so nothing was excluded for that group.`);
+  }
   if (notSibling.length) {
     sentences.unshift(`${notSibling.map((c) => c.label).join(" and ")} ${notSibling.length === 1 ? "is" : "are"} not among the clients sharing with ${anchors.map((a) => a.label).join(" and ")}${heldExcluded.length ? "" : ", so nothing was excluded"}.`);
   }
@@ -3521,11 +3649,12 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
     clientIds: [...siblingIds].sort(),
     excludedIds: [...new Set([
       ...heldExcluded.map((c) => String(c.label).split(" ")[0]),
-      ...[...stateExcludedIds, ...targetExcludedIds]
+      ...[...stateExcludedIds, ...targetExcludedIds, ...personExcludedIds]
         .map((id) => String(labelById.get(id) || id).split(" ")[0])
     ])].sort(),
     excludedState: stateGroup ? stateGroup.state : null,
     excludedTargetIds: excludedTargets.map((t) => t.id),
+    excludedPersonId: excludedPerson ? excludedPerson.id : null,
     unknownIds,
     notSiblingIds: notSibling.map((c) => String(c.label).split(" ")[0]),
     state,
@@ -3614,7 +3743,8 @@ export function askSyntheticRecords({
   if (siblingClients) {
     if (siblingClients.excludedIds.length || siblingClients.unknownIds.length
       || siblingClients.notSiblingIds.length
-      || siblingClients.excludedTargetIds.length) compare = null;
+      || siblingClients.excludedTargetIds.length
+      || siblingClients.excludedPersonId) compare = null;
     matches = [];
     nodeMatches = nodeMatches.filter((n) => siblingClients.nodeIds.includes(n.id));
   }
@@ -3658,11 +3788,29 @@ export function askSyntheticRecords({
     const edges = Array.isArray(graph?.edges) ? graph.edges : [];
     const excludedTargets = matchClientTargets(nodes, edges,
       hinglishMarker ? side.slice(-4) : side);
-    const namedIds = hinglishMarker ? []
+    // Hinglish compare exclusion names the excluded client right
+    // before the marker ("CL-001 aur CL-002 aur CL-003 compare karo
+    // CL-003 ke alawa"); before this every named ID was compared,
+    // including the one asked to leave out. A state/target group
+    // there ("stale walon ke alawa") leaves no ID at the end.
+    const lastSide = side[side.length - 1] || "";
+    const namedIds = hinglishMarker
+      ? (/^cl-\d+$/.test(lastSide) ? [lastSide.toUpperCase()] : [])
       : explicitIds.filter((id) => side.includes(id.toLowerCase()));
+    // Person-group exclusion ("compare CL-001 and CL-002 and CL-003
+    // except Lucia's clients") subtracts that person's clients from
+    // the compared set; the person path yields this form above.
+    const excludedPerson = (!namedIds.length && !stateGroup
+      && !excludedTargets.length)
+      ? resolveExcludedPerson(nodes, edges,
+        hinglishMarker ? side.slice(-6) : side)
+      : null;
+    const excludedPersonIds = new Set(
+      (excludedPerson?.clients || []).map((c) => c.id));
     const isExcluded = (m) => {
       const shortId = String(m.label).split(" ")[0].toUpperCase();
       if (namedIds.includes(shortId)) return true;
+      if (excludedPersonIds.has(m.clientId)) return true;
       if (stateGroup) {
         const ev = evaluatedRecords.find((r) => r.clientId === m.clientId);
         if (clientInStateGroup(stateGroup.state, ev)) return true;
@@ -3672,13 +3820,27 @@ export function askSyntheticRecords({
     };
     const excludedMatches = matches.filter(isExcluded);
     if (excludedMatches.length || stateGroup || excludedTargets.length
-      || namedIds.length) {
-      compare.excludedIds = excludedMatches
+      || namedIds.length || excludedPerson) {
+      // A client named only as the exclusion ("compare CL-001 and
+      // CL-003 except CL-002", Hinglish "... CL-002 ke alawa") was
+      // never in the compared set: it leaves silently with a
+      // nothing-excluded note, not an "Excluded CL-002" claim. A
+      // client named in the list and again as the exclusion was
+      // compared-then-removed and reports as excluded.
+      const mentions = (id) =>
+        [...search.q.matchAll(new RegExp(`\\b${id}\\b`, "gi"))].length;
+      const reportedExcluded = excludedMatches.filter((m) => {
+        const shortId = String(m.label).split(" ")[0].toUpperCase();
+        return !namedIds.includes(shortId) || mentions(shortId) > 1;
+      });
+      compare.excludedIds = reportedExcluded
         .map((m) => String(m.label).split(" ")[0]).sort();
-      compare.excludedLabels = excludedMatches.map((m) => m.label);
+      compare.excludedLabels = reportedExcluded.map((m) => m.label);
+      if (excludedPerson) compare.excludedPersonId = excludedPerson.id;
       compare.exclusionPhrase = [
         stateGroup ? stateGroup.phrase : "",
         ...excludedTargets.map((t) => `those ${TARGET_REL_PHRASE[t.type]} ${t.label}`),
+        excludedPerson ? `${excludedPerson.label}'s clients` : "",
         ...namedIds.filter((id) => !compare.excludedIds.includes(id))
       ].filter(Boolean).join(" and ");
       matches = matches.filter((m) => !isExcluded(m));
@@ -4036,6 +4198,9 @@ export function askSyntheticRecords({
         types: targetFilter.types,
         clientIds: targetFilter.clientIds,
         excludedIds: targetFilter.excludedIds,
+        ...(targetFilter.negatedTargetIds.length
+          && targetFilter.targetIds.length > 1
+          ? { negatedTargetIds: targetFilter.negatedTargetIds } : {}),
         excludedPersonId: targetFilter.excludedPersonId,
         unknownIds: targetFilter.unknownIds,
         notInTargetIds: targetFilter.notInTargetIds,
@@ -4053,6 +4218,8 @@ export function askSyntheticRecords({
         excludedIds: siblingClients.excludedIds,
         ...(siblingClients.excludedTargetIds.length
           ? { excludedTargetIds: siblingClients.excludedTargetIds } : {}),
+        ...(siblingClients.excludedPersonId
+          ? { excludedPersonId: siblingClients.excludedPersonId } : {}),
         unknownIds: siblingClients.unknownIds,
         notSiblingIds: siblingClients.notSiblingIds,
         state: siblingClients.state
@@ -4067,6 +4234,9 @@ export function askSyntheticRecords({
         targetIds: personClients.targetIds,
         targetTypes: personClients.targetTypes,
         targetNegated: personClients.targetNegated,
+        ...(personClients.negatedTargetIds.length
+          && personClients.targetIds.length > 1
+          ? { negatedTargetIds: personClients.negatedTargetIds } : {}),
         notInTargetIds: personClients.notInTargetIds,
         clientIds: personClients.clientIds,
         state: personClients.state
