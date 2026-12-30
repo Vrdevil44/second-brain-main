@@ -15,13 +15,18 @@ export function fakeServer(over: { status?: number; body?: unknown } = {}) {
   const extra = new Map<string, { notes: string | null; status: string; complianceReviewed: boolean; migrationPlanConfirmed: boolean; lastVerified: string }>();
   const ex = (c: Client) => { if (!extra.has(c.id)) extra.set(c.id, { notes: null, status: 'active', complianceReviewed: !c.reasons.includes('missing_compliance_confirmation'), migrationPlanConfirmed: true, lastVerified: '2026-11-24' }); return extra.get(c.id)!; };
   const rec = (c: Client) => ({ clientId: c.id, label: c.label, status: ex(c).status, state: c.state, flagged: c.state !== 'fresh', hasMissingInfo: c.reasons.some((r) => r.startsWith('missing_')), ageDays: c.age, lastVerified: ex(c).lastVerified, reasons: c.reasons, openQuestionId: c.state === 'fresh' ? null : 'Q-' + c.id, openQuestion: c.state === 'fresh' ? null : `${c.label}: please confirm.`, complianceReviewed: ex(c).complianceReviewed, migrationPlanConfirmed: ex(c).migrationPlanConfirmed, notes: ex(c).notes });
-  const s = { down: false, recordsList: false, health: 'none' as 'none' | 'ok' | 'bad', calls: [] as Array<{ url: string; method: string; body?: unknown }>, clients, over, log, alsoFresh: null as string | null };
+  const s = { requireToken: null as string | null, tokens: [] as Array<{ method: string; url: string; token: string | null; contentType: string | null }>, down: false, recordsList: false, health: 'none' as 'none' | 'ok' | 'bad', calls: [] as Array<{ url: string; method: string; body?: unknown }>, clients, over, log, alsoFresh: null as string | null };
   const summary = () => ({ source: 'synthetic-msp-copy', windowDays: 30, asOf: '2026-12-30', totalRecords: clients.length, fresh: clients.filter((c) => c.state === 'fresh').length,
     stale: clients.filter((c) => c.state === 'stale').length, missingInfo: clients.filter((c) => c.reasons.some((r) => r.startsWith('missing_'))).length, openQuestions: clients.filter((c) => c.state !== 'fresh').length });
   const json = (status: number, body: unknown) => ({ status, json: async () => body }) as Response;
   const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url), method = init?.method ?? 'GET', body = init?.body ? JSON.parse(String(init.body)) : undefined;
     s.calls.push({ url: u, method, body });
+    if (method !== 'GET') {
+      const hd = new Headers(init?.headers as HeadersInit | undefined);
+      s.tokens.push({ method, url: u.slice(BASE.length), token: hd.get('x-msp-write-token'), contentType: hd.get('content-type') });
+      if (!s.down && s.requireToken !== null && hd.get('x-msp-write-token') !== s.requireToken) return json(401, { ok: false, status: 401, error: 'write_token_required' });
+    }
     if (s.down) throw new TypeError('Failed to fetch');
     if (s.over.status) return json(s.over.status, s.over.body ?? {});
     const path = u.slice(BASE.length);
@@ -30,7 +35,7 @@ export function fakeServer(over: { status?: number; body?: unknown } = {}) {
       { id: 'msp-hub', label: 'Hub', isClientRecord: false }] });
     if (path === '/api/msp/health' || path.startsWith('/api/msp/health?')) {
       if (s.health === 'none') return json(404, { ok: false, status: 404 });
-      return json(200, s.health === 'ok' ? { ok: true, status: 'ok', uptimeSeconds: 7260, datasetRecordCount: clients.length, stateStatus: 'persisted', version: '1.0.0' } : { ok: false, status: 503 });
+      return json(200, s.health === 'ok' ? { ok: true, status: 'ok', uptimeSeconds: 7260, datasetRecordCount: clients.length, stateStatus: 'persisted', version: '1.0.0', writeAuth: s.requireToken === null ? 'disabled' : 'enabled' } : { ok: false, status: 503 });
     }
     if (path === '/api/msp/records' || path.startsWith('/api/msp/records?')) {
       if (!s.recordsList) return json(404, { ok: false, status: 404 });

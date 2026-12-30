@@ -13,9 +13,10 @@ export interface StripView {
   changesOpen: boolean;
   chips: ReadonlySet<Chip>;
 }
-export interface StripHandlers { onQueue(): void; onRetry(): void; onChanges(): void; onChip(c: Chip): void; onQuery(text: string): void }
+export type LockState = 'hidden' | 'none' | 'set' | 'needed' | 'rejected';
+export interface StripHandlers { /** A string saves the write token, null clears it. Returns false if the token was not accepted as a header value. */ onToken(token: string | null): boolean; onQueue(): void; onRetry(): void; onChanges(): void; onChip(c: Chip): void; onQuery(text: string): void }
 export interface Strip {
-  update(v: StripView): void; setMode(m: Mode): void; setHealth(h: Health): void;
+  update(v: StripView): void; setMode(m: Mode): void; setHealth(h: Health): void; setLock(s: LockState): void; focusLock(): void;
   openSearch(): void; searchOpen(): boolean; query(): string; clearQuery(): void; clearFilter(): void; dispose(): void;
 }
 
@@ -30,6 +31,9 @@ const ICON = {
   queue: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   search: 'M10.5 4a6.5 6.5 0 1 0 .1 0M15.5 15.5L20 20',
   close: 'M6 6l12 12M18 6L6 18',
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5zM12 15v2',
+  unlock: 'M7 11V8a5 5 0 0 1 9.6-2M5 11h14v9H5zM12 15v2',
+  check: 'M5 12l5 5 9-10',
 };
 const COLOR = { fresh: '#5fe0b8', stale: '#ffb85a', missing: '#8fb0ff', alarm: '#ff8080' } as const;
 const LABEL = { fresh: 'Fresh', stale: 'Stale', missing: 'Missing information', alarm: 'Flagged' } as const;
@@ -61,7 +65,8 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
   const link = document.createElement('button'); link.type = 'button'; link.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;background:none;border:1px solid transparent;border-radius:10px;font:inherit;cursor:pointer';
   link.addEventListener('click', () => { if (link.dataset['mode'] === 'mock') h.onRetry(); });
   const dot = document.createElement('span'); dot.setAttribute('role', 'img'); dot.dataset['health'] = 'mock'; dot.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#5d6682;min-width:10px';
-  row.append(counts, btn, hist, searchBtn, link, dot);
+  const lockBtn = mk('Write token', ICON.unlock, () => toggleToken());
+  row.append(counts, btn, hist, searchBtn, lockBtn, link, dot);
 
   const sRow = document.createElement('div'); sRow.hidden = true; sRow.style.cssText = 'display:none;align-items:center;gap:6px;height:34px;padding:0 6px 0 10px;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;color:#8d97b2';
   const input = document.createElement('input'); input.type = 'text'; input.dataset['search'] = '1'; input.setAttribute('aria-label', 'Search records'); input.placeholder = 'Search'; input.autocomplete = 'off';
@@ -69,7 +74,13 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
   const clear = document.createElement('button'); clear.type = 'button'; clear.title = 'Clear filter'; clear.setAttribute('aria-label', 'Clear filter'); clear.innerHTML = svg(ICON.close);
   clear.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;color:#8d97b2;background:none;border:0;border-radius:8px;cursor:pointer'; clear.hidden = true; clear.style.display = 'none';
   sRow.innerHTML = svg(ICON.search); sRow.append(input, clear);
-  el.append(row, sRow, bar); root.appendChild(el);
+  // write token field: password-style, one row, closes after saving so the token never stays in the page
+  const tRow = document.createElement('div'); tRow.hidden = true; tRow.style.cssText = 'display:none;align-items:center;gap:6px;height:34px;padding:0 6px 0 10px;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;color:#8d97b2';
+  const tIn = document.createElement('input'); tIn.type = 'password'; tIn.dataset['token'] = '1'; tIn.setAttribute('aria-label', 'Write token'); tIn.autocomplete = 'off'; tIn.spellcheck = false; tIn.setAttribute('autocapitalize', 'off'); tIn.setAttribute('data-lpignore', 'true');
+  tIn.style.cssText = 'flex:1;min-width:0;width:180px;font:inherit;color:#c9d1e6;background:none;border:0;outline:none';
+  const tBtn = (label: string, icon: string, fn: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.innerHTML = svg(icon); b.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;color:#8d97b2;background:none;border:0;border-radius:8px;cursor:pointer'; b.addEventListener('click', fn); return b; };
+  tRow.innerHTML = svg(ICON.lock);
+  el.append(row, sRow, tRow, bar); root.appendChild(el);
 
   let view: StripView | null = null;
   const toggleSearch = (force?: boolean) => {
@@ -78,6 +89,33 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
     searchBtn.style.borderColor = on ? '#6ea8ff' : '#222a3e'; searchBtn.style.color = on ? '#fff' : '#aab3c9';
     if (on) input.focus(); else { input.blur(); }
   };
+  let lockState: LockState = 'none';
+  const toggleToken = (force?: boolean) => {
+    const on = force ?? tRow.hidden;
+    tRow.hidden = !on; tRow.style.display = on ? 'flex' : 'none'; lockBtn.setAttribute('aria-expanded', String(on));
+    if (on) tIn.focus(); else { tIn.value = ''; tIn.blur(); }
+  };
+  const saveToken = () => {
+    if (tIn.value.trim() === '') { tIn.setAttribute('aria-invalid', 'true'); return; }
+    const ok = h.onToken(tIn.value);
+    if (!ok) { tIn.setAttribute('aria-invalid', 'true'); return; }
+    tIn.removeAttribute('aria-invalid'); toggleToken(false); // the field is emptied and hidden
+  };
+  tRow.append(tIn, tBtn('Save token', ICON.check, saveToken), tBtn('Remove token', ICON.close, () => { h.onToken(null); toggleToken(false); }));
+  tIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); saveToken(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleToken(false); }
+  });
+  const setLock = (s: LockState) => {
+    lockState = s; lockBtn.hidden = s === 'hidden'; lockBtn.style.display = s === 'hidden' ? 'none' : 'inline-flex';
+    if (s === 'hidden') toggleToken(false);
+    const t = { hidden: '', none: 'Write token: none', set: 'Write token set', needed: 'The server needs a write token', rejected: 'Write token not accepted' }[s];
+    lockBtn.title = t; lockBtn.setAttribute('aria-label', t); lockBtn.dataset['lock'] = s;
+    lockBtn.innerHTML = svg(s === 'set' ? ICON.lock : s === 'none' ? ICON.unlock : ICON.lock);
+    lockBtn.style.color = s === 'set' ? '#5fe0b8' : s === 'needed' ? '#ffb85a' : s === 'rejected' ? '#ff8080' : '#aab3c9';
+    lockBtn.style.borderColor = s === 'needed' ? '#ffb85a' : s === 'rejected' ? '#ff8080' : '#222a3e';
+  };
+  setLock('hidden');
   const sync = () => { const off = input.value === '' && !(view && view.chips.size > 0); clear.hidden = off; clear.style.display = off ? 'none' : 'inline-flex'; };
   input.addEventListener('input', () => { sync(); h.onQuery(input.value); });
   // Escape clears the search first. Only when it is already empty does it close the field.
@@ -124,5 +162,5 @@ export function createStrip(root: HTMLElement, h: StripHandlers): Strip {
     dot.append(d); if (hl.kind === 'ok' && hl.uptimeSeconds !== null) dot.append(uptime(hl.uptimeSeconds));
   };
   setMode('mock'); setHealth({ kind: 'mock', uptimeSeconds: null, records: null });
-  return { update, setMode, setHealth, openSearch: () => toggleSearch(true), searchOpen: () => !sRow.hidden, query: () => input.value, clearQuery: () => { if (input.value === '') return; input.value = ''; sync(); h.onQuery(''); }, clearFilter, dispose() { el.remove(); } };
+  return { update, setMode, setHealth, setLock, focusLock: () => lockBtn.focus(), openSearch: () => toggleSearch(true), searchOpen: () => !sRow.hidden, query: () => input.value, clearQuery: () => { if (input.value === '') return; input.value = ''; sync(); h.onQuery(''); }, clearFilter, dispose() { el.remove(); } };
 }

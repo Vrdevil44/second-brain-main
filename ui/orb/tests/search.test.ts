@@ -91,7 +91,7 @@ describe('health', () => {
     const srv = fakeServer(); srv.health = 'ok';
     const src = make(srv); await src.loadState();
     const h = await src.getHealth();
-    expect(h).toEqual({ kind: 'ok', uptimeSeconds: 7260, records: 4, state: 'persisted' });
+    expect(h).toEqual({ kind: 'ok', uptimeSeconds: 7260, records: 4, state: 'persisted', writeAuth: false });
     expect(healthLabel(h)).toBe('Healthy, up 2h, 4 records');
   });
   it('no health endpoint yet (404) is "unavailable", not down, and the page stays live', async () => {
@@ -114,8 +114,8 @@ describe('health', () => {
     expect(srv.calls).toHaveLength(0);
   });
   it('reads common field names and ignores the rest', () => {
-    expect(parseHealth({ status: 'ok', uptime: 90, recordCount: 10, extra: 1 })).toEqual({ kind: 'ok', uptimeSeconds: 90, records: 10, state: null });
-    expect(parseHealth({ ok: true })).toEqual({ kind: 'ok', uptimeSeconds: null, records: null, state: null });
+    expect(parseHealth({ status: 'ok', uptime: 90, recordCount: 10, extra: 1 })).toEqual({ kind: 'ok', uptimeSeconds: 90, records: 10, state: null, writeAuth: null });
+    expect(parseHealth({ ok: true })).toEqual({ kind: 'ok', uptimeSeconds: null, records: null, state: null, writeAuth: null });
     expect(healthLabel(parseHealth({ ok: true, status: 200, uptimeSeconds: 30, datasetRecordCount: 10, stateStatus: 'corrupt-fallback' }))).toBe('Healthy, up 30s, 10 records, state reseeded');
     expect(parseHealth('nope').kind).toBe('down');
   });
@@ -125,7 +125,7 @@ describe('strip: chips, search field and health dot', () => {
   const mount = () => {
     const root = document.createElement('div'); document.body.appendChild(root);
     const calls: string[] = [];
-    const h: StripHandlers = { onQueue: () => calls.push('queue'), onRetry: () => {}, onChanges: () => {}, onChip: (c) => calls.push(`chip:${c}`), onQuery: (t) => calls.push(`q:${t}`) };
+    const h: StripHandlers = { onToken: () => true, onQueue: () => calls.push('queue'), onRetry: () => {}, onChanges: () => {}, onChip: (c) => calls.push(`chip:${c}`), onQuery: (t) => calls.push(`q:${t}`) };
     const strip = createStrip(root, h);
     const sum = { fresh: 8, stale: 7, missing: 3, alarm: 1, total: 19 };
     const view = (over = {}) => strip.update({ counts: sum, base: sum, open: 11, queueOpen: false, changesOpen: false, chips: new Set<Chip>(), ...over });

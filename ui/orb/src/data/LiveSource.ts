@@ -1,6 +1,6 @@
 import type { DataSource } from './DataSource';
 import { validatePatch } from './validate';
-import { answeredFrom, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseHealth, parseRecord, parseRecordList, parseSummary, type MspSummary } from './msp';
+import { answeredFrom, MspAuth, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseHealth, parseRecord, parseRecordList, parseSummary, type MspSummary } from './msp';
 import type { Answered, BrainState, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 type Fetch = typeof fetch;
@@ -30,7 +30,13 @@ export class LiveSource implements DataSource {
   /** Server-side summary from the last successful load (for reconciling the strip). */
   summary: MspSummary | null = null;
 
-  constructor(private readonly base: string, private readonly doFetch: Fetch = (...a) => fetch(...a), private readonly timeoutMs = 3000) {}
+  constructor(private readonly base: string, private readonly doFetch: Fetch = (...a) => fetch(...a), private readonly timeoutMs = 3000, private readonly token: () => string | null = () => null) {}
+
+  /** JSON headers for a write, plus the write token when one is stored. Never used for reads. */
+  private writeHeaders(): Record<string, string> {
+    const t = this.token();
+    return t ? { 'Content-Type': 'application/json', 'x-msp-write-token': t } : { 'Content-Type': 'application/json' };
+  }
 
   private async call(path: string, init?: RequestInit): Promise<{ status: number; body: unknown }> {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), this.timeoutMs);
@@ -58,7 +64,8 @@ export class LiveSource implements DataSource {
   async answerFact(factId: number, answer: string): Promise<Answered | null> {
     const text = answer.trim(), clientId = this.ids.get(factId), prev = this.facts.get(factId);
     if (!text || !clientId || !prev || prev.state === 'fresh') return null;
-    const r = await this.call('/api/msp/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, answer: text }) });
+    const r = await this.call('/api/msp/answer', { method: 'POST', headers: this.writeHeaders(), body: JSON.stringify({ clientId, answer: text }) });
+    if (r.status === 401 || r.status === 403) throw new MspAuth(this.token() !== null);
     if (r.status >= 400 && r.status < 500) throw new MspRefused(REFUSALS[r.status] ?? 'Not saved.');
     if (r.status !== 200) throw new MspDown(`http ${r.status}`);
     return answeredFrom(prev, parseAnswer(r.body));
@@ -78,7 +85,8 @@ export class LiveSource implements DataSource {
     if (!clientId) return null;
     const v = validatePatch({ ...patch });
     if (!v.ok) throw new MspRefused(v.message); // stopped here, nothing is sent
-    const r = await this.call(`/api/msp/records/${encodeURIComponent(clientId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v.patch) });
+    const r = await this.call(`/api/msp/records/${encodeURIComponent(clientId)}`, { method: 'PATCH', headers: this.writeHeaders(), body: JSON.stringify(v.patch) });
+    if (r.status === 401 || r.status === 403) throw new MspAuth(this.token() !== null);
     if (r.status >= 400 && r.status < 500) throw new MspRefused(refusal(r.status, r.body));
     if (r.status !== 200) throw new MspDown(`http ${r.status}`);
     return parseRecord(r.body, factId);

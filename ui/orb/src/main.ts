@@ -1,6 +1,8 @@
 import { createSource } from './data';
+import { createTokenStore } from './data/token';
+import { MspAuth } from './data/msp';
 import { toGraph } from './data/graph';
-import type { BrainState, Fact } from './data/types';
+import type { BrainState, Fact, Health } from './data/types';
 import { createOrb } from './scene/orb';
 import { createChanges } from './ui/changes';
 import { chipCounts, localMatch, visibleIds, type Chip } from './ui/filter';
@@ -16,7 +18,9 @@ import { isAllClear, queueFromGraph, summarizeGraph, type QueueItem } from './ui
 async function boot() {
   const root = document.getElementById('app')!;
   root.style.position = 'relative';
-  const src = createSource();
+  const tokens = createTokenStore(); // session only: gone when the tab closes
+  const src = createSource(() => tokens.get());
+  let rejected = false, needed = false, lastHealth: Health | null = null;
   let state: BrainState = await src.loadState();
   let items: QueueItem[] = [];
   let openId: number | null = null, lastIndex = -1;
@@ -42,7 +46,11 @@ async function boot() {
     paint();
   };
   const loadChanges = async () => { if (changes.isOpen()) changes.render(await src.getHistory(8)); };
-  const health = async () => { strip.setHealth(await src.getHealth()); };
+  // lock icon: hidden on the mock (it never asks), otherwise none / set / needed (the server says so, or a write was refused) / rejected
+  const lock = () => strip.setLock(src.mode === 'mock' ? 'hidden' : tokens.has() ? (rejected ? 'rejected' : 'set') : needed || lastHealth?.writeAuth === true ? 'needed' : 'none');
+  const health = async () => { lastHealth = await src.getHealth(); strip.setHealth(lastHealth); lock(); };
+  // a 401 keeps the typed text (the panel shows the short message) and moves focus to the lock
+  const askToken = (e: unknown) => { if (e instanceof MspAuth) { rejected = e.rejected; needed = true; lock(); strip.focusLock(); } };
   // After any answer or save the strip, queue, orb and changes are rebuilt from a fresh read of the server.
   const reload = async () => { state = await src.loadState(); orb.setState(state); await recompute(); await loadChanges(); void health(); };
   const pick = (f: Fact) => {
@@ -55,6 +63,7 @@ async function boot() {
   const queue = createQueue(root, (id) => { queue.hide(); go(id); }, () => paint());
   const changes = createChanges(root, () => paint());
   const strip = createStrip(root, {
+    onToken: (t) => { if (t === null) tokens.clear(); else if (!tokens.set(t)) return false; rejected = false; lock(); return true; },
     onQueue: () => { changes.hide(); queue.toggle(); },
     onRetry: () => void reload(),
     onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
@@ -66,24 +75,25 @@ async function boot() {
       const res = await src.answerFact(factId, answer);
       if (res) await reload();
       return res;
+    } catch (e) { askToken(e); throw e;
     } finally {
       if (src.mode === 'mock') strip.setMode('mock');
     }
   }, () => { orb.hold(false); }, {
     load: (id) => src.getRecord(id),
-    save: async (id, patch) => { const r = await src.patchRecord(id, patch); if (r) await reload(); return r; },
+    save: async (id, patch) => { try { const r = await src.patchRecord(id, patch); if (r) await reload(); return r; } catch (e) { askToken(e); throw e; } },
   });
   const orb = createOrb(root, state, { onPick: pick });
   // The ids of one data source mean nothing to the other, so an open panel is locked (its text stays on screen) and the page reloads.
-  src.onMode((m) => { strip.setMode(m); panel.freeze(m === 'mock' ? 'Backend offline. Showing sample data.' : 'Backend is back. Reopen the record.'); void reload(); });
-  strip.setMode(src.mode);
+  src.onMode((m) => { strip.setMode(m); lock(); panel.freeze(m === 'mock' ? 'Backend offline. Showing sample data.' : 'Backend is back. Reopen the record.'); void reload(); });
+  strip.setMode(src.mode); lock();
   createKeys((dir) => {
     const next = step(items, openId, dir, lastIndex);
     if (next) go(next.factId);
   }, () => strip.openSearch());
   // Escape clears a search first (after an open panel, which closes first), before the queue or changes list close.
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !e.defaultPrevented && strip.query() !== '' && !(e.target as HTMLElement | null)?.dataset?.['search']) { e.preventDefault(); strip.clearQuery(); }
+    if (e.key === 'Escape' && !e.defaultPrevented && strip.query() !== '' && !(e.target as HTMLElement | null)?.dataset?.['search'] && !(e.target as HTMLElement | null)?.dataset?.['token']) { e.preventDefault(); strip.clearQuery(); }
   }, true);
   paint();
   void health();

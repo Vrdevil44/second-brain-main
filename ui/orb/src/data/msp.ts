@@ -16,6 +16,8 @@ export interface MspAnswer { clientId: string; before: MspAnswerSide; after: Msp
 
 /** The backend could not be reached, timed out, or sent something that is not the contract. */
 export class MspDown extends Error { constructor(why: string) { super(why); this.name = 'MspDown'; } }
+/** The backend wants a write token (401), or did not accept the one sent. The message is short and never contains the token. */
+export class MspAuth extends Error { constructor(readonly rejected: boolean) { super(rejected ? 'That write token was not accepted.' : 'A write token is needed.'); this.name = 'MspAuth'; } }
 /** The backend answered, but refused this request. The message is short and safe to show. */
 export class MspRefused extends Error { constructor(message: string) { super(message); this.name = 'MspRefused'; } }
 
@@ -151,5 +153,5 @@ const pickNum = (o: Json, keys: string[]): number | null => {
 export function parseHealth(raw: unknown): Health {
   if (!isObj(raw)) return { kind: 'down', uptimeSeconds: null, records: null, state: null };
   const bad = raw['ok'] === false || raw['healthy'] === false || (typeof raw['status'] === 'string' && !['ok', 'healthy', 'up'].includes(raw['status'].toLowerCase()));
-  return { kind: bad ? 'down' : 'ok', uptimeSeconds: pickNum(raw, ['uptimeSeconds', 'uptimeSec', 'uptime_s', 'uptime']), records: pickNum(raw, ['datasetRecordCount', 'records', 'recordCount', 'totalRecords']), state: typeof raw['stateStatus'] === 'string' ? raw['stateStatus'] : null };
+  return { kind: bad ? 'down' : 'ok', writeAuth: raw['writeAuth'] === 'enabled' || raw['writeAuth'] === true ? true : raw['writeAuth'] === 'disabled' || raw['writeAuth'] === false ? false : null, uptimeSeconds: pickNum(raw, ['uptimeSeconds', 'uptimeSec', 'uptime_s', 'uptime']), records: pickNum(raw, ['datasetRecordCount', 'records', 'recordCount', 'totalRecords']), state: typeof raw['stateStatus'] === 'string' ? raw['stateStatus'] : null };
 }

@@ -54,4 +54,4 @@ export interface RecordPatch {
 }
 
 /** Backend health, as the small dot shows it. `unavailable`: the backend is up but has no health endpoint yet. */
-export interface Health { kind: 'ok' | 'unavailable' | 'down' | 'mock'; uptimeSeconds: number | null; records: number | null; /** persisted, seed-only or corrupt-fallback, when the backend says */ state?: string | null }
+export interface Health { kind: 'ok' | 'unavailable' | 'down' | 'mock'; uptimeSeconds: number | null; records: number | null; /** persisted, seed-only or corrupt-fallback, when the backend says */ state?: string | null; /** the backend requires a write token for answers and edits (null: it did not say) */ writeAuth?: boolean | null }

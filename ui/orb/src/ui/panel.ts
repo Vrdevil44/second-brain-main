@@ -157,7 +157,7 @@ export function createPanel(
   });
 
   $<HTMLButtonElement>('[data-x]').addEventListener('click', close);
-  const key = (e: KeyboardEvent) => { if ((e.target as HTMLElement | null)?.dataset?.['search']) return; if (e.key === 'Escape' && !el.hidden) { e.preventDefault(); close(); } }; // capture: the panel closes first, the queue stays
+  const key = (e: KeyboardEvent) => { const tgt = (e.target as HTMLElement | null)?.dataset; if (tgt?.['search'] || tgt?.['token']) return; if (e.key === 'Escape' && !el.hidden) { e.preventDefault(); close(); } }; // capture: the panel closes first, the queue stays
   window.addEventListener('keydown', key, true);
   return {
     open, close,
