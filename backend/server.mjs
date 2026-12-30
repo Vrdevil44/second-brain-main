@@ -26,6 +26,7 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskConfirm } from "./ask-stub.mjs";
+import { planAskAction } from "./ask-actions.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
 import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, searchSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
 import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, previewOnboardClient, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph, askDocCore } from "./msp-doc-core.mjs";
@@ -1757,6 +1758,13 @@ const server = http.createServer((req, res) => {
       }
       const sp = new URL(req.url, "http://x").searchParams;
       const qStr = sp.has("q") ? sp.get("q") : "";
+      // A change request is only proposed here; it is saved by /api/portal-ask-confirm.
+      const proposedAction = planAskAction(qStr);
+      if (proposedAction) {
+        res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: true, status: 200, mode: "deterministic-no-llm", intent: "propose_change",
+          answer: proposedAction.summary + " Nothing is saved until you confirm.", pending_action: proposedAction, matches: [], totalMatches: 0 }));
+      }
       const out = askSyntheticRecords({
         graph: JSON.parse(buf.toString("utf8")),
         stateFile: SYNTHETIC_STATE_FILE,
