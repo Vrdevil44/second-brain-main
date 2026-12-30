@@ -2196,3 +2196,159 @@ test('11) ask state-group and two-target exclusions list the scoped complement e
   assert.deepEqual(archMinusSeattle.targetFilter.excludedIds, ['CL-001']);
   assert.match(archMinusSeattle.answer, /except those in Seattle, WA \(2 of 3\)/);
 });
+
+test('12) ask sibling-state, Hinglish two-target, and person-complement exclusions list the scoped set exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-except-scoped-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline (asOf 2026-12-29, 30d window): 0 fresh / 10 stale.
+  // Edges: Lucia Fernandez MANAGED_BY is CL-001, CL-003, CL-005,
+  // CL-006, so CL-001's manager-siblings are CL-003, CL-005, CL-006
+  // (all stale at baseline); Seattle LOCATED_IN is CL-001 alone;
+  // ARCH-02 RUNS_STACK is CL-001, CL-002, CL-006. "Siblings except
+  // <state> ones" subtracts that state group inside the sibling
+  // set; Hinglish "<base> wale clients <group> walon ke alawa"
+  // subtracts inside the base, same as English; "clients except
+  // those managed by <person> in <place>" is the roster complement
+  // of the person-in-place intersection (CL-001), never the
+  // person's clients outside the place.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const siblingIds = ['CL-003', 'CL-005', 'CL-006'];
+  const nineIds = allIds.slice(1);
+  const nonLuciaIds = ['CL-002', 'CL-004', 'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+
+  const assertExclusiveIds = (r, clientIds, q) => {
+    assert.equal(r.ok, true, q);
+    assert.equal(r.aggregate, null, q);
+    assert.equal(r.matchedCount, 0, q);
+    assert.deepEqual(r.matches, [], q);
+    const channels = [r.siblingClients, r.targetFilter,
+      r.rosterExclusion, r.personClients].filter(Boolean);
+    assert.equal(channels.length, 1, `${q}: one exclusive channel`);
+    assert.deepEqual(channels[0].clientIds, clientIds, q);
+    for (const id of clientIds) {
+      assert.ok(r.answer.includes(labels[id]), `${q}: missing ${labels[id]}`);
+    }
+    if (clientIds.length === 0) assert.match(r.answer, /\bnone\b/i, q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  };
+
+  // Sibling set minus a state group, English + Hinglish. All three
+  // siblings are stale, so except-stale is an honest none and
+  // except-fresh keeps all three. Hinglish named exclusion keeps
+  // the first ID as anchor ("CL-005 ke alawa" leaves out CL-005,
+  // not a two-ID compare).
+  for (const c of [
+    { q: 'which clients share a manager with CL-001 except stale ones?',
+      clientIds: [], excludedIds: siblingIds, match: [/except stale ones \(0 of 3\): none remain/] },
+    { q: 'which clients share a manager with CL-001 except fresh ones?',
+      clientIds: siblingIds, excludedIds: [], match: [/except fresh ones \(3 of 3\)/] },
+    { q: 'CL-001 ke manager ke aur clients, stale walon ke alawa',
+      clientIds: [], excludedIds: siblingIds, match: [/except stale ones \(0 of 3\): none remain/] },
+    { q: 'CL-001 ke manager ke aur clients CL-005 ke alawa',
+      clientIds: ['CL-003', 'CL-006'], excludedIds: ['CL-005'],
+      match: [/besides CL-005 · MacLeod & Lindgren Engineering \(2 of 3\)/] }
+  ]) {
+    const scoped = ask(c.q);
+    assertExclusiveIds(scoped, c.clientIds, c.q);
+    assert.deepEqual(scoped.siblingClients.anchorIds, ['CL-001'], c.q);
+    assert.deepEqual(scoped.siblingClients.types, ['MANAGED_BY'], c.q);
+    assert.deepEqual(scoped.siblingClients.excludedIds, c.excludedIds, c.q);
+    assert.deepEqual(scoped.siblingClients.unknownIds, [], c.q);
+    assert.deepEqual(scoped.siblingClients.notSiblingIds, [], c.q);
+    for (const pattern of c.match) assert.match(scoped.answer, pattern, c.q);
+  }
+
+  // Hinglish two-target: ARCH-02 runners minus Seattle, scoped
+  // inside ARCH-02 -- never the inverted roster complement.
+  const archHinglish = ask('ARCH-02 wale clients Seattle walon ke alawa');
+  assertExclusiveIds(archHinglish, ['CL-002', 'CL-006'],
+    'ARCH-02 wale clients Seattle walon ke alawa');
+  assert.deepEqual(archHinglish.targetFilter.targetIds,
+    ['pattern-arch-02', 'place-seattle-wa']);
+  assert.deepEqual(archHinglish.targetFilter.types, ['RUNS_STACK', 'LOCATED_IN']);
+  assert.deepEqual(archHinglish.targetFilter.excludedIds, ['CL-001']);
+  assert.deepEqual(archHinglish.targetFilter.unknownIds, []);
+  assert.match(archHinglish.answer, /except those in Seattle, WA \(2 of 3\)/);
+  for (const id of allIds.filter((id) => !['CL-002', 'CL-006'].includes(id))) {
+    assert.doesNotMatch(archHinglish.answer, new RegExp(`\\b${id}\\b`),
+      `ARCH-02 minus Seattle: ${id} must not appear`);
+  }
+
+  // Person-complement: roster minus (Lucia in Seattle = CL-001) is
+  // the other 9 -- not Lucia's non-Seattle clients.
+  for (const q of ['clients except those managed by Lucia in Seattle',
+    'clients except those in Seattle managed by Lucia',
+    'sab clients Lucia ke Seattle wale clients ke alawa']) {
+    const complement = ask(q);
+    assertExclusiveIds(complement, nineIds, q);
+    assert.deepEqual(complement.targetFilter.excludedIds, ['CL-001'], q);
+    assert.equal(complement.targetFilter.excludedPersonId,
+      'person-lucia-fernandez', q);
+    assert.match(complement.answer,
+      /Clients except those managed by Lucia Fernandez in Seattle, WA \(9 of 10\)/, q);
+    assert.doesNotMatch(complement.answer, /nothing was excluded/i, q);
+  }
+
+  // Guards unchanged: plain sibling list, English two-target,
+  // plain person complement, person-in-place intersection, and
+  // target-minus-person.
+  const plainSiblings = ask('clients sharing a manager with CL-001');
+  assertExclusiveIds(plainSiblings, siblingIds,
+    'clients sharing a manager with CL-001');
+  assert.deepEqual(plainSiblings.siblingClients, {
+    anchorIds: ['CL-001'], types: ['MANAGED_BY'],
+    clientIds: siblingIds, state: null, excludedIds: [], unknownIds: [],
+    notSiblingIds: []
+  });
+  assert.match(plainSiblings.answer,
+    /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+
+  const archEnglish = ask('clients running ARCH-02 except those in Seattle');
+  assertExclusiveIds(archEnglish, ['CL-002', 'CL-006'],
+    'clients running ARCH-02 except those in Seattle');
+  assert.deepEqual(archEnglish.targetFilter.excludedIds, ['CL-001']);
+  assert.match(archEnglish.answer, /except those in Seattle, WA \(2 of 3\)/);
+
+  const exceptLucia = ask('clients except those managed by Lucia');
+  assertExclusiveIds(exceptLucia, nonLuciaIds,
+    'clients except those managed by Lucia');
+  assert.deepEqual(exceptLucia.rosterExclusion.excludedIds,
+    ['CL-001', 'CL-003', 'CL-005', 'CL-006']);
+  assert.equal(exceptLucia.rosterExclusion.excludedPersonId,
+    'person-lucia-fernandez');
+  assert.doesNotMatch(exceptLucia.answer, /CL-001|CL-003|CL-005|CL-006/);
+
+  const luciaSeattle = ask("Lucia's clients in Seattle");
+  assertExclusiveIds(luciaSeattle, ['CL-001'], "Lucia's clients in Seattle");
+  assert.equal(luciaSeattle.personClients.personId, 'person-lucia-fernandez');
+  assert.deepEqual(luciaSeattle.personClients.targetIds, ['place-seattle-wa']);
+  assert.equal(luciaSeattle.personClients.targetNegated, false);
+  assert.deepEqual(luciaSeattle.personClients.excludedIds, []);
+
+  const luciaNotSeattle = ask('Lucia ke clients Seattle walon ke alawa');
+  assertExclusiveIds(luciaNotSeattle, siblingIds,
+    'Lucia ke clients Seattle walon ke alawa');
+  assert.equal(luciaNotSeattle.personClients.targetNegated, true);
+
+  const seattleMinusLucia = ask('clients in Seattle except those managed by Lucia');
+  assertExclusiveIds(seattleMinusLucia, [],
+    'clients in Seattle except those managed by Lucia');
+  assert.deepEqual(seattleMinusLucia.targetFilter.excludedIds, ['CL-001']);
+});
