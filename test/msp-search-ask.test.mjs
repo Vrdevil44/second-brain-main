@@ -6456,3 +6456,41 @@ test('71) ask ordinal ratio/workload + Hinglish 41..60', (t) => {
   assert.match(ask('average devices per user').answer,
     /Average devices per user: 1\.53 \(863 devices \/ 565 users across 10 clients\)/);
 });
+
+test('72) ask reverse ratio ordinal + Hinglish 61..80', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-reverse-ratio-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, iksathva (61st) fell into a generic match, reverse
+  // ratio ranked from the top ("second last manager by ratio"
+  // named Harpreet, second highest), bare "by ratio" named
+  // nobody, and tech-lead ratio answered workload. Expected
+  // levels derived read-only from graph.json by the QA seat:
+  // manager ratio ascending Tom 1.45, Lucia 1.46, Harpreet 1.49,
+  // Kevin 1.68; tech lead Emily 1.42, Marcus 1.44; city Fraser
+  // Valley 1.34, Portland 1.40; client CL-005 1.32, CL-003 1.40.
+  assert.match(ask('iksathva city devices mein kaun hai?').answer,
+    /Sixty-first distinct level by total devices per location: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('who is the second last manager by devices per user ratio?').answer,
+    /Second last manager by devices per user ratio: Lucia Fernandez \(1\.46 devices per user, 187 devices \/ 128 users across 4 clients; bottom level 1\.45 held by Tom Becker\)\./);
+  assert.match(ask('who is the last manager by ratio?').answer,
+    /Last manager by devices per user ratio: Tom Becker \(1\.45 devices per user/);
+  assert.match(ask('dusra aakhri manager ratio mein kaun hai?').answer,
+    /Second last manager by devices per user ratio: Lucia Fernandez/);
+  assert.match(ask('who is the second last city by ratio?').answer,
+    /Second last location by devices per user ratio: Portland, OR \(1\.40 devices per user, 7 devices \/ 5 users across 1 client; bottom level 1\.34 held by Fraser Valley, BC\)\./);
+  assert.match(ask('who is the second last client by devices per user?').answer,
+    /Second last client by devices per user: CL-003 · Rossi Foundation \(1\.40 devices per user, 7 devices, 5 users; bottom level 1\.32 held by CL-005/);
+  assert.match(ask('who is the second last tech lead by ratio?').answer,
+    /Second last tech lead by devices per user ratio: Marcus Whitfield \(1\.44 devices per user, 62 devices \/ 43 users across 1 client; bottom level 1\.42 held by Emily Sorensen\)\./);
+  // Guards: top ordinal and plain ratio headlines unchanged.
+  assert.match(ask('who is the second manager by devices per user ratio?').answer,
+    /Second distinct level by devices per user ratio per manager: Harpreet Gill/);
+  assert.match(ask('which manager has the highest devices per user ratio?').answer,
+    /Highest devices per user ratio by manager: Kevin Nakamura/);
+  assert.match(ask('who is the second manager by workload?').answer,
+    /Second distinct level by clients per manager: Kevin Nakamura and Tom Becker/);
+});

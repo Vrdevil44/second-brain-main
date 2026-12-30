@@ -1864,6 +1864,29 @@ const HINGLISH_TOKENS = new Map([
   ["athavanva", "58th"], ["athavanvi", "58th"],
   ["unsathva", "59th"], ["unsathvi", "59th"],
   ["sathva", "60th"], ["sathvi", "60th"],
+  // Hinglish ordinals 61..80, same digit-token mapping; without
+  // these "iksathva city" fell into a generic match while the
+  // English sixty-first answered honest-none.
+  ["iksathva", "61st"], ["iksathvi", "61st"],
+  ["basathva", "62nd"], ["basathvi", "62nd"],
+  ["tirsathva", "63rd"], ["tirsathvi", "63rd"],
+  ["chausathva", "64th"], ["chausathvi", "64th"],
+  ["painsathva", "65th"], ["painsathvi", "65th"],
+  ["chhiyasathva", "66th"], ["chhiyasathvi", "66th"],
+  ["sarsathva", "67th"], ["sarsathvi", "67th"],
+  ["arsathva", "68th"], ["arsathvi", "68th"],
+  ["unhattarva", "69th"], ["unhattarvi", "69th"],
+  ["sattarva", "70th"], ["sattarvi", "70th"],
+  ["ikhattarva", "71st"], ["ikhattarvi", "71st"],
+  ["bahattarva", "72nd"], ["bahattarvi", "72nd"],
+  ["tihattarva", "73rd"], ["tihattarvi", "73rd"],
+  ["chauhattarva", "74th"], ["chauhattarvi", "74th"],
+  ["pachhattarva", "75th"], ["pachhattarvi", "75th"],
+  ["chhihattarva", "76th"], ["chhihattarvi", "76th"],
+  ["satattarva", "77th"], ["satattarvi", "77th"],
+  ["athhattarva", "78th"], ["athhattarvi", "78th"],
+  ["unyasiva", "79th"], ["unyasivi", "79th"],
+  ["assiva", "80th"], ["assivi", "80th"],
   // Call-queue Hinglish ("dusre number par kisko call karun?",
   // "aakhri number par kisko call karun?", "pehle number par
   // kisko call karun?"): kisko/karun/aakhri fell out of the
@@ -2799,7 +2822,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // the client-count rankings below must not also answer it.
   const roleFootprintMetric = meaningful.some((t) => ["devices", "device"].includes(t))
     ? "devices"
-    : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest"].includes(t)) ? "users" : null;
+    : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest"].includes(t)) ? "users"
+    // Bare "by ratio" holder asks rank by summed ratio below,
+    // not by workload/client count.
+    : meaningful.some((t) => ["ratio", "ratios"].includes(t)) ? "devices" : null;
   const wantsRoleFootprintRanking = !stateGroupFootprintAsk &&
     roleFootprintMetric !== null &&
     (meaningful.some((t) => ["manager", "managers", "manages", "managed"].includes(t)) ||
@@ -3333,7 +3359,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // a users/devices question. A bare group list with no metric
   // keeps the client-count answer below.
   const wantsGroupFootprint = wantsEdgeGroups.length > 0 &&
-    footprintMetricAsk !== null;
+    (footprintMetricAsk !== null ||
+      meaningful.some((t) => ["ratio", "ratios"].includes(t)));
   const clientFootprintById = new Map();
   if (wantsGroupFootprint || wantsStateFootprintTotal ||
       stateGroupFootprintAsk) {
@@ -3501,7 +3528,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       continue;
     }
     if (wantsGroupFootprint) {
-      const metric = footprintMetricAsk;
+      const metric = footprintMetricAsk || "devices";
       const sums = [...byTarget.entries()].map(([name, clients]) => {
         const rows = clients.map((label) => {
           const id = nodes.find((n) => String(n.label || n.id) === label)?.id;
@@ -3530,7 +3557,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             groupMetricOrder.includes("users")
           ? { num: groupMetricOrder[0],
               den: groupMetricOrder[0] === "devices" ? "users" : "devices" }
-          : null;
+          // Bare "by ratio" ("second last city by ratio") names
+          // neither metric; the footprint ratio convention is
+          // devices per user, same default as the holder path.
+          : meaningful.some((t) => ["ratio", "ratios"].includes(t))
+            ? { num: "devices", den: "users" }
+            : null;
       if (groupRatioPair) {
         const fmtRatio = (v) => (Math.round(v * 100) / 100).toFixed(2);
         const ratioRows = [...byTarget.entries()].map(([name, clients]) => {
@@ -3564,7 +3596,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           const ratioOrdinal = ratioOrdinalWord
             ? RATIO_ORDINALS[ratioOrdinalWord] : null;
           let ratioHeadline = `${wantsLowestRatio ? "Lowest" : "Highest"} ${unit} ratio by ${group.noun}: ${lead.name} (${fmtRatio(lead.ratio)} ${unit}, ${lead.numTotal} ${groupRatioPair.num} / ${lead.denTotal} ${groupRatioPair.den} across ${lead.clients} client${lead.clients === 1 ? "" : "s"}).`;
-          if (ratioOrdinal) {
+          // Reverse group-ratio ("second last city by ratio")
+          // counts distinct levels up from the bottom; before,
+          // the bare ordinal ranked from the top.
+          const groupRatioReverse = reverseOrdinal(group.words);
+          if (groupRatioReverse) {
+            const levels = [...new Set(ratioRows.map((r) =>
+              Math.round(r.ratio * 1e9) / 1e9))].sort((a, b) => a - b);
+            const label = reverseOrdinalLabel(groupRatioReverse);
+            if (groupRatioReverse <= levels.length) {
+              const level = levels[groupRatioReverse - 1];
+              const picks = ratioRows.filter((r) =>
+                Math.abs(r.ratio - level) < 1e-9);
+              const bottomNames = ratioRows.filter((r) =>
+                Math.abs(r.ratio - levels[0]) < 1e-9).map((r) => r.name);
+              ratioHeadline = `${label} ${group.noun} by ${unit} ratio: ${picks.map((r) => r.name).join(" and ")} (${fmtRatio(level)} ${unit}${picks.length > 1 ? " each" : `, ${picks[0].numTotal} ${groupRatioPair.num} / ${picks[0].denTotal} ${groupRatioPair.den} across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}`}; bottom level ${fmtRatio(levels[0])} held by ${bottomNames.join(" and ")}).`;
+            } else {
+              ratioHeadline = `${label} ${group.noun} by ${unit} ratio: none, there are only ${levels.length} distinct levels (${levels.map(fmtRatio).join(", ")}).`;
+            }
+          } else if (ratioOrdinal) {
             const levels = [...new Set(ordered.map((r) =>
               Math.round(r.ratio * 1e9) / 1e9))];
             const word = ratioOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
@@ -3746,7 +3796,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     ? "users+devices"
     : meaningful.some((t) => ["devices", "device"].includes(t))
       ? "devices"
-      : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users" : null;
+      : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users"
+      // Bare "by ratio" ("last manager by ratio") names neither
+      // metric; admit it on the devices-per-user convention so
+      // the ratio branches below can rank it.
+      : meaningful.some((t) => ["ratio", "ratios"].includes(t)) ? "devices" : null;
   const wantsFootprintRanking = footprintMetric !== null &&
     !wantsRegionCompare &&
     !wantsGroupFootprint && !wantsStateFootprintTotal &&
@@ -3952,7 +4006,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             ratioMetricOrder.includes("devices") && ratioMetricOrder.includes("users")
           ? { num: ratioMetricOrder[0],
               den: ratioMetricOrder[0] === "devices" ? "users" : "devices" }
-          : null;
+          // Bare "by ratio" defaults to devices per user, the
+          // footprint ratio convention ("last manager by ratio"
+          // answered a plain manager list before).
+          : meaningful.some((t) => ["ratio", "ratios"].includes(t))
+            ? { num: "devices", den: "users" }
+            : null;
       // A manager/tech-lead word used to exclude the ratio path
       // entirely, so "second manager by devices per user ratio"
       // answered the total-devices ranking; the ratio branch
@@ -4185,7 +4244,28 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           const ordWord = meaningful.find((t) => HOLDER_RATIO_ORDINALS[t]);
           const ord = ordWord ? HOLDER_RATIO_ORDINALS[ordWord] : null;
           let headline;
-          if (ord) {
+          // Reverse holder-ratio ("second last manager by
+          // ratio", "dusra aakhri manager ratio mein") counts
+          // distinct levels up from the bottom; before, the
+          // bare ordinal ranked from the top and a bare "last"
+          // named nobody.
+          const holderReverse = reverseOrdinal(
+            group.noun === "manager" ? ["manager", "managers"] : ["tech"]);
+          if (holderReverse) {
+            const levels = [...new Set(holders.map((h) =>
+              Math.round(h.ratio * 1e9) / 1e9))].sort((a, b) => a - b);
+            const label = reverseOrdinalLabel(holderReverse);
+            if (holderReverse <= levels.length) {
+              const level = levels[holderReverse - 1];
+              const picks = holders.filter((h) =>
+                Math.abs(h.ratio - level) < 1e-9);
+              const bottomNames = holders.filter((h) =>
+                Math.abs(h.ratio - levels[0]) < 1e-9).map((h) => h.holder);
+              headline = `${label} ${group.noun} by ${unit} ratio: ${picks.map((h) => h.holder).join(" and ")} (${fmt(level)} ${unit}${picks.length > 1 ? " each" : `, ${picks[0].numTotal} ${ratioPair.num} / ${picks[0].denTotal} ${ratioPair.den} across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"}`}; bottom level ${fmt(levels[0])} held by ${bottomNames.join(" and ")}).`;
+            } else {
+              headline = `${label} ${group.noun} by ${unit} ratio: none, there are only ${levels.length} distinct levels (${levels.map(fmt).join(", ")}).`;
+            }
+          } else if (ord) {
             const levels = [...new Set(ordered.map((h) =>
               Math.round(h.ratio * 1e9) / 1e9))];
             const word = ordWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
@@ -4230,7 +4310,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           let ratioHeadline = wantsMost || wantsFewest
             ? `${wantsFewest ? "Lowest" : "Highest"} ${unit}: ${edgeRows.map((r) => r.label).join(" and ")} (${fmt(edgeRatio)} ${unit}${edgeRows.length > 1 ? " each" : ""}).`
             : `Average ${unit}: ${fmt(overall)} (${numTotal} ${ratioPair.num} / ${denTotal} ${ratioPair.den} across ${rows.length} clients).`;
-          if (ratioOrd) {
+          // Reverse client-ratio ("second last client by
+          // devices per user") counts distinct levels up from
+          // the bottom, ties at the top level counting once.
+          const clientRatioReverse = reverseOrdinal(["client", "clients"]);
+          if (clientRatioReverse) {
+            const levels = [...new Set(rows.map((r) =>
+              Math.round(r.ratio * 1e9) / 1e9))].sort((a, b) => a - b);
+            const label = reverseOrdinalLabel(clientRatioReverse);
+            if (clientRatioReverse <= levels.length) {
+              const level = levels[clientRatioReverse - 1];
+              const picks = rows.filter((r) =>
+                Math.abs(r.ratio - level) < 1e-9);
+              const bottomNames = rows.filter((r) =>
+                Math.abs(r.ratio - levels[0]) < 1e-9).map((r) => r.label);
+              ratioHeadline = `${label} client by ${unit}: ${picks.map((r) => r.label).join(" and ")} (${fmt(level)} ${unit}${picks.length > 1 ? " each" : `, ${picks[0].devices} devices, ${picks[0].users} users`}; bottom level ${fmt(levels[0])} held by ${bottomNames.join(" and ")}).`;
+            } else {
+              ratioHeadline = `${label} client by ${unit}: none, there are only ${levels.length} distinct levels (${levels.map(fmt).join(", ")}).`;
+            }
+          } else if (ratioOrd) {
             const levels = [...new Set(ordered.map((r) =>
               Math.round(r.ratio * 1e9) / 1e9))];
             const word = ratioOrdWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
