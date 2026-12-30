@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Screen Hands · Second Brain</title>
+  <link rel="stylesheet" href="docs.css">
+</head>
+<body>
+  <header class="dx-top">
+    <a class="dx-back" href="index.html">← Brain graph</a>
+    <h1>Screen Hands</h1>
+    <nav class="dx-tabs" id="dx-tabs" aria-label="Screen Hands sections">
+      <button type="button" data-tab="procedures" class="on">Procedures</button>
+      <button type="button" data-tab="audit">Audit log</button>
+    </nav>
+    <span class="dx-badge" id="dx-mode">checking…</span>
+    <span class="dx-badge" id="dx-kill">Esc: stops a run before its next step (on the machine running it)</span>
+    <button type="button" id="dx-reload" class="dx-btn dx-ghost">Reload</button>
+  </header>
+  <main id="dx-main" class="dx-main"><p class="dx-muted">Loading…</p></main>
+  <script src="config.js"></script>
+  <script src="hands.js"></script>
+</body>
+</html>

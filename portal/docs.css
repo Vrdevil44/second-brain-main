@@ -63,3 +63,5 @@ table.dx-table { width: 100%; border-collapse: collapse; }
 .dx-inner { margin: 10px 0; }
 .dx-table .vault { font-family: ui-monospace, Consolas, monospace; color: var(--purple); }
 .dx-form input.vault { font-family: ui-monospace, Consolas, monospace; color: var(--purple); }
+.dx-steps { padding-left: 20px; } .dx-steps li { margin: 6px 0; }
+.dx-check { display: flex; gap: 8px; align-items: center; margin: 4px 0; }

@@ -44,7 +44,7 @@
       else if (view.orgId && view.cfgId) node = await renderCfg();
       else if (view.orgId) node = await renderOrg();
       else node = await renderOrgs();
-      setMode(true); main.replaceChildren(note(), node);
+      setMode(true); main.replaceChildren(...[note(), node].filter(Boolean));
     } catch (e) { fail(e); }
   }
 
