@@ -652,6 +652,33 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.doesNotMatch(cl001Compliance.answer,
     /PCI DSS|PIPEDA|BC PIPA|Provincial health privacy|Cyber insurance/);
 
+  // Direct footprint total/average/median asks answer from the parsed
+  // footprint facts, in English or Hinglish, not token-search noise.
+  for (const [q, expected] of [
+    ['how many users in total across all clients?',
+      [/565 users total across 10 clients/, /56\.5/]],
+    ['total devices across all clients',
+      [/863 devices total/, /86\.3/]],
+    ['average users per client?', [/56\.5/]],
+    ['median users per client?', [/39\.5/]],
+    ['kul kitne users hain?', [/565 users total across 10 clients/]],
+    ['ausat users per client kitne hain?', [/56\.5/]]
+  ]) {
+    const footprint = ask(q);
+    assert.ok(footprint.aggregate, q);
+    assert.equal(footprint.matchedNodeCount, 0, q);
+    assert.deepEqual(footprint.matches, [], q);
+    for (const pattern of expected) assert.match(footprint.answer, pattern, q);
+    assert.doesNotMatch(footprint.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Named-entity guard unchanged by the footprint path.
+  const biggestClient = ask('which client is biggest?');
+  assert.ok(biggestClient.aggregate);
+  assert.match(biggestClient.answer, /CL-007 · Ahmed Medical Clinic[^\d]*187/);
+  assert.doesNotMatch(biggestClient.answer, /Matched \d+ synthetic MSP record/);
+
   // Named-entity guard: a specific place or client in the question
   // keeps it off the aggregate path, even with aggregate wording nearby.
   assert.equal(ask('which clients are in Seattle?').aggregate, null);

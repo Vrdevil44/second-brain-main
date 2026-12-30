@@ -1606,7 +1606,8 @@ const AGGREGATE_VOCAB = new Set([
   "region", "industries", "industry", "stacks", "stack", "archetypes",
   "archetype", "standards", "standard", "compliance", "frameworks",
   "framework", "users", "user", "devices", "device", "biggest",
-  "largest", "smallest", "common", "popular", "sites", "site"
+  "largest", "smallest", "common", "popular", "sites", "site",
+  "average", "mean", "median", "across", "combined", "altogether", "sum"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1638,7 +1639,8 @@ const HINGLISH_TOKENS = new Map([
   ["haal", "status"], ["agla", "next"], ["pehle", "first"],
   ["log", "people"], ["jagah", "places"], ["sheher", "locations"],
   ["bada", "biggest"], ["badi", "biggest"], ["chhota", "smallest"],
-  ["chhoti", "smallest"],
+  ["chhoti", "smallest"], ["kul", "total"], ["ausat", "average"],
+  ["ausatan", "average"], ["milakar", "combined"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
@@ -1994,17 +1996,44 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       .sort((a, b) => (b.count - a.count) || String(a.clientId).localeCompare(String(b.clientId)));
     if (clientFootprintRanking.length) {
       const total = clientFootprintRanking.reduce((sum, r) => sum + r.count, 0);
+      const clientCount = clientFootprintRanking.length;
+      const average = Math.round((total / clientCount) * 10) / 10;
+      const sortedCounts = clientFootprintRanking.map((r) => r.count).sort((a, b) => a - b);
+      const mid = Math.floor(clientCount / 2);
+      const median = clientCount % 2
+        ? sortedCounts[mid]
+        : (sortedCounts[mid - 1] + sortedCounts[mid]) / 2;
       const wantsFewest = meaningful.some((t) => ["fewest", "least", "smallest"].includes(t));
+      const wantsMost = meaningful.some((t) => ["most", "biggest", "largest", "busiest"].includes(t));
+      // Direct total/average/median asks ("how many users in total
+      // across all clients?", "average users per client?", "kul kitne
+      // users hain?") lead with that number; before, "across"/"average"
+      // fell off the aggregate vocabulary into node noise, and a bare
+      // total ask got a "Most users" headline it never asked for.
+      const wantsFootprintTotal = meaningful.some((t) =>
+        ["total", "combined", "altogether", "sum", "across"].includes(t));
+      const wantsFootprintAverage = meaningful.some((t) =>
+        ["average", "mean"].includes(t));
+      const wantsFootprintMedian = meaningful.includes("median");
       const edgeCount = wantsFewest
-        ? clientFootprintRanking[clientFootprintRanking.length - 1].count
+        ? clientFootprintRanking[clientCount - 1].count
         : clientFootprintRanking[0].count;
       const leaders = clientFootprintRanking.filter((r) => r.count === edgeCount).map((r) => r.label);
-      const headline = wantsFewest
-        ? `Fewest ${footprintMetric}: ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
-        : leaders.length > 1
-          ? `Most ${footprintMetric}: tie between ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
-          : `Most ${footprintMetric}: ${leaders[0]} (${edgeCount} ${footprintMetric}).`;
-      parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientFootprintRanking.length} clients): ${clientFootprintRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+      let headline;
+      if (wantsFootprintMedian && !wantsMost && !wantsFewest) {
+        headline = `Median ${footprintMetric} per client: ${median} (${total} ${footprintMetric} total across ${clientCount} clients, average ${average}).`;
+      } else if (wantsFootprintAverage && !wantsMost && !wantsFewest) {
+        headline = `Average ${footprintMetric} per client: ${average} (${total} ${footprintMetric} total across ${clientCount} clients, median ${median}).`;
+      } else if (wantsFootprintTotal && !wantsMost && !wantsFewest) {
+        headline = `Total ${footprintMetric}: ${total} ${footprintMetric} total across ${clientCount} clients (average ${average} per client, median ${median}).`;
+      } else {
+        headline = wantsFewest
+          ? `Fewest ${footprintMetric}: ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
+          : leaders.length > 1
+            ? `Most ${footprintMetric}: tie between ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
+            : `Most ${footprintMetric}: ${leaders[0]} (${edgeCount} ${footprintMetric}).`;
+      }
+      parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
     } else {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
     }
@@ -2419,6 +2448,14 @@ export function askSyntheticRecords({
       return `${m.label} [${m.state}, ${agePart}, ${qPart}; matched: ${m.matchedFields.join(", ")}]${notePart}.`;
     });
     answer = `${directRelation}${aggregate ? aggregate.text + " " : ""}${nodeAnswer ? nodeAnswer + " " : ""}${header} ${details.join(" ")}`;
+  }
+
+  // Exclusive aggregate answers stand alone: token-search matches must
+  // not trail as citations under them (a total-users answer cited
+  // Fraser Valley and two decision records it never mentioned).
+  if (aggregate?.exclusive && !compare && !personClients && !clientRelation) {
+    matches = [];
+    nodeMatches = [];
   }
 
   return {
