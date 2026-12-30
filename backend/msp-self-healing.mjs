@@ -1577,6 +1577,60 @@ function searchGraphNodes(graph, cleanQ, cap) {
   return { total: scored.length, results: scored.slice(0, cap) };
 }
 
+// Aggregate questions ("how many clients?", "what domains exist?", "show me
+// people") are about the whole graph, not one record: answer them from the
+// summary counts and domain lists instead of a misleading no-match. Only
+// fires when every word is aggregate vocabulary, so a named-entity question
+// ("who manages Rossi?") never takes this path.
+const AGGREGATE_VOCAB = new Set([
+  "which", "many", "count", "counts", "total", "number", "list", "all",
+  "exist", "exists", "there", "clients", "client", "records", "record",
+  "nodes", "node", "things", "thing", "facts", "fact", "relations",
+  "relation", "domains", "domain", "people", "person", "places", "place",
+  "topics", "topic", "projects", "project", "patterns", "pattern",
+  "library", "systems", "system", "stale", "fresh", "missing", "info",
+  "open", "questions", "question"
+]);
+const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
+
+function buildAggregateAnswer(graph, summary, cleanQ) {
+  const tokens = cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+  const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
+  if (!meaningful.length || !meaningful.every((t) => AGGREGATE_VOCAB.has(t))) return null;
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const factCount = nodes.reduce((sum, n) => sum + (Array.isArray(n?.facts) ? n.facts.length : 0), 0);
+  const domainCounts = new Map();
+  for (const n of nodes) {
+    const d = String(n?.domain || "unknown");
+    domainCounts.set(d, (domainCounts.get(d) || 0) + 1);
+  }
+  const domainPart = [...domainCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([d, c]) => `${d} ${c}`).join(", ");
+  const parts = [
+    `Synthetic MSP demo totals: ${summary.totalRecords} client records (${summary.fresh} fresh, ${summary.stale} stale, ${summary.missingInfo} missing-info, ${summary.openQuestions} open questions), ${nodes.length} things, ${factCount} facts, ${edges.length} relations.`,
+    `Domains: ${domainPart}.`
+  ];
+  for (const domain of AGGREGATE_DOMAINS) {
+    if (!meaningful.includes(domain)) continue;
+    const labels = nodes.filter((n) => n?.domain === domain).map((n) => String(n.label || n.id));
+    if (labels.length) parts.push(`${domain[0].toUpperCase()}${domain.slice(1)} (${labels.length}): ${labels.slice(0, 15).join(", ")}.`);
+  }
+  return {
+    text: parts.join(" "),
+    totalRecords: summary.totalRecords,
+    fresh: summary.fresh,
+    stale: summary.stale,
+    missingInfo: summary.missingInfo,
+    openQuestions: summary.openQuestions,
+    nodeCount: nodes.length,
+    factCount,
+    relationCount: edges.length,
+    domains: Object.fromEntries(domainCounts)
+  };
+}
+
 export function askSyntheticRecords({
   graph,
   stateFile,
@@ -1624,8 +1678,16 @@ export function askSyntheticRecords({
     return `${n.label} (${n.domain || n.kind || "node"}):${factPart}${relPart}`;
   }).join(" ");
 
+  const aggregate = buildAggregateAnswer(
+    graph,
+    getSyntheticSummary({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }),
+    search.q
+  );
+
   let answer;
-  if (matches.length === 0 && nodeMatches.length === 0) {
+  if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
+    answer = aggregate.text;
+  } else if (matches.length === 0 && nodeMatches.length === 0) {
     answer = `No synthetic MSP records matched "${search.q}", and no graph node matched either. Try a client name, client ID (e.g. CL-001), a person or place in the graph, stack archetype (ARCH-08), region, or compliance framework.`;
   } else if (matches.length === 0) {
     answer = nodeAnswer;
@@ -1637,7 +1699,7 @@ export function askSyntheticRecords({
       const notePart = m.notes ? ` note: ${m.notes}` : "";
       return `${m.label} [${m.state}, ${agePart}, ${qPart}; matched: ${m.matchedFields.join(", ")}]${notePart}.`;
     });
-    answer = `${nodeAnswer ? nodeAnswer + " " : ""}${header} ${details.join(" ")}`;
+    answer = `${aggregate ? aggregate.text + " " : ""}${nodeAnswer ? nodeAnswer + " " : ""}${header} ${details.join(" ")}`;
   }
 
   return {
@@ -1654,6 +1716,7 @@ export function askSyntheticRecords({
     matchedNodeCount: nodeMatches.length,
     staleSummary,
     openQuestions,
+    aggregate,
     matches,
     nodeMatches,
     answer

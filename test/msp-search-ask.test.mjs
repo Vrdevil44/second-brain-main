@@ -169,3 +169,34 @@ test('4) ask answers from graph nodes (people/places), not only client records',
   assert.equal(rossi.matchedNodeCount, 0);
   assert.deepEqual(rossi.nodeMatches, []);
 });
+
+test('5) ask answers aggregate questions from summary counts, not a no-match', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-agg-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  const howMany = ask('how many clients are there?');
+  assert.equal(howMany.ok, true);
+  assert.equal(howMany.aggregate.totalRecords, 10);
+  assert.equal(howMany.aggregate.nodeCount, 45);
+  assert.equal(howMany.aggregate.factCount, 81);
+  assert.equal(howMany.aggregate.relationCount, 90);
+  assert.match(howMany.answer, /10 client records \(0 fresh, 10 stale/);
+  assert.doesNotMatch(howMany.answer, /No synthetic MSP records matched/);
+
+  const domains = ask('what domains exist?');
+  assert.equal(domains.aggregate.domains.people, 9);
+  assert.equal(domains.aggregate.domains.topics, 12);
+  assert.match(domains.answer, /Domains: topics 12, projects 10, people 9/);
+
+  const people = ask('show me people');
+  assert.match(people.answer, /People \(9\): Lucia Fernandez/);
+  assert.match(people.answer, /Chris Petrakis/);
+
+  // Named-entity questions never take the aggregate path.
+  assert.equal(ask('who manages Rossi?').aggregate, null);
+  assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
+  assert.equal(ask('Rossi').aggregate, null);
+});
