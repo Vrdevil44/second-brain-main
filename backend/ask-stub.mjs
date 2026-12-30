@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { planAskAction, confirmAskAction, cancelAskAction } from "./ask-actions.mjs";
 
 export const ASK_TYPES = ["person", "project", "topic", "place", "pattern", "library", "system"];
 
@@ -51,6 +52,19 @@ export async function handleAsk(params = {}) {
   const priv = scanPrivacy(question);
   if (!priv.clean) {
     return { ok: false, status: 422, refusal_reason: "privacy_refused", patterns: priv.patterns, request_id, contract_version: 1 };
+  }
+
+  // Change requests are proposed, never executed here. See ask-actions.mjs.
+  const proposed = planAskAction(question);
+  if (proposed) {
+    return {
+      ok: true, status: 200, request_id, contract_version: 1,
+      thinker: "self_state", intent: "propose_change",
+      answer: proposed.summary + " Nothing is saved until you confirm.",
+      citations: [], retrieval_debug: { hits: [], history_turns: 0 },
+      pending_action: proposed,
+      timings: { total_ms: Date.now() - started }
+    };
   }
 
   let graph = null;
@@ -105,4 +119,23 @@ export async function handleAskHttp({ rawBody = "" } = {}) {
   }
   const r = await handleAsk({ question: data.question || data.q || "" });
   return { status: r.status || 200, body: r };
+}
+
+function defaultChangelogFile() {
+  return process.env.BRAIN_SYNTHETIC_CHANGELOG_FILE || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-changelog.jsonl");
+}
+function defaultDumpsFile() {
+  return process.env.BRAIN_SYNTHETIC_DUMPS_FILE || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-dumps.jsonl");
+}
+
+export async function handleAskConfirm({ token = "", cancel = false } = {}) {
+  if (cancel) return { ok: true, status: 200, cancelled: cancelAskAction(token) };
+  return confirmAskAction(token, async ({ kind, body }) => {
+    if (kind !== "dump") return { ok: false, status: 400, error: "unsupported_action" };
+    let graph;
+    try { graph = JSON.parse(fs.readFileSync(defaultGraphPath(), "utf8")); }
+    catch { return { ok: false, status: 503, error: "synthetic_graph_unavailable" }; }
+    const { submitSyntheticDump } = await import("./msp-self-healing.mjs");
+    return submitSyntheticDump({ graph, stateFile: defaultStateFile(), changelogFile: defaultChangelogFile(), dumpsFile: defaultDumpsFile(), body });
+  });
 }

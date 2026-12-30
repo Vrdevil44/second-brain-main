@@ -7771,6 +7771,38 @@ function expandQueryVariants(q, groups) {
     $('#askbar-cites').textContent = '';
   };
 
+  // Change requests from Ask are proposals. Nothing is saved until Confirm is pressed.
+  askBar.renderPendingAction = function (pa) {
+    const host = $('#askbar-answer');
+    const old = document.getElementById('askbar-pending');
+    if (old) old.remove();
+    if (!pa || !pa.token || !host) return;
+    const box = document.createElement('div');
+    box.id = 'askbar-pending';
+    box.className = 'askbar-pending';
+    const lines = document.createElement('ul');
+    (Array.isArray(pa.changes) ? pa.changes : []).forEach((t) => { const li = document.createElement('li'); li.textContent = t; lines.appendChild(li); });
+    const status = document.createElement('div');
+    status.className = 'askbar-pending-status';
+    const mk = (label, primary) => { const b = document.createElement('button'); b.type = 'button'; b.className = primary ? 'btn btn-primary' : 'btn btn-ghost'; b.textContent = label; return b; };
+    const yes = mk('Confirm and save', true), no = mk('Cancel', false);
+    const send = async (cancel) => {
+      yes.disabled = no.disabled = true;
+      try {
+        const res = await fetch(liveApiBase() + '/api/portal-ask-confirm', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: pa.token, cancel: cancel }), credentials: 'omit', cache: 'no-store',
+        });
+        const out = await res.json().catch(() => ({}));
+        status.textContent = cancel ? 'Cancelled. Nothing was saved.' : (res.ok && out.ok ? 'Saved. ' + (out.linkedClients && out.linkedClients.length ? 'Linked to ' + out.linkedClients.join(', ') + '.' : 'No client was named, so it is filed unlinked.') : 'Not saved (' + (out.error || res.status) + ').');
+      } catch (e) { status.textContent = 'Not saved. The backend did not answer.'; }
+      yes.remove(); no.remove();
+    };
+    yes.addEventListener('click', () => send(false));
+    no.addEventListener('click', () => send(true));
+    box.appendChild(lines); box.appendChild(yes); box.appendChild(no); box.appendChild(status);
+    host.insertAdjacentElement('afterend', box);
+  };
   askBar.renderAnswer = function (body, plan) {
     askBar.openPanel();
     const hitRows = (body.retrieval_debug && Array.isArray(body.retrieval_debug.hits)) ? body.retrieval_debug.hits : [];
@@ -7779,6 +7811,7 @@ function expandQueryVariants(q, groups) {
     const timingLine = askBar.stageLine(body.timings);
     askBar.setCaption('looked at ' + hitRows.length + ' notes' + (earlier > 0 ? ' · answered with ' + earlier + ' earlier turn' + (earlier === 1 ? '' : 's') + ' in mind' : '') + (timingLine ? ' · ' + timingLine : ''), false);
     $('#askbar-answer').textContent = body.answer;
+    askBar.renderPendingAction(body.pending_action);
     $('#askbar-thinker').textContent = askBar.thinkerWords(body.thinker);
     const warnList = $('#askbar-warnings');
     warnList.textContent = '';
