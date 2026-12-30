@@ -1,0 +1,227 @@
+// Smallest living self-healing loop over the synthetic MSP dataset ONLY.
+// 1. Staleness check (flags synthetic client records past a stated freshness window with reason + age).
+// 2. Missing-info questions (exact human questions for each stale/incomplete record, no invented answers).
+// 3. Conversational update (applies an answer to a local synthetic copy only, re-runs staleness, logs before/after).
+//
+// Hard rules: synthetic data only; never loads or touches portal/knowledge-base.json or real personal data.
+import fs from "node:fs";
+import path from "node:path";
+import { scanPrivacy } from "./ask-stub.mjs";
+
+export const DEFAULT_WINDOW_DAYS = 30;
+const DAY_MS = 86400 * 1000;
+
+function todayUtcDate(now = new Date()) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+function diffDays(fromDateStr, toDateStr) {
+  const a = Date.parse(String(fromDateStr || "") + "T00:00:00Z");
+  const b = Date.parse(String(toDateStr || "") + "T00:00:00Z");
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.max(0, Math.floor((b - a) / DAY_MS));
+}
+
+function extractSyntheticClients(graph) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  return nodes
+    .filter((n) => n && typeof n.id === "string" && n.id.startsWith("client-"))
+    .map((n) => {
+      const facts = Array.isArray(n.facts) ? n.facts : [];
+      const factTexts = facts.map((f) => String(f?.text || ""));
+      const hasCompliance = factTexts.some((t) => /^Compliance obligations:/i.test(t));
+      const hasOperationalNote = factTexts.some((t) => /^Operational note:/i.test(t));
+      const isLegacyStack = factTexts.some((t) => /\bARCH-08\b/i.test(t));
+      return {
+        clientId: n.id,
+        label: n.label || n.id,
+        status: n.status || "active",
+        lastVerified: n.date || null,
+        factCount: facts.length,
+        hasCompliance,
+        hasOperationalNote,
+        isLegacyStack,
+        updates: []
+      };
+    });
+}
+
+// Loads or initializes the local synthetic working copy (never mutates portal/graph.json).
+export function loadSyntheticState({ graph, stateFile }) {
+  if (stateFile && fs.existsSync(stateFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      if (parsed && Array.isArray(parsed.records)) return parsed;
+    } catch (e) { /* re-seed below if corrupt */ }
+  }
+  const seeded = {
+    version: 1,
+    source: "synthetic-msp-copy",
+    seededAt: new Date().toISOString(),
+    records: extractSyntheticClients(graph)
+  };
+  if (stateFile) {
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify(seeded, null, 2) + "\n", "utf8");
+  }
+  return seeded;
+}
+
+export function evaluateRecordStaleness(record, { windowDays = DEFAULT_WINDOW_DAYS, asOf = todayUtcDate() } = {}) {
+  const ageDays = diffDays(record.lastVerified, asOf);
+  const reasons = [];
+
+  if (ageDays === null) {
+    reasons.push("missing_verified_date");
+  } else if (ageDays > windowDays) {
+    reasons.push(`stale_past_${windowDays}d_window`);
+  }
+
+  if (!record.hasCompliance && !record.complianceReviewed) {
+    reasons.push("missing_compliance_confirmation");
+  }
+
+  if (record.isLegacyStack && !record.migrationPlanConfirmed) {
+    reasons.push("legacy_arch08_migration_unconfirmed");
+  }
+
+  const flagged = reasons.length > 0;
+  return {
+    clientId: record.clientId,
+    label: record.label,
+    status: flagged ? (ageDays === null || ageDays > windowDays ? "stale" : "incomplete") : "fresh",
+    flagged,
+    ageDays,
+    lastVerified: record.lastVerified,
+    windowDays,
+    asOf,
+    reasons,
+    updatesCount: Array.isArray(record.updates) ? record.updates.length : 0
+  };
+}
+
+export function runStalenessCheck({ graph, stateFile, windowDays = DEFAULT_WINDOW_DAYS, asOf = todayUtcDate() }) {
+  const state = loadSyntheticState({ graph, stateFile });
+  const results = state.records.map((r) => evaluateRecordStaleness(r, { windowDays, asOf }));
+  const flagged = results.filter((r) => r.flagged);
+  return {
+    source: "synthetic-msp-copy",
+    windowDays,
+    asOf,
+    totalRecords: results.length,
+    flaggedCount: flagged.length,
+    freshCount: results.length - flagged.length,
+    records: results
+  };
+}
+
+export function generateMissingInfoQuestions({ graph, stateFile, windowDays = DEFAULT_WINDOW_DAYS, asOf = todayUtcDate() }) {
+  const report = runStalenessCheck({ graph, stateFile, windowDays, asOf });
+  const questions = [];
+
+  for (const r of report.records) {
+    if (!r.flagged) continue;
+    const prompts = [];
+    for (const reason of r.reasons) {
+      if (reason === "missing_verified_date") {
+        prompts.push("No verification date is recorded. When was this client's documentation last verified, and is it still current?");
+      } else if (reason.startsWith("stale_past_")) {
+        prompts.push(`Last verified ${r.ageDays} days ago (${r.lastVerified}), past the ${r.windowDays}-day freshness window. Please confirm current user/device counts, stack status, and any operational changes.`);
+      } else if (reason === "missing_compliance_confirmation") {
+        prompts.push("No compliance flags are recorded. Confirm whether this client has any regulatory or cyber-insurance obligations, or confirm none apply.");
+      } else if (reason === "legacy_arch08_migration_unconfirmed") {
+        prompts.push("Client is on legacy archetype ARCH-08. What is the target migration window to move off ARCH-08?");
+      }
+    }
+    questions.push({
+      questionId: `Q-${r.clientId}`,
+      clientId: r.clientId,
+      label: r.label,
+      status: r.status,
+      ageDays: r.ageDays,
+      reasons: r.reasons,
+      question: `${r.label}: ${prompts.join(" ")}`
+    });
+  }
+
+  return {
+    source: "synthetic-msp-copy",
+    windowDays,
+    asOf,
+    questionCount: questions.length,
+    questions
+  };
+}
+
+export function applyConversationalUpdate({
+  graph,
+  stateFile,
+  changelogFile,
+  clientId,
+  answer,
+  questionId = null,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const cid = String(clientId || "").trim();
+  const ans = String(answer || "").trim();
+  if (!cid) return { ok: false, status: 400, error: "clientId is required" };
+  if (!ans || ans.length > 2000) return { ok: false, status: 400, error: "answer must be 1..2000 characters" };
+
+  const priv = scanPrivacy(ans);
+  if (!priv.clean) {
+    return { ok: false, status: 422, error: "privacy_refused", patterns: priv.patterns };
+  }
+
+  const state = loadSyntheticState({ graph, stateFile });
+  const rec = state.records.find((r) => r.clientId.toLowerCase() === cid.toLowerCase());
+  if (!rec) return { ok: false, status: 404, error: `synthetic client not found: ${cid}` };
+
+  const before = evaluateRecordStaleness(rec, { windowDays, asOf });
+
+  // Apply the human-supplied answer to the local synthetic copy only.
+  rec.lastVerified = asOf;
+  rec.complianceReviewed = true;
+  if (rec.isLegacyStack) rec.migrationPlanConfirmed = true;
+  if (!Array.isArray(rec.updates)) rec.updates = [];
+  const updateEntry = {
+    at: new Date().toISOString(),
+    asOf,
+    questionId: questionId || `Q-${rec.clientId}`,
+    answer: ans
+  };
+  rec.updates.push(updateEntry);
+  rec.factCount = (rec.factCount || 0) + 1;
+
+  if (stateFile) {
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + "\n", "utf8");
+  }
+
+  const after = evaluateRecordStaleness(rec, { windowDays, asOf });
+  const logEntry = {
+    at: updateEntry.at,
+    source: "synthetic-msp-copy",
+    clientId: rec.clientId,
+    questionId: updateEntry.questionId,
+    answer: ans,
+    before: { status: before.status, flagged: before.flagged, ageDays: before.ageDays, reasons: before.reasons },
+    after: { status: after.status, flagged: after.flagged, ageDays: after.ageDays, reasons: after.reasons }
+  };
+
+  if (changelogFile) {
+    fs.mkdirSync(path.dirname(changelogFile), { recursive: true });
+    fs.appendFileSync(changelogFile, JSON.stringify(logEntry) + "\n", "utf8");
+  }
+
+  const remaining = generateMissingInfoQuestions({ graph, stateFile, windowDays, asOf });
+  return {
+    ok: true,
+    status: 200,
+    clientId: rec.clientId,
+    before,
+    after,
+    remainingQuestions: remaining.questionCount,
+    logEntry
+  };
+}
