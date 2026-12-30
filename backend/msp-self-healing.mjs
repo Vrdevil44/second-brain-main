@@ -1651,7 +1651,11 @@ const AGGREGATE_VOCAB = new Set([
   // of the vocabulary into token noise, or the ratio ask got a
   // per-client average with the wrong denominator.
   "handle", "handles", "handling", "workload", "workloads",
-  "ratio", "ratios", "highest", "lowest"
+  "ratio", "ratios", "highest", "lowest",
+  // Stack-distribution asks ("how many clients use each stack
+  // pattern?", "clients per pattern"): without pattern/use the ask
+  // fell out of the vocabulary into a single decision-record card.
+  "pattern", "patterns", "use", "uses", "using", "run", "runs"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1886,7 +1890,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     (meaningful.some((t) => ["manager", "managers", "manages", "managed"].includes(t)) ||
       (meaningful.includes("tech") &&
         meaningful.some((t) => ["lead", "leads"].includes(t))));
-  const wantsManagerRanking = !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
+  // Both-roles asks ("which person is both a manager and a tech
+  // lead?") want the role-set intersection; before, the manager
+  // list answered and the intersection was never stated.
+  const wantsBothRoles = meaningful.includes("both") &&
+    meaningful.some((t) => ["manager", "managers"].includes(t)) &&
+    meaningful.includes("tech") &&
+    meaningful.some((t) => ["lead", "leads"].includes(t));
+  // Role-count asks ("how many managers are there?") want the
+  // distinct-holder count, not the most-clients headline "many"
+  // used to trigger.
+  const wantsManagerCount = meaningful.includes("many") &&
+    meaningful.some((t) => ["manager", "managers"].includes(t)) &&
+    !meaningful.some((t) => ["most", "fewest", "least", "per", "each",
+      "top", "workload", "workloads"].includes(t));
+  const wantsManagerRanking = !wantsBothRoles && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top",
       "handle", "handles", "handling", "workload", "workloads"].includes(t))));
@@ -1911,12 +1929,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "list managers" / "show managers" want the managers themselves with
   // their clients; token search trailed a stray record match instead.
   const wantsManagerList =
-    !wantsManagerRanking && !wantsRoleFootprintRanking &&
+    !wantsBothRoles && !wantsManagerRanking && !wantsRoleFootprintRanking &&
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
-    !meaningful.some((t) => ["clients", "client", "records", "record",
+    (wantsManagerCount || !meaningful.some((t) => ["clients", "client", "records", "record",
       "fresh", "stale", "missing", "questions", "question", "attention",
       "oldest", "newest", "changed", "changes", "change", "update",
-      "updates"].includes(t));
+      "updates"].includes(t)));
   // "list relations" / "what relation types exist?" want the relation
   // types with counts; the totals line alone never named them.
   const wantsRelationTypes =
@@ -1965,7 +1983,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // a stray systems node never named them. Coverage asks ("no tech
   // lead") stay on the roleCoverage path above.
   const wantsTechLeadList =
-    !wantsRoleFootprintRanking &&
+    !wantsBothRoles && !wantsRoleFootprintRanking &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t)) &&
     !roleCoverage.length && !wantsSharedTechLead &&
@@ -2125,6 +2143,30 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push("No TECH_LEAD relations in the graph, so no tech leads are recorded.");
     }
   }
+  if (wantsBothRoles) {
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const holdersOf = (type) => {
+      const byHolder = new Map();
+      for (const e of edges) {
+        if (e?.type !== type) continue;
+        const holder = labelById.get(e.target) || String(e.target);
+        if (!byHolder.has(holder)) byHolder.set(holder, []);
+        byHolder.get(holder).push(labelById.get(e.source) || String(e.source));
+      }
+      return [...byHolder.entries()]
+        .map(([holder, clients]) => ({ holder, count: clients.length, clients: clients.sort() }))
+        .sort((a, b) => (b.count - a.count) || a.holder.localeCompare(b.holder));
+    };
+    const managers = holdersOf("MANAGED_BY");
+    const techLeads = holdersOf("TECH_LEAD");
+    const leadNames = new Set(techLeads.map((r) => r.holder));
+    const both = managers.filter((r) => leadNames.has(r.holder));
+    const peopleTotal = new Set([...managers, ...techLeads].map((r) => r.holder)).size;
+    const fmt = (rows) => rows.map((r) => `${r.holder} ${r.count} (${r.clients.join(", ")})`).join("; ");
+    parts.push(both.length
+      ? `Both manager and tech lead (${both.length} of ${peopleTotal} people): ${both.map((r) => r.holder).join(", ")}. Managers (${managers.length}): ${fmt(managers)}. Tech leads (${techLeads.length}): ${fmt(techLeads)}.`
+      : `Both manager and tech lead: nobody (0 of ${peopleTotal} people). No person holds both roles. Managers (${managers.length}): ${fmt(managers)}. Tech leads (${techLeads.length}): ${fmt(techLeads)}.`);
+  }
   let clientSizeRanking = null;
   if (wantsClientSizeRanking && evaluatedRecords.length) {
     const nodeById = new Map(nodes.map((n) => [n.id, n]));
@@ -2190,7 +2232,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const EDGE_GROUPS = [
     { words: ["locations", "location", "cities", "city", "regions", "region"], type: "LOCATED_IN", label: "Locations", noun: "location" },
     { words: ["industries", "industry"], type: "IN_INDUSTRY", label: "Industries", noun: "industry" },
-    { words: ["stacks", "stack", "archetypes", "archetype", "standards", "standard"], type: "RUNS_STACK", label: "Stacks", noun: "stack archetype" },
+    { words: ["stacks", "stack", "archetypes", "archetype", "standards", "standard", "pattern", "patterns"], type: "RUNS_STACK", label: "Stacks", noun: "stack archetype" },
     { words: ["compliance", "frameworks", "framework"], type: "SUBJECT_TO", label: "Compliance frameworks", noun: "compliance framework" }
   ];
   const wantsEdgeGroups = EDGE_GROUPS.filter((g) =>
@@ -2379,7 +2421,32 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const wantsRatio = ratioPair !== null &&
         !meaningful.some((t) => ["manager", "managers", "manages", "managed",
           "tech", "lead", "leads"].includes(t));
-      if (wantsRatio) {
+      // Metric-vs-metric asks ("which clients have more devices
+      // than users?", Hinglish "devices users se zyada wale
+      // clients") compare the two footprint counts per client;
+      // before, the raw device ranking answered instead.
+      const metricCompare = rawQ.match(/\b(more|fewer|less)\s+(devices?|users?)\s+than\s+(devices?|users?)\b/)
+        || rawQ.match(/\b(devices?|users?)\s+(devices?|users?)\s+se\s+(zyada|jyada|kam)\b/);
+      const comparePair = metricCompare && !wantsRoleFootprintRanking
+        ? (metricCompare[1] === "more" || metricCompare[1] === "fewer" || metricCompare[1] === "less"
+          ? { dir: metricCompare[1] === "more" ? "more" : "fewer",
+              left: metricCompare[2].startsWith("device") ? "devices" : "users",
+              right: metricCompare[3].startsWith("device") ? "devices" : "users" }
+          : { dir: metricCompare[3] === "kam" ? "fewer" : "more",
+              left: metricCompare[1].startsWith("device") ? "devices" : "users",
+              right: metricCompare[2].startsWith("device") ? "devices" : "users" })
+        : null;
+      if (comparePair && comparePair.left !== comparePair.right) {
+        const rows = clientFootprintRanking
+          .filter((r) => r.users !== null && r.devices !== null)
+          .filter((r) => comparePair.dir === "more"
+            ? r[comparePair.left] > r[comparePair.right]
+            : r[comparePair.left] < r[comparePair.right])
+          .sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
+        parts.push(rows.length
+          ? `Clients with ${comparePair.dir} ${comparePair.left} than ${comparePair.right} (${rows.length} of ${clientCount}): ${rows.map((r) => `${r.label} ${r.devices} devices, ${r.users} users`).join("; ")}.`
+          : `Clients with ${comparePair.dir} ${comparePair.left} than ${comparePair.right} (0 of ${clientCount}): none.`);
+      } else if (wantsRatio) {
         const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
         const rows = clientFootprintRanking
           .filter((r) => r.users !== null && r.devices !== null && r[ratioPair.den] > 0)
@@ -2477,7 +2544,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
   }
   let stateDifference = null;
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -4477,6 +4544,12 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // in that state, ahead of the count it came from.
   const countPart = state && wantsPercentageAsk(tokens)
     ? `${sharePercent(labels.length, totalForTargets)}, ${labels.length} of ${totalForTargets}`
+    : !state && !footprintMetrics.length && wantsPercentageAsk(tokens)
+      && !heldExcluded.length && !exceptPart
+      // Plain target share ("what percentage of clients are in
+      // Seattle?"): share of the whole roster, stated up front;
+      // before, only the count and list answered.
+      ? `${sharePercent(labels.length, allClientIds.length)}, ${labels.length} of ${allClientIds.length}`
     : state || heldExcluded.length || exceptPart
       ? `${labels.length} of ${state ? totalForTargets : targetCount}`
       : `${labels.length}`;
