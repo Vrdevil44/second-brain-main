@@ -115,11 +115,13 @@
     const { document: d } = await api('/documents/' + encodeURIComponent(view.docId)); const revs = (await api('/documents/' + encodeURIComponent(view.docId) + '/revisions')).revisions || [];
     const title = el('input', { type: 'text', value: d.title }); const bodyEl = el('textarea', { rows: '12' }); bodyEl.value = d.body; const reason = el('input', { type: 'text', placeholder: 'Why this change (kept in the revision)' });
     const save = (extra) => async () => { try { await api('/documents/' + encodeURIComponent(d.docId), { method: 'PATCH', body: { title: title.value, body: bodyEl.value, reason: reason.value || undefined, ...extra } }); msg = { text: extra ? 'Marked ' + extra.status + '.' : 'Saved as a new revision.' }; render(); } catch (e) { fail(e); } };
+    let im = ''; try { im = (await api('/orgs/' + encodeURIComponent(d.orgId || view.orgId))).organization.identityModel || ''; } catch (e) { im = ''; }
+    const fillGuide = () => { bodyEl.value = window.DOC_PACK.skeleton(d, im); reason.value = 'Loaded guide structure (' + (im || 'general') + ' setup)'; };
     const rv = [...revs].reverse().map((r) => el('div', { class: 'dx-rev' }, el('div', {}, 'v' + (r.version ?? r.rev ?? '?') + ' · ', el('small', { text: (r.at || r.createdAt || '') + (r.reason ? ' · ' + r.reason : '') })), el('div', { class: 'dx-diff', text: (r.title || '') + (r.body ? ' — ' + String(r.body).slice(0, 90) : '') })));
     return el('div', {}, el('div', { class: 'dx-crumbs' }, el('a', { onclick: () => go({ orgId: null, docId: null }), text: 'Organizations' }), ' / ', el('a', { onclick: back('docId'), text: 'Documents' }), ' / ' + d.title),
-      el('div', { class: 'dx-asset' }, el('div', { class: 'dx-card' }, el('h2', {}, d.title), el('div', {}, stPill(d.status), pill('', d.level), pill('', d.domain), pill('', 'v' + d.version), d.contentSource && d.contentSource.includes('placeholder') && d.version <= 1 ? pill('missing', 'placeholder: guide content not supplied yet') : null),
+      el('div', { class: 'dx-asset' }, el('div', { class: 'dx-card' }, el('h2', {}, d.title), el('div', {}, stPill(d.status), pill('', d.level), pill('', d.domain), pill('', 'v' + d.version), d.contentSource && d.contentSource.includes('placeholder') && d.version <= 1 ? pill('missing', 'placeholder: press Load guide structure') : null),
         el('div', { class: 'dx-form' }, el('label', { class: 'wide' }, 'Title', title), el('label', { class: 'wide' }, 'Body (markdown)', bodyEl), el('label', { class: 'wide' }, 'Reason', reason)),
-        el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save revision' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'reviewed' }), text: 'Mark reviewed' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('docId'), text: 'Back' }))),
+        el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn', onclick: fillGuide, text: 'Load guide structure' }), el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save revision' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'reviewed' }), text: 'Mark reviewed' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('docId'), text: 'Back' }))),
         el('div', { class: 'dx-card' }, el('h2', { text: 'Revision history' }), ...(rv.length ? rv : [el('span', { class: 'dx-muted', text: 'No revisions.' })]))));
   }
   async function renderPw() {
@@ -140,9 +142,10 @@
       el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('cfgId'), text: 'Back' })));
   }
   async function renderTemplates() {
-    const t = await api('/templates');
-    return el('div', {}, t.standardContentStatus ? el('div', { class: 'dx-note', text: 'Standard content status: ' + t.standardContentStatus + '. These are structural templates; the real MSP guide text has not been supplied and is not invented.' }) : null,
-      ...t.templates.map((x) => el('div', { class: 'dx-card' }, el('h2', { text: x.title }), el('div', {}, pill('', x.level), pill('', x.domain), ...(x.conditions || []).map((c) => pill('', c))), el('p', { class: 'dx-muted', text: 'Sections: ' + (x.sections || []).map((s) => s.title || s).join(', ') }))));
+    const pack = window.DOC_PACK.categories;
+    return el('div', {}, el('div', { class: 'dx-note', text: 'Guide pack: ' + pack.length + ' categories in our own wording, synthetic examples only, no real secrets. Not every company needs every section: a guide drops the parts that do not fit the client (for example cloud only clients skip the on premises steps). The editor is free text, so add or remove anything.' }),
+      ...pack.map((c) => el('div', { class: 'dx-card' }, el('h2', { text: c.name }),
+        ...c.guides.map((g) => el('div', { class: 'dx-inner' }, el('strong', { text: g.title }), el('p', { class: 'dx-muted', text: g.sections.filter((x) => x.h !== 'Header').map((x) => x.h + (x.when ? ' (' + x.when.join('/') + ')' : '')).join(' · ') }))))));
   }
 
   document.getElementById('dx-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go({ tab: b.dataset.tab, orgId: null, docId: null, pwId: null, cfgId: null }); });

@@ -21,8 +21,8 @@ test('docs page never stores or shows a secret and says so', () => {
 
 test('docs page is honest when the backend is down and about placeholder guides', () => {
   assert.match(js, /The backend is not answering/);
-  assert.match(js, /has not been supplied and is not invented/);
-  assert.match(js, /placeholder: guide content not supplied yet/);
+  assert.match(js, /in our own wording, synthetic examples only/);
+  assert.match(js, /placeholder: press Load guide structure/);
 });
 
 test('the old static fixture is gone', () => {
