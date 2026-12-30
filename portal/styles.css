@@ -2397,7 +2397,7 @@ a.dr-row:hover { background: rgba(154, 134, 255, .14); }
 /* ---------- Atmosphere shell around the core (2026-12-30) ----------
    A hollow glass sphere: transparent inside, a fine rim, light catching it at one angle, thin orbits with small moons. */
 .universe { background: transparent !important; }
-#nebula { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 1.4s ease; --r: 330px; }
+#nebula { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 1.4s ease; --r: 330px; }
 #nebula.on { opacity: 1; }
 .n-l { position: absolute; border-radius: 50%; width: calc(var(--r) * 2); height: calc(var(--r) * 2); left: calc(var(--r) * -1); top: calc(var(--r) * -1); }
 /* fresnel: faint tint only hugging the inside of the rim, centre stays empty */
@@ -2425,7 +2425,10 @@ body:has(#node-panel:not([hidden])) #vitals-strip { top: 8px !important; opacity
 body.view-2d .u-legend { max-width: min(560px, calc(100vw - 460px)); }
 
 /* HUD numbers on the orbits: small caps, hairline, quiet */
-.n-hud { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; font: 500 10px/1.2 var(--font); letter-spacing: .12em; color: rgba(205, 210, 240, .62); text-shadow: 0 0 8px rgba(7, 8, 13, .9); will-change: transform; margin: -14px 0 0 -30px; }
+.n-hud { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; white-space: nowrap; font: 500 10px/1.2 var(--font); letter-spacing: .12em; color: rgba(205, 210, 240, .7); text-shadow: 0 0 8px rgba(7, 8, 13, .95); will-change: transform, opacity; margin: -18px 0 0 -34px; min-width: 68px; padding: 6px 10px; border: 0; background: radial-gradient(closest-side, rgba(7, 8, 13, .55), transparent); cursor: grab; touch-action: none; opacity: 0; pointer-events: none; }
+.n-hud:active { cursor: grabbing; }
+.n-hud:focus-visible { outline: 2px solid #b9a8ff; outline-offset: 2px; border-radius: 10px; }
+.n-hud[data-empty="1"] { display: none; }
 .n-hud b { font-weight: 600; font-size: 15px; letter-spacing: .02em; color: rgba(235, 238, 255, .88); font-variant-numeric: tabular-nums; }
 .n-hud i { font-style: normal; }
 /* the counts now live on the orbits: slim the status card to its two chips */

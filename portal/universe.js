@@ -3267,6 +3267,14 @@ function matchScore(text, query) {
     getPanelRows,
     markFresh,
     eventPacket: (edge) => fireEventPacket(edge),
+    // Number tags that ride on the orbit arcs: screen position and how much they face the viewer (0 hidden behind the halo, 1 fully in front).
+    ringTags: () => {
+      try {
+        const A = S && S.atm; if (!A || !A.tags || !S.graph) return null; const rect = S.graph.renderer().domElement.getBoundingClientRect();
+        return A.tags.map((T) => { const p = S.graph.graph2ScreenCoords(T.w.x, T.w.y, T.w.z); return { key: T.key, x: rect.left + p.x, y: rect.top + p.y, front: T.front }; });
+      } catch { return null; }
+    },
+    spinRing: (key, dAngle, end) => { const A = S && S.atm; if (!A || !A.tags) return; const T = A.tags.find((t) => t.key === key); if (!T) return; if (end) { T.drag = false; return; } T.drag = true; T.off += dAngle; T.vel = dAngle * 8; },
     // Screen position of the atmosphere group (graph centre of mass), so HUD tags (Things, Relations, Facts) move with it.
     coreScreen: () => {
       try {
@@ -4092,6 +4100,7 @@ function matchScore(text, query) {
       let sx = 0, sy = 0, sz = 0, cnt = 0;
       for (const n of nodes) { if (n.x == null) continue; sx += n.x; sy += n.y; sz += (n.z || 0); cnt++; }
       if (cnt > 0) { A.cxt = sx / cnt; A.cyt = sy / cnt; A.czt = sz / cnt; }
+      const coreN = nodes.find((n) => n.id === 'core'); if (coreN && coreN.x != null) { A.cxt = coreN.x; A.cyt = coreN.y; A.czt = coreN.z || 0; } // the halo is the centre of everything drawn here
       const ds = [];
       for (const n of nodes) { if (n.x == null) continue; ds.push(Math.hypot(n.x - A.cxt, n.y - A.cyt, (n.z || 0) - A.czt)); }
       ds.sort((a, b) => a - b);
@@ -4115,16 +4124,25 @@ function matchScore(text, query) {
     const R = A.R * camScale;
     A.front.position.set(A.cx, A.cy, A.cz); A.back.position.set(A.cx, A.cy, A.cz); A.nebula.position.set(A.cx, A.cy, A.cz);
     A.front.scale.setScalar(R); A.back.scale.setScalar(R); A.nebula.scale.setScalar(R * 0.78);
-    // Quiet orbit rings centred on (A.cx, A.cy, A.cz)
+    // Partial orbit arcs: each arc exists only where its number sits, fades out toward both ends, and moves slowly with its tag.
+    // Tags: [key, plane, start angle]. Plane = [radius factor, tilt, spin of the plane]. All centred on the halo.
     const P = A.pos, C = A.col; let v = 0;
     const seg = (x1, y1, z1, x2, y2, z2, r, g, b) => { if (v + 2 > 400) return; let i = v * 3; P[i] = x1; P[i + 1] = y1; P[i + 2] = z1; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; i = v * 3; P[i] = x2; P[i + 1] = y2; P[i + 2] = z2; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; };
-    for (const [rad, tl, rot, cr, cg, cb] of [[1.38, 0.42, 0, 0.11, 0.13, 0.26], [1.22, -0.34, 1.2, 0.09, 0.14, 0.22]]) {
-      const cs = Math.cos(rot), sn = Math.sin(rot); let px = null;
-      for (let k = 0; k <= 72; k++) {
-        const a = (k / 72) * Math.PI * 2; const ex = Math.cos(a) * R * rad, ey = Math.sin(a) * R * rad;
-        const X = A.cx + ex * cs - ey * Math.sin(tl) * sn, Y = A.cy + ex * sn + ey * Math.sin(tl) * cs, Z = A.cz + ey * Math.cos(tl);
-        if (px) seg(px[0], px[1], px[2], X, Y, Z, cr, cg, cb); px = [X, Y, Z];
+    if (!A.tags) A.tags = [['things', 0, 0.3], ['relations', 0, 0.3 + Math.PI], ['facts', 1, 1.9], ['asks', 1, 1.9 + Math.PI]].map(([key, plane, a0]) => ({ key, plane, a: a0, off: 0, vel: 0, drag: false, w: { x: 0, y: 0, z: 0 }, front: 1 }));
+    const PLANES = [[1.12, 0.42, 0.0, 0.34, 0.42, 0.85], [1.04, -0.34, 1.2, 0.30, 0.44, 0.78]];
+    let camP = null; try { camP = S.graph.camera().position; } catch { /* no camera yet */ }
+    for (const T of A.tags) {
+      if (!T.drag) { T.off += T.vel * dt; T.vel *= Math.pow(0.12, dt); } // released spin glides to a stop
+      T.a += (0.045 * dt) + 0; // slow base motion, about two and a half minutes per revolution
+      const [rad, tl, rot, cr, cg, cb] = PLANES[T.plane]; const cs = Math.cos(rot), sn = Math.sin(rot), stl = Math.sin(tl), ctl = Math.cos(tl);
+      const at = (ang) => { const ex = Math.cos(ang) * R * rad, ey = Math.sin(ang) * R * rad; return [A.cx + ex * cs - ey * stl * sn, A.cy + ex * sn + ey * stl * cs, A.cz + ey * ctl]; };
+      const mid = T.a + T.off; const SPAN = 0.62, N = 22; let pp = null;
+      for (let k = 0; k <= N; k++) {
+        const u = (k / N) * 2 - 1; const q = at(mid + u * SPAN); const env = Math.pow(Math.max(0, Math.cos(u * Math.PI / 2)), 1.4);
+        if (pp) { const e2 = (pp[3] + env) / 2; seg(pp[0], pp[1], pp[2], q[0], q[1], q[2], cr * e2 * T.front, cg * e2 * T.front, cb * e2 * T.front); } pp = [q[0], q[1], q[2], env];
       }
+      const m = at(mid); T.w.x = m[0]; T.w.y = m[1]; T.w.z = m[2];
+      if (camP) { const vx = camP.x - A.cx, vy = camP.y - A.cy, vz = camP.z - A.cz, ux = m[0] - A.cx, uy = m[1] - A.cy, uz = m[2] - A.cz; const d = (vx * ux + vy * uy + vz * uz) / ((Math.hypot(vx, vy, vz) * Math.hypot(ux, uy, uz)) || 1); const tgt = Math.max(0, Math.min(1, 0.5 + d * 1.6)); T.front += (tgt - T.front) * Math.min(1, dt * 5); } // fades smoothly as the arc turns behind the halo
     }
     A.geo.setDrawRange(0, v); A.posA.needsUpdate = true; A.colA.needsUpdate = true;
   }
