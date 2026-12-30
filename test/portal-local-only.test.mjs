@@ -205,3 +205,9 @@ test('Ask submit clears the live search dropdown, no stale "No matches" over the
   assert.notEqual(clearAt, -1, 'localAsk clears/hides #onebar-results on submit');
   assert.ok(clearAt < body.indexOf('await mspGet'), 'dropdown cleared at submit, before the answer fetch');
 });
+
+test('portal shows a live/fallback needs-you line and a proof line under Ask answers', () => {
+  assert.match(app, /async function refreshNeedsYou\(\)/);
+  assert.match(app, /FALLBACK · backend offline/);
+  assert.match(app, /Proof: answered by the local/);
+});

@@ -2852,7 +2852,7 @@ function expandQueryVariants(q, groups) {
       let line;
       try { const s = await mspGet('/api/msp/summary'); line = 'Synced: ' + s.totalRecords + ' records, ' + s.fresh + ' fresh, ' + s.stale + ' stale, ' + s.missingInfo + ' missing info'; }
       catch { line = 'Backend offline. Showing the baked synthetic graph.'; }
-      await loadGraph();
+      await loadGraph(); void refreshNeedsYou();
       toast(line);
     } catch { toast('Sync failed. Try again.', 'err'); }
     finally { btn.disabled = false; label.textContent = orig; }
@@ -2884,6 +2884,13 @@ function expandQueryVariants(q, groups) {
     try {
       const r = await mspGet('/api/msp/ask?q=' + encodeURIComponent(q.slice(0, 200)) + '&limit=5');
       ans.textContent = r.answer || 'No match.';
+      // Proof line (trust): who answered, what it read, as of when. Same format every time.
+      const th = $('#askbar-thinker');
+      if (th) {
+        const tot = Math.max(Number(r.totalMatches || 0) + Number(r.totalNodeMatches || 0), Number((r.staleSummary && r.staleSummary.total) || 0), (Array.isArray(r.matches) ? r.matches.length : 0));
+        th.textContent = 'Proof: answered by the local ' + (r.mode === 'deterministic-no-llm' ? 'rules engine (no AI model)' : String(r.mode || 'backend')) + ' · checked ' + tot + ' record' + (tot === 1 ? '' : 's') + ' · source ' + String(r.source || 'synthetic') + ' · as of ' + String(r.asOf || 'today');
+        th.hidden = false;
+      }
       $('#askbar-cites').replaceChildren(...[...(Array.isArray(r.nodeMatches) ? r.nodeMatches : []), ...(Array.isArray(r.matches) ? r.matches : [])].map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || m.id || ''); return li; }));
     } catch { ans.textContent = 'The local backend is offline. Ask needs it.'; }
   }
@@ -9627,6 +9634,24 @@ function expandQueryVariants(q, groups) {
   resize();
   updateCounter();
   refreshTokenDot();
+  // "Needs you" line under the brand card: live counts from the backend summary, with the mode word and what it means.
+  async function refreshNeedsYou() {
+    const sub = $('#vitals-strip'); if (!sub) return;
+    let el = $('#needs-you');
+    if (!el) { el = document.createElement('button'); el.type = 'button'; el.id = 'needs-you'; el.className = 'needs-you'; sub.insertBefore(el, sub.firstChild); el.addEventListener('click', () => { const i = $('#askbar-input'); if (!i) return; i.value = 'Which clients are stale?'; void localAsk(); }); }
+    try {
+      const s = await mspGet('/api/msp/summary');
+      const need = Number(s.stale || 0) + Number(s.missingInfo || 0);
+      el.textContent = need ? need + ' need you (' + s.stale + ' stale, ' + s.missingInfo + ' missing) · LIVE' : 'All clear · LIVE';
+      el.title = 'LIVE: Ask, Sync and answers work against the local backend. Click to list the stale clients. As of ' + s.asOf + '.';
+      el.dataset.mode = 'live';
+    } catch {
+      el.textContent = 'FALLBACK · backend offline';
+      el.title = 'FALLBACK: showing the baked synthetic graph. Ask and Sync are paused until the backend is back.';
+      el.dataset.mode = 'fallback';
+    }
+  }
+  refreshNeedsYou(); setInterval(refreshNeedsYou, 30000);
   loadGraph();
   loadAliases();
   loadUpdatesLog();
