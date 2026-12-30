@@ -1,0 +1,100 @@
+import { REGIONS } from './SyntheticSource';
+import type { Answered, Ask, BrainState, Fact, FactState } from './types';
+
+/**
+ * Typed view of the synthetic MSP backend (docs/msp-api-contract.md): GET /api/msp/graph,
+ * GET /api/msp/questions, POST /api/msp/answer on a loopback address. Synthetic data only.
+ * Everything arriving from the network is checked here before the UI sees it.
+ */
+export type MspState = 'fresh' | 'stale' | 'missing-info';
+export interface MspSummary { source: string; windowDays: number; asOf: string; totalRecords: number; fresh: number; stale: number; missingInfo: number; openQuestions: number }
+export interface MspNode { id: string; label: string; isClientRecord: boolean; state: MspState; hasMissingInfo: boolean; ageDays: number | null; lastVerified: string | null; reasons: string[]; openQuestionId: string | null }
+export interface MspGraph { summary: MspSummary; nodes: MspNode[] }
+export interface MspQuestion { questionId: string; clientId: string; question: string }
+export interface MspAnswerSide { status: string; ageDays: number | null; lastVerified: string | null; reasons: string[] }
+export interface MspAnswer { clientId: string; before: MspAnswerSide; after: MspAnswerSide; remainingQuestions: number }
+
+/** The backend could not be reached, timed out, or sent something that is not the contract. */
+export class MspDown extends Error { constructor(why: string) { super(why); this.name = 'MspDown'; } }
+/** The backend answered, but refused this request. The message is short and safe to show. */
+export class MspRefused extends Error { constructor(message: string) { super(message); this.name = 'MspRefused'; } }
+
+type Json = Record<string, unknown>;
+const isObj = (x: unknown): x is Json => typeof x === 'object' && x !== null && !Array.isArray(x);
+const str = (x: unknown, why: string): string => { if (typeof x !== 'string') throw new MspDown(why); return x; };
+const num = (x: unknown, why: string): number => { if (typeof x !== 'number' || !Number.isFinite(x)) throw new MspDown(why); return x; };
+const numOrNull = (x: unknown, why: string): number | null => (x === null || x === undefined ? null : num(x, why));
+const strOrNull = (x: unknown): string | null => (typeof x === 'string' ? x : null);
+const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : []);
+
+export function parseGraph(raw: unknown): MspGraph {
+  if (!isObj(raw) || raw['ok'] !== true || !isObj(raw['summary']) || !Array.isArray(raw['nodes'])) throw new MspDown('graph shape');
+  const s = raw['summary'];
+  const summary: MspSummary = {
+    source: str(s['source'], 'summary.source'), windowDays: num(s['windowDays'], 'summary.windowDays'), asOf: str(s['asOf'], 'summary.asOf'),
+    totalRecords: num(s['totalRecords'], 'summary.totalRecords'), fresh: num(s['fresh'], 'summary.fresh'), stale: num(s['stale'], 'summary.stale'),
+    missingInfo: num(s['missingInfo'], 'summary.missingInfo'), openQuestions: num(s['openQuestions'], 'summary.openQuestions'),
+  };
+  const nodes: MspNode[] = [];
+  for (const n of raw['nodes']) {
+    if (!isObj(n) || n['isClientRecord'] !== true) continue; // only client records carry freshness
+    const state = n['state'];
+    if (state !== 'fresh' && state !== 'stale' && state !== 'missing-info') throw new MspDown('node.state');
+    nodes.push({
+      id: str(n['id'], 'node.id'), label: str(n['label'], 'node.label'), isClientRecord: true, state,
+      hasMissingInfo: n['hasMissingInfo'] === true, ageDays: numOrNull(n['ageDays'], 'node.ageDays'), lastVerified: strOrNull(n['lastVerified']),
+      reasons: strings(n['reasons']), openQuestionId: strOrNull(n['openQuestionId']),
+    });
+  }
+  return { summary, nodes };
+}
+
+export function parseQuestions(raw: unknown): MspQuestion[] {
+  if (!isObj(raw) || !Array.isArray(raw['questions'])) throw new MspDown('questions shape');
+  return raw['questions'].map((q) => {
+    if (!isObj(q)) throw new MspDown('question');
+    return { questionId: str(q['questionId'], 'question.id'), clientId: str(q['clientId'], 'question.client'), question: str(q['question'], 'question.text') };
+  });
+}
+
+const side = (x: unknown): MspAnswerSide => {
+  if (!isObj(x)) throw new MspDown('answer side');
+  return { status: str(x['status'], 'status'), ageDays: numOrNull(x['ageDays'], 'ageDays'), lastVerified: strOrNull(x['lastVerified']), reasons: strings(x['reasons']) };
+};
+export function parseAnswer(raw: unknown): MspAnswer {
+  if (!isObj(raw) || raw['ok'] !== true) throw new MspDown('answer shape');
+  return { clientId: str(raw['clientId'], 'answer.client'), before: side(raw['before']), after: side(raw['after']), remainingQuestions: num(raw['remainingQuestions'], 'answer.remaining') };
+}
+
+const hasMissing = (reasons: string[]) => reasons.some((r) => r.startsWith('missing_') || r.startsWith('legacy_'));
+const OLD = 999; // age unknown on the server: show as very old
+const factState = (state: MspState): FactState => (state === 'fresh' ? 'fresh' : state === 'missing-info' ? 'missing' : 'stale');
+
+/** Pure mapping from the contract to the shapes the orb reads. Client records spread over the six lobes in a fixed order. */
+export function mspToState(g: MspGraph, questions: MspQuestion[]): { state: BrainState; ids: Map<number, string> } {
+  const nodes = [...g.nodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const ids = new Map<number, string>();
+  const facts: Fact[] = nodes.map((n, i) => {
+    ids.set(i, n.id);
+    return {
+      id: i, nodeId: n.id, region: REGIONS[i % REGIONS.length]!.name, kind: 'client', key: n.label, value: n.lastVerified ?? '',
+      source: g.summary.source, daysSinceVerified: n.ageDays ?? OLD, state: factState(n.state),
+    };
+  });
+  const byClient = new Map(questions.map((q) => [q.clientId, q] as const));
+  const asks: Ask[] = [];
+  nodes.forEach((n, i) => {
+    const q = byClient.get(n.id);
+    if (n.state !== 'fresh' && q) asks.push({ id: q.questionId, factId: i, question: q.question });
+  });
+  const fresh = facts.filter((f) => f.state === 'fresh').length;
+  return { state: { regions: REGIONS, facts, edges: [], asks, coherence: facts.length ? (fresh / facts.length) * 100 : 0, fresh, feeds: 0 }, ids };
+}
+
+export function answeredFrom(prev: Fact, a: MspAnswer): Answered {
+  const mk = (s: MspAnswerSide, fallback: FactState): Fact => ({
+    ...prev, value: s.lastVerified ?? '', daysSinceVerified: s.ageDays ?? OLD,
+    state: s.status === 'fresh' ? 'fresh' : hasMissing(s.reasons) && fallback === 'missing' ? 'missing' : 'stale',
+  });
+  return { before: { ...prev }, after: mk(a.after, 'fresh') };
+}

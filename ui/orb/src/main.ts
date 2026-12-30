@@ -1,0 +1,60 @@
+import { createSource } from './data';
+import { toGraph } from './data/graph';
+import type { BrainState, Fact } from './data/types';
+import { createOrb } from './scene/orb';
+import { createKeys } from './ui/keys';
+import { step } from './ui/nav';
+import { createPanel } from './ui/panel';
+import { createQueue } from './ui/queue';
+import { createStrip } from './ui/strip';
+import { isAllClear, queueFromGraph, summarizeGraph, type QueueItem } from './ui/summary';
+
+// Orb view. Reads the local synthetic MSP backend when it is up, the built-in synthetic mock when it is not.
+// No storage. Chrome is icon-led, text-light.
+async function boot() {
+  const root = document.getElementById('app')!;
+  root.style.position = 'relative';
+  const src = createSource();
+  let state: BrainState = await src.loadState();
+  let items: QueueItem[] = [];
+  let openId: number | null = null, lastIndex = -1;
+
+  const refresh = () => {
+    const g = toGraph(state); // typed graph adapter: same shape from live or mock
+    const sum = summarizeGraph(g);
+    items = queueFromGraph(g);
+    strip.update(sum, items.length, queue.isOpen());
+    queue.render(items);
+    orb.setQuiet(isAllClear(sum));
+  };
+  const reload = async () => { state = await src.loadState(); orb.setState(state); refresh(); };
+  const pick = (f: Fact) => {
+    openId = f.id; lastIndex = items.findIndex((i) => i.factId === f.id);
+    orb.focus(f.id); orb.hold(true);
+    panel.open(f, state.asks.find((a) => a.factId === f.id)?.question ?? `Is ${f.key.toLowerCase()} still right?`);
+  };
+  const go = (id: number) => { const f = state.facts.find((x) => x.id === id); if (f) pick(f); };
+
+  const queue = createQueue(root, (id) => { queue.hide(); go(id); }, () => refresh());
+  const strip = createStrip(root, () => { queue.toggle(); }, () => void reload());
+  const panel = createPanel(root, async (factId, answer) => {
+    try {
+      const res = await src.answerFact(factId, answer);
+      if (res) await reload();
+      return res;
+    } finally {
+      if (src.mode === 'mock') strip.setMode('mock');
+    }
+  }, () => { orb.hold(false); });
+  const orb = createOrb(root, state, { onPick: pick });
+  src.onMode((m) => { strip.setMode(m); if (m === 'live') { panel.close(); void reload(); } else void reload(); });
+  strip.setMode(src.mode);
+  createKeys((dir) => {
+    const next = step(items, openId, dir, lastIndex);
+    if (next) go(next.factId);
+  });
+  refresh();
+  // While on the mock, look for the backend every 15 s. It switches to live by itself when it appears.
+  setInterval(() => { if (src.mode === 'mock') void src.loadState(); }, 15000);
+}
+void boot();
