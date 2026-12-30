@@ -362,8 +362,10 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   // asks list the records in that state itself, honest when empty.
   const notStale = ask('which clients are not stale?');
   assert.equal(notStale.aggregate.exclusive, true);
-  assert.match(notStale.answer, /No records are fresh: every record is flagged/);
-  assert.doesNotMatch(notStale.answer, /Stale records \(10/);
+  assert.equal(notStale.matchedCount, 0);
+  assert.match(notStale.answer, /not stale/i);
+  assert.doesNotMatch(notStale.answer,
+    /No records are fresh|Stale records \(10/);
   assert.match(ask('any fresh clients?').answer, /No records are fresh/);
   assert.match(ask('every client stale?').answer, /Stale records \(10, oldest first\): CL-001/);
   const complete = ask('which records are complete?');
@@ -2743,4 +2745,243 @@ test('16) ask per-target negation, sibling/compare person-group and Hinglish com
   const plainCompare = ask('compare CL-001 vs CL-002');
   assert.deepEqual(plainCompare.compare.clientIds, ['CL-001', 'CL-002']);
   assert.doesNotMatch(plainCompare.answer, /Excluded|nothing was excluded/i);
+});
+
+test('17) ask negated state qualifier lists the exact complement in every qualifier path', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-not-state-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline (asOf 2026-12-30, 30d window): all 10 clients stale,
+  // 0 fresh, 0 unverified, all 10 needing verification;
+  // missing-info CL-001, CL-002, CL-003, CL-005, CL-008, CL-009,
+  // CL-010; complete CL-004, CL-006, CL-007. Lucia manages
+  // CL-001, CL-003, CL-005, CL-006; Yuki tech-leads CL-001,
+  // CL-002, CL-006, CL-008; Seattle is CL-001 alone; Metro
+  // Vancouver is CL-006, CL-007, CL-009, CL-010. A negated state
+  // qualifier is the exact complement inside the scoped set:
+  // not stale = status not stale, not fresh = status not fresh,
+  // not missing/incomplete = complete, not complete =
+  // missing-info, not unverified = has a verified date, not
+  // needing verification = fresh. Before this the negation was
+  // ignored and the named state itself was listed ("Lucia's
+  // clients not stale" listed her 4 stale clients; "clients in
+  // Seattle not stale" listed the 9 non-Seattle stale clients).
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const completeIds = ['CL-004', 'CL-006', 'CL-007'];
+  const incompleteIds = ['CL-001', 'CL-002', 'CL-003', 'CL-005',
+    'CL-008', 'CL-009', 'CL-010'];
+  const luciaIds = ['CL-001', 'CL-003', 'CL-005', 'CL-006'];
+
+  const assertListed = (r, clientIds, q, absentIds = null) => {
+    assert.equal(r.ok, true, q);
+    for (const id of clientIds) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${q}: missing ${labels[id]}`);
+    }
+    for (const id of absentIds
+      ?? allIds.filter((id) => !clientIds.includes(id))) {
+      assert.ok(!r.answer.includes(labels[id]),
+        `${q}: ${labels[id]} must not be listed`);
+    }
+    if (clientIds.length === 0) assert.match(r.answer, /\bnone\b/i, q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  };
+
+  // Person path: every negated state complements inside Lucia's
+  // list, English and Hinglish ("nahi" normalizes to "no").
+  for (const c of [
+    { q: "Lucia's clients not stale", clientIds: [], match: /none not stale/i },
+    { q: 'Lucia ke clients jo stale nahi hain', clientIds: [], match: /none not stale/i },
+    { q: "Lucia's clients not fresh", clientIds: luciaIds, match: /4 not fresh/i },
+    { q: "Lucia's clients not missing info", clientIds: ['CL-006'], match: /1 not missing info/i },
+    { q: "Lucia's clients not incomplete", clientIds: ['CL-006'], match: /1 not (?:incomplete|missing info)/i },
+    { q: "Lucia's clients not complete", clientIds: ['CL-001', 'CL-003', 'CL-005'], match: /3 not complete/i },
+    { q: "Lucia's clients not unverified", clientIds: luciaIds, match: /4 not unverified/i },
+    { q: "Lucia's clients not needing verification", clientIds: [], match: /none not needing verification/i },
+    { q: "Yuki's clients not missing info", clientIds: ['CL-006'], match: /1 not missing info/i }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.aggregate, null, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.deepEqual(r.matches, [], c.q);
+    assert.deepEqual(r.personClients.clientIds, c.clientIds, c.q);
+    assert.match(r.answer, c.match, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // Roster path: the person negation and the state negation are
+  // independent -- non-Lucia clients that are not missing info
+  // are the complete ones she does not manage.
+  for (const c of [
+    { q: 'clients not managed by Lucia that are not stale',
+      clientIds: [], match: /not stale clients not managed by Lucia Fernandez/i },
+    { q: 'clients not managed by Lucia that are not missing info',
+      clientIds: ['CL-004', 'CL-007'],
+      match: /not missing info clients not managed by Lucia Fernandez \(2 of 10\)/i }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.aggregate, null, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.deepEqual(r.rosterExclusion.clientIds, c.clientIds, c.q);
+    assert.deepEqual(r.rosterExclusion.excludedIds, luciaIds, c.q);
+    assert.equal(r.rosterExclusion.excludedPersonId,
+      'person-lucia-fernandez', c.q);
+    assert.match(r.answer, c.match, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // Target path: the state negation filters inside the target
+  // set, never negates the target itself. Seattle's only client
+  // is stale and missing-info, so both are an honest none (not
+  // the 9 non-Seattle clients); Metro Vancouver keeps its two
+  // complete clients. A negated target plus a negated state
+  // compose: non-Seattle complete clients.
+  for (const c of [
+    { q: 'clients in Seattle not stale', clientIds: [],
+      targetIds: ['place-seattle-wa'],
+      match: /not stale clients in Seattle, WA \(0 of 1\): none/i },
+    { q: 'clients in Seattle not missing info', clientIds: [],
+      targetIds: ['place-seattle-wa'],
+      match: /not missing info clients in Seattle, WA \(0 of 1\): none/i },
+    { q: 'clients in Metro Vancouver not missing info',
+      clientIds: ['CL-006', 'CL-007'],
+      targetIds: ['place-metro-vancouver-bc'],
+      match: /not missing info clients in Metro Vancouver, BC \(2 of 4\)/i },
+    { q: 'clients in Metro Vancouver not complete',
+      clientIds: ['CL-009', 'CL-010'],
+      targetIds: ['place-metro-vancouver-bc'],
+      match: /not complete clients in Metro Vancouver, BC \(2 of 4\)/i },
+    { q: 'clients not in Seattle that are not missing info',
+      clientIds: completeIds, targetIds: ['place-seattle-wa'],
+      match: /not missing info clients not in Seattle, WA/i }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.aggregate, null, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.deepEqual(r.targetFilter.targetIds, c.targetIds, c.q);
+    assert.deepEqual(r.targetFilter.clientIds, c.clientIds, c.q);
+    assert.match(r.answer, c.match, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // Sibling path: complement inside CL-001's manager-siblings
+  // (CL-003, CL-005, CL-006); the anchor label always appears.
+  for (const c of [
+    { q: 'which clients share a manager with CL-001 not stale?',
+      clientIds: [], match: /none not stale/i },
+    { q: 'which clients share a manager with CL-001 not missing info?',
+      clientIds: ['CL-006'], match: /1 not missing info/i },
+    { q: 'which clients share a manager with CL-001 not fresh?',
+      clientIds: ['CL-003', 'CL-005', 'CL-006'], match: /3 not fresh/i }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.aggregate, null, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.deepEqual(r.siblingClients.anchorIds, ['CL-001'], c.q);
+    assert.deepEqual(r.siblingClients.clientIds, c.clientIds, c.q);
+    assert.match(r.answer, c.match, c.q);
+    assertListed(r, c.clientIds, c.q,
+      ['CL-003', 'CL-005', 'CL-006'].filter((id) => !c.clientIds.includes(id)));
+  }
+
+  // Compare path: the negated qualifier filters the compared
+  // set; fewer than two remaining is an honest no-compare, and
+  // matchedCount tracks the remaining records.
+  const compareNone = ask('compare CL-001 and CL-002 not stale');
+  assert.deepEqual(compareNone.compare.clientIds, []);
+  assert.equal(compareNone.matchedCount, 0);
+  assert.match(compareNone.answer, /not stale/i);
+  assert.match(compareNone.answer, /none remain|no clients remain/i);
+  assert.doesNotMatch(compareNone.answer, /^Comparing/);
+
+  const compareOne = ask('compare CL-001 and CL-006 not missing info');
+  assert.deepEqual(compareOne.compare.clientIds, ['CL-006']);
+  assert.equal(compareOne.matchedCount, 1);
+  assert.match(compareOne.answer, /not missing info/i);
+  assert.match(compareOne.answer, /CL-006 · Westbrook Wellness Clinic/);
+  assert.doesNotMatch(compareOne.answer, /^Comparing/);
+
+  const compareTwo = ask('compare CL-001, CL-004 and CL-006 not missing info');
+  assert.deepEqual(compareTwo.compare.clientIds, ['CL-004', 'CL-006']);
+  assert.equal(compareTwo.matchedCount, 2);
+  assert.match(compareTwo.answer, /^Comparing CL-004 vs CL-006/);
+
+  // Aggregate lists: the complement list itself, exclusive,
+  // with the complement's labels and none of the named state's.
+  for (const c of [
+    { q: 'clients not stale', clientIds: [],
+      match: /not stale/i, notMatch: /No records are fresh|Stale records \(10/ },
+    { q: 'which clients are not fresh?', clientIds: allIds,
+      match: /not fresh/i, notMatch: /Stale records \(10/ },
+    { q: 'clients not missing info', clientIds: completeIds,
+      match: /not missing info|Complete records \(3/i,
+      notMatch: /Missing information \(7/ },
+    { q: 'clients not incomplete', clientIds: completeIds,
+      match: /not incomplete|Complete records \(3/i,
+      notMatch: /Incomplete records \(7/ },
+    { q: 'clients not complete', clientIds: incompleteIds,
+      match: /not complete|Incomplete records \(7|Missing information \(7/i,
+      notMatch: /Complete records \(3/ },
+    { q: 'clients not unverified', clientIds: allIds,
+      match: /not unverified|verified records \(10|every record has a verified date/i,
+      notMatch: /Unverified records/ },
+    { q: 'clients not needing verification', clientIds: [],
+      match: /not needing verification|no records|none/i,
+      notMatch: /Needs verification \(10/ }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.aggregate.exclusive, true, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.match(r.answer, c.match, c.q);
+    assert.doesNotMatch(r.answer, c.notMatch, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // Guards unchanged: plain state qualifier, place negation
+  // inside a person's list, and the except-not-state group
+  // (excluding the empty not-stale group leaves all 10; the
+  // verified group is everyone; the fresh group is nobody).
+  const plainStale = ask("which of Lucia's clients are stale?");
+  assert.equal(plainStale.matchedCount, 0);
+  assert.deepEqual(plainStale.personClients.clientIds, luciaIds);
+  assert.equal(plainStale.personClients.state, 'stale');
+  assert.match(plainStale.answer, /4 stale: CL-001/);
+
+  const notSeattle = ask("Lucia's clients not in Seattle");
+  assert.equal(notSeattle.matchedCount, 0);
+  assert.deepEqual(notSeattle.personClients.clientIds,
+    ['CL-003', 'CL-005', 'CL-006']);
+  assert.equal(notSeattle.personClients.targetNegated, true);
+  assert.equal(notSeattle.personClients.state, null);
+
+  const exceptNotStale = ask('clients except those that are not stale');
+  assert.equal(exceptNotStale.matchedCount, 0);
+  assert.deepEqual(exceptNotStale.rosterExclusion.clientIds, allIds);
+  assert.deepEqual(exceptNotStale.rosterExclusion.excludedIds, []);
+
+  const exceptNotUnverified = ask('clients except those that are not unverified');
+  assert.equal(exceptNotUnverified.matchedCount, 0);
+  assert.deepEqual(exceptNotUnverified.rosterExclusion.clientIds, []);
+  assert.deepEqual(exceptNotUnverified.rosterExclusion.excludedIds, allIds);
+
+  const exceptNotNeeding = ask('clients except those not needing verification');
+  assert.equal(exceptNotNeeding.matchedCount, 0);
+  assert.deepEqual(exceptNotNeeding.rosterExclusion.clientIds, allIds);
+  assert.deepEqual(exceptNotNeeding.rosterExclusion.excludedIds, []);
 });

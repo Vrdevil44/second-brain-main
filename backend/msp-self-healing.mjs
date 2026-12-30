@@ -2195,24 +2195,34 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         : `${share("Fresh", summary.fresh)}; ${share("Stale", summary.stale)}; ${share("Missing-info", summary.missingInfo)}.`);
     }
     if (wantsStatusList) {
-      // "not stale" means fresh and "not fresh" means stale.
-      const wantedStates = new Set();
+      // A negated state is its exact complement ("not stale" also
+      // includes incomplete records, "not fresh" stale + incomplete),
+      // never the opposite pole alone.
       for (const state of ["fresh", "stale"]) {
         if (!meaningful.includes(state)) continue;
-        wantedStates.add(negated ? (state === "fresh" ? "stale" : "fresh") : state);
-      }
-      for (const state of wantedStates) {
-        const inState = oldestFirst.filter((r) => r.status === state);
+        const neg = stateWordNegated(meaningful, [state]);
+        const inState = oldestFirst.filter((r) =>
+          neg ? r.status !== state : r.status === state);
+        const label = neg ? `Not ${state}` : `${state[0].toUpperCase()}${state.slice(1)}`;
         parts.push(inState.length
-          ? `${state[0].toUpperCase()}${state.slice(1)} records (${inState.length}, oldest first): ${inState.map(describe).join("; ")}.`
-          : `No records are ${state}: ${state === "fresh" ? "every record is flagged stale or incomplete" : "every record is fresh"}.`);
+          ? `${label} records (${inState.length}, oldest first): ${inState.map(describe).join("; ")}.`
+          : neg
+            ? `Not ${state} records: none, every record is ${state}.`
+            : `No records are ${state}: ${state === "fresh" ? "every record is flagged stale or incomplete" : "every record is fresh"}.`);
       }
     }
     if (wantsMissingList && !wantsClientCoverage.length) {
-      const missing = oldestFirst.filter((r) => hasMissingInfoReasons(r.reasons));
-      parts.push(missing.length
-        ? `Missing information (${missing.length} records, oldest first): ${missing.map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
-        : "No records are missing information: every record is complete.");
+      if (stateWordNegated(meaningful, ["missing"])) {
+        const complete = oldestFirst.filter((r) => !hasMissingInfoReasons(r.reasons));
+        parts.push(complete.length
+          ? `Not missing information (${complete.length} records, complete): ${complete.map((r) => r.label).join("; ")}.`
+          : "Every record is missing information: no record is complete.");
+      } else {
+        const missing = oldestFirst.filter((r) => hasMissingInfoReasons(r.reasons));
+        parts.push(missing.length
+          ? `Missing information (${missing.length} records, oldest first): ${missing.map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
+          : "No records are missing information: every record is complete.");
+      }
     }
     if (wantsOldest) {
       parts.push(`Oldest record: ${describe(oldestFirst[0])}. Next oldest: ${oldestFirst.slice(1, 4).map(describe).join("; ")}.`);
@@ -2291,28 +2301,47 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     if (wantsCompleteList) {
       const incomplete = oldestFirst.filter((r) => hasMissingInfoReasons(r.reasons));
       const complete = oldestFirst.filter((r) => !hasMissingInfoReasons(r.reasons));
+      const incompletePart = incomplete.length
+        ? `Incomplete records (${incomplete.length}, oldest first): ${incomplete.map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
+        : "No incomplete records: every record is complete.";
+      const completePart = complete.length
+        ? `Complete records (${complete.length}, no missing information): ${complete.map((r) => r.label).join("; ")}.`
+        : "No complete records: every record is missing information.";
       if (meaningful.includes("incomplete")) {
-        parts.push(incomplete.length
-          ? `Incomplete records (${incomplete.length}, oldest first): ${incomplete.map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
-          : "No incomplete records: every record is complete.");
+        parts.push(stateWordNegated(meaningful, ["incomplete"])
+          ? completePart : incompletePart);
       }
       if (meaningful.includes("complete")) {
-        parts.push(complete.length
-          ? `Complete records (${complete.length}, no missing information): ${complete.map((r) => r.label).join("; ")}.`
-          : "No complete records: every record is missing information.");
+        parts.push(stateWordNegated(meaningful, ["complete"])
+          ? incompletePart : completePart);
       }
     }
     if (wantsUnverifiedList) {
-      const unverified = oldestFirst.filter((r) => r.ageDays === null);
-      parts.push(unverified.length
-        ? `Unverified records (${unverified.length}): ${unverified.map((r) => r.label).join("; ")}.`
-        : `No records are unverified: every record has a verified date (${oldestFirst.length} of ${oldestFirst.length}).`);
+      if (stateWordNegated(meaningful, ["unverified"])) {
+        const verified = oldestFirst.filter((r) => r.ageDays !== null);
+        parts.push(verified.length
+          ? `Verified records (${verified.length}, not unverified): ${verified.map((r) => r.label).join("; ")}.`
+          : "No records are verified: every record is unverified.");
+      } else {
+        const unverified = oldestFirst.filter((r) => r.ageDays === null);
+        parts.push(unverified.length
+          ? `Unverified records (${unverified.length}): ${unverified.map((r) => r.label).join("; ")}.`
+          : `No records are unverified: every record has a verified date (${oldestFirst.length} of ${oldestFirst.length}).`);
+      }
     }
     if (wantsVerification) {
-      const queue = oldestFirst.filter((r) => r.ageDays === null || r.status !== "fresh");
-      parts.push(queue.length
-        ? `Needs verification (${queue.length}, oldest first): ${queue.map(describe).join("; ")}.`
-        : "Nothing needs verification: every record is fresh.");
+      if (stateWordNegated(meaningful,
+        ["needing", "need", "needs", "verification"])) {
+        const fresh = oldestFirst.filter((r) => r.status === "fresh");
+        parts.push(fresh.length
+          ? `Not needing verification (${fresh.length}, fresh): ${fresh.map((r) => r.label).join("; ")}.`
+          : "Every record needs verification: no record is fresh, so none are not needing verification.");
+      } else {
+        const queue = oldestFirst.filter((r) => r.ageDays === null || r.status !== "fresh");
+        parts.push(queue.length
+          ? `Needs verification (${queue.length}, oldest first): ${queue.map(describe).join("; ")}.`
+          : "Nothing needs verification: every record is fresh.");
+      }
     }
   }
   return {
@@ -2442,50 +2471,101 @@ function exclusionOutsideTokens(tokens, cleanQ) {
 // the never-verified group (no verified date), as elsewhere.
 const STATE_GROUP_PHRASE = {
   stale: "stale ones",
+  "not-stale": "not stale ones",
   fresh: "fresh ones",
+  "not-fresh": "not fresh ones",
   "missing-info": "incomplete ones",
   complete: "complete ones",
   unverified: "unverified ones",
+  verified: "verified ones",
   "needs-verification": "ones needing verification"
 };
+// State negation is adjacency, not any "not" in the question:
+// English puts it before the state word ("not stale", "not missing
+// info", "without missing info", "no longer stale"), Hinglish after
+// it ("stale nahi", "missing info nahi" — nahi normalizes to "no").
+// "Lucia's clients not in Seattle, stale ones" negates the place,
+// never the state. A negated state is its exact complement: not
+// stale includes incomplete records, not fresh includes stale and
+// incomplete, not missing info is complete, not unverified has a
+// verified date, not needing verification is fresh.
+function stateWordNegated(tokens, words) {
+  const at = tokens.findIndex((t) => words.includes(t));
+  if (at < 0) return false;
+  const before = tokens[at - 1];
+  if (["not", "no", "never", "without"].includes(before)) return true;
+  if (before === "longer" && ["not", "no"].includes(tokens[at - 2])) return true;
+  if (tokens[at + 1] === "no") return true;
+  if (["info", "information", "ones"].includes(tokens[at + 1])
+    && tokens[at + 2] === "no") return true;
+  return false;
+}
+const STATE_CANDIDATES = [
+  ["stale", ["stale"]],
+  ["fresh", ["fresh"]],
+  ["missing-info", ["missing", "incomplete"]],
+  ["complete", ["complete"]],
+  ["unverified", ["unverified"]]
+];
 function detectStateGroup(sideTokens) {
   const has = (...words) => words.some((w) => sideTokens.includes(w));
   let state = null;
-  if (has("verification") && has("needing", "need", "needs")) state = "needs-verification";
-  else if (has("unverified")) state = "unverified";
-  else if (has("incomplete", "missing")) state = "missing-info";
-  else if (has("complete")) state = "complete";
-  else if (has("stale")) state = "stale";
-  else if (has("fresh")) state = "fresh";
+  let negated = false;
+  if (has("verification") && has("needing", "need", "needs")) {
+    state = "needs-verification";
+    negated = stateWordNegated(sideTokens, ["needing", "need", "needs", "verification"]);
+  } else {
+    // Exclusion-side order is the older priority: unverified and
+    // incomplete name the group before a stale/fresh mention does.
+    const order = ["unverified", "missing-info", "complete", "stale", "fresh"];
+    for (const [name, words] of order.map((n) =>
+      STATE_CANDIDATES.find(([c]) => c === n))) {
+      if (!has(...words)) continue;
+      state = name;
+      negated = stateWordNegated(sideTokens, words);
+      break;
+    }
+  }
   if (!state) return null;
-  if (has("not", "no")) {
-    const flip = { stale: "fresh", fresh: "stale",
-      "missing-info": "complete", complete: "missing-info" };
-    if (flip[state]) state = flip[state];
+  if (negated) {
+    const flip = { stale: "not-stale", fresh: "not-fresh",
+      "missing-info": "complete", complete: "missing-info",
+      unverified: "verified", "needs-verification": "fresh" };
+    state = flip[state];
   }
   return { state, phrase: STATE_GROUP_PHRASE[state] };
 }
 function clientInStateGroup(state, ev) {
   if (!ev) return false;
   if (state === "stale") return ev.status === "stale";
+  if (state === "not-stale") return ev.status !== "stale";
   if (state === "fresh") return ev.status === "fresh";
+  if (state === "not-fresh") return ev.status !== "fresh";
   if (state === "unverified") return ev.ageDays === null;
+  if (state === "verified" || state === "not-unverified") return ev.ageDays !== null;
   if (state === "needs-verification") return ev.status !== "fresh";
+  if (state === "not-needs-verification") return ev.status === "fresh";
   const missing = hasMissingInfoReasons(ev.reasons);
-  return state === "complete" ? !missing : missing;
+  if (state === "complete" || state === "not-missing-info") return !missing;
+  return missing;
 }
 // Qualifier state from the tokens OUTSIDE the exclusion side, so a
 // state word naming the excluded group never also filters what
-// remains. Complete / needs-verification join the older states.
+// remains. Complete / needs-verification join the older states, and
+// a negated qualifier ("Lucia's clients not stale", "clients not
+// missing info", Hinglish "stale nahi") filters to the complement
+// instead of listing the very group asked to leave out.
 function qualifierState(tokens) {
   const has = (...words) => words.some((w) => tokens.includes(w));
-  if (has("verification") && has("needing", "need", "needs")) return "needs-verification";
-  return has("stale") ? "stale"
-    : has("fresh") ? "fresh"
-    : has("missing", "incomplete") ? "missing-info"
-    : has("complete") ? "complete"
-    : has("unverified") ? "unverified"
-    : null;
+  if (has("verification") && has("needing", "need", "needs")) {
+    return stateWordNegated(tokens, ["needing", "need", "needs", "verification"])
+      ? "not-needs-verification" : "needs-verification";
+  }
+  for (const [name, words] of STATE_CANDIDATES) {
+    if (!has(...words)) continue;
+    return stateWordNegated(tokens, words) ? `not-${name}` : name;
+  }
+  return null;
 }
 // Hinglish puts base, qualifier, and excluded group all before the
 // marker ("Metro Vancouver ke clients stale walon ke alawa"): the
@@ -2508,9 +2588,17 @@ function qualifierTokensFor(tokens, cleanQ) {
   return exclusionOutsideTokens(tokens, cleanQ);
 }
 function stateGroupLabel(state) {
-  return state === "missing-info" ? "missing info"
-    : state === "needs-verification" ? "needing verification"
-    : state;
+  const labels = {
+    "missing-info": "missing info",
+    "not-missing-info": "not missing info",
+    "not-complete": "not complete",
+    "not-stale": "not stale",
+    "not-fresh": "not fresh",
+    "not-unverified": "not unverified",
+    "needs-verification": "needing verification",
+    "not-needs-verification": "not needing verification"
+  };
+  return labels[state] || state;
 }
 
 // Negation of a person ("clients not managed by Lucia", "clients
@@ -2973,7 +3061,11 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
     "smallest", "total", "average", "median", "questions", "question",
     "attention", "oldest", "newest", "changed",
     "changelog")) return null;
-  if (has("verification") && stateGroup?.state !== "needs-verification") return null;
+  // "except those not needing verification" excludes the fresh
+  // group; the verification words on the exclusion side are that
+  // group, not the queue ask.
+  if (has("verification") && stateGroup?.state !== "needs-verification"
+    && !(stateGroup?.state === "fresh" && side.includes("verification"))) return null;
   if (!excludedPerson && has("manager", "managers", "manages", "managed",
     "tech", "lead", "leads")) return null;
   const personNamed = nodes
@@ -3117,7 +3209,8 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     "oldest", "newest", "most", "fewest", "least", "biggest", "largest",
     "smallest", "total", "average", "median", "changed", "changelog")) return null;
   if (has("verification", "verify")
-    && stateGroup?.state !== "needs-verification") return null;
+    && stateGroup?.state !== "needs-verification"
+    && !(stateGroup?.state === "fresh" && sideTokens.includes("verification"))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
@@ -3252,9 +3345,17 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         return negIds.has(t.id) ? !held : held;
       }));
   }
+  // A negated state qualifier ("clients in Seattle not stale",
+  // "clients in Metro Vancouver not missing info") negates the
+  // state, not the target: complementing the target set listed the
+  // non-Seattle stale clients. Only an exclusion marker still
+  // complements the target when a negated state is present.
+  const stateQualifier = qualifierState(qualifierTokensFor(tokens, cleanQ));
   const negated = !negIds.size && !clientExclusion && !scopedGroup
     && !stateGroup && !personComplement
-    && (has("not", "no", "without", "outside") || hasExclusionIntent(tokens));
+    && (hasExclusionIntent(tokens)
+      || (!stateQualifier?.startsWith("not-")
+        && has("not", "no", "without", "outside")));
   if (negated) clientIds = allClientIds.filter((id) => !clientIds.includes(id));
   const targetCount = clientIds.length;
   const heldExcluded = excluded.filter((c) => clientIds.includes(c.id));
@@ -3282,7 +3383,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     groupExcludedIds.push(...removed);
     clientIds = clientIds.filter((id) => !removed.includes(id));
   }
-  const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
+  const state = stateQualifier;
   const totalForTargets = clientIds.length;
   if (state) {
     const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
@@ -3847,6 +3948,27 @@ export function askSyntheticRecords({
       compare.clientIds = matches.map((m) => String(m.label).split(" ")[0]);
     }
   }
+  // Compare + state qualifier ("compare CL-001 and CL-006 not
+  // missing info", "compare CL-001 and CL-002 not stale") filters
+  // the compared set to that state, negated or not, like every
+  // other qualifier path. Before this the qualifier was ignored
+  // and clients outside the named state were compared anyway.
+  // Fewer than two remaining answers honest instead of comparing.
+  if (compare) {
+    const tokens = normalizeAskTokens(search.q);
+    const compareState = qualifierState(qualifierTokensFor(tokens, search.q));
+    if (compareState) {
+      const inCompareState = (m) => clientInStateGroup(compareState,
+        evaluatedRecords.find((r) => r.clientId === m.clientId));
+      const kept = matches.filter(inCompareState);
+      if (kept.length < matches.length) {
+        compare.state = compareState;
+        compare.stateFilteredFrom = matches.length;
+        matches = kept;
+        compare.clientIds = matches.map((m) => String(m.label).split(" ")[0]);
+      }
+    }
+  }
   // A relation question scoped to a client ("who manages CL-001?",
   // "where is Rossi located?", "Rossi ka manager kaun hai?", "what
   // compliance standard is Birchfieldline subject to?") wants the
@@ -4065,6 +4187,15 @@ export function askSyntheticRecords({
           : `${leftOut} No clients remain to compare.`;
     } else {
       compareAnswer = `Comparing ${compare.clientIds.join(" vs ")}: ${lines.join(" ")}`;
+    }
+    if (compare.state) {
+      const label = stateGroupLabel(compare.state);
+      const from = compare.stateFilteredFrom;
+      compareAnswer = matches.length > 1
+        ? `Comparing ${compare.clientIds.join(" vs ")} (${label} only, ${matches.length} of ${from}): ${lines.join(" ")}`
+        : matches.length === 1
+          ? `Only ${matches[0].label} remains (${label}, 1 of ${from}), so there is nothing to compare it with. ${lines.join(" ")}`
+          : `No clients remain to compare: none of the ${from} compared clients are ${label}.`;
     }
     // Commonality asks ("what do CL-001 and CL-003 have in common?",
     // "do CL-001 and CL-002 share a manager?", "CL-001 aur CL-003
