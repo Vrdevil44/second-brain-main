@@ -180,3 +180,20 @@ describe('live counts equal the backend summary', () => {
     expect(src.summary).toBeNull();
   });
 });
+
+describe('quiet stale list', () => {
+  it('is hidden by default, narrow and translucent, closes on Escape and on picking a record', () => {
+    expect(Number(/\.lb-queue\{[^}]*width:min\((\d+)px/.exec(read('src/ui/queue.ts'))![1])).toBeLessThanOrEqual(230);
+    expect(read('src/ui/queue.ts')).toMatch(/\.lb-queue\{[^}]*background:rgba\(/);
+    const root = document.createElement('div'); document.body.appendChild(root);
+    const picked: number[] = []; const q = createQueue(root, (id) => { q.hide(); picked.push(id); });
+    q.render([{ factId: 3, key: 'CL-003', state: 'stale', days: 36, question: 'q' }]);
+    expect(q.isOpen()).toBe(false);
+    q.toggle(); expect(q.isOpen()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); expect(q.isOpen()).toBe(false);
+    q.toggle(); root.querySelector<HTMLButtonElement>('li button')!.click(); expect(picked).toEqual([3]); expect(q.isOpen()).toBe(false);
+  });
+  it('the page opens it only from the Stale or Missing chip', () => {
+    expect(read('src/main.ts')).toMatch(/c === 'stale' \|\| c === 'missing'\)[^]*queue\.toggle\(\)/);
+  });
+});

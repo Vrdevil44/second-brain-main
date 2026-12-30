@@ -136,7 +136,7 @@ async function boot() {
     onQueue: () => { changes.hide(); queue.toggle(); },
     onRetry: () => void reload(),
     onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
-    onChip: (c) => { if (chips.has(c)) chips.delete(c); else chips.add(c); paint(); },
+    onChip: (c) => { if (chips.has(c)) chips.delete(c); else chips.add(c); if (c === 'stale' || c === 'missing') { if (chips.has(c)) { changes.hide(); if (!queue.isOpen()) queue.toggle(); } else if (!chips.has('stale') && !chips.has('missing')) queue.hide(); } paint(); }, // the stale list opens only from its chip
     onQuery: (t) => { tf.search.text = t; clearTimeout(timer); if (t.trim() === '') void recomputeSearch(); else timer = setTimeout(() => void recomputeSearch(), 150); },
   }, { searchHost: shell.searchHost, slim: true });
   const panel = createPanel(root, async (factId, answer) => {
