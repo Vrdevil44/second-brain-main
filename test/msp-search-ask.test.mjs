@@ -985,4 +985,97 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     assert.match(pct.answer, pattern, q);
     assert.doesNotMatch(pct.answer, /Matched \d+ synthetic/, q);
   }
+
+  // Person-scoped state filter: Lucia manages 4 clients (CL-001, CL-003,
+  // CL-005, CL-006) and at the test baseline (0 fresh / 10 stale) all 4
+  // are stale, in English or Hinglish; the fresh form is an honest none.
+  for (const q of ["which of Lucia's clients are stale?",
+    'Lucia ke kaun se clients stale hain?']) {
+    const scopedStale = ask(q);
+    assert.equal(scopedStale.aggregate, null, q);
+    assert.equal(scopedStale.matchedCount, 0, q);
+    assert.deepEqual(scopedStale.matches, [], q);
+    assert.equal(scopedStale.targetFilter, null, q);
+    assert.equal(scopedStale.termFilter, null, q);
+    assert.match(scopedStale.answer,
+      /Lucia Fernandez manages 4 clients, (?:all )?4 (?:are )?stale:/, q);
+    assert.match(scopedStale.answer,
+      /CL-001 \u00b7 Rossi Fabrication; CL-003 \u00b7 Rossi Foundation; CL-005 \u00b7 MacLeod & Lindgren Engineering; CL-006 \u00b7 Westbrook Wellness Clinic\./, q);
+    assert.doesNotMatch(scopedStale.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+  const scopedFresh = ask("which of Lucia's clients are fresh?");
+  assert.equal(scopedFresh.aggregate, null);
+  assert.equal(scopedFresh.matchedCount, 0);
+  assert.deepEqual(scopedFresh.matches, []);
+  assert.match(scopedFresh.answer,
+    /Lucia Fernandez manages 4 clients, none (?:of them )?(?:are )?fresh\./);
+  assert.doesNotMatch(scopedFresh.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Unknown compliance terms answer honest-none (0 of 10), listing the
+  // five recorded SUBJECT_TO standards, exclusive via termFilter.
+  for (const [q, term] of [['which clients have HIPAA?', 'HIPAA'],
+    ['which clients have SOC 2?', 'SOC 2']]) {
+    const unknown = ask(q);
+    assert.equal(unknown.aggregate, null, q);
+    assert.equal(unknown.matchedCount, 0, q);
+    assert.deepEqual(unknown.matches, [], q);
+    assert.equal(unknown.targetFilter, null, q);
+    assert.deepEqual(unknown.termFilter,
+      { term, kind: 'compliance', clientIds: [] }, q);
+    assert.match(unknown.answer,
+      new RegExp(`No clients are recorded as subject to ${term} \\(0 of 10\\)\\.`), q);
+    assert.match(unknown.answer,
+      /BC PIPA privacy; Cyber insurance security requirements; PCI DSS card payments; PIPEDA privacy; Provincial health privacy law\./, q);
+    assert.doesNotMatch(unknown.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Microsoft 365 is named by no client record directly; it appears in
+  // the DR-ARCH-01 Harbour Standard fact, run by CL-004 and CL-007 only.
+  for (const q of ['clients using Microsoft 365',
+    'which clients use Microsoft 365?']) {
+    const m365 = ask(q);
+    assert.equal(m365.aggregate, null, q);
+    assert.equal(m365.matchedCount, 0, q);
+    assert.deepEqual(m365.matches, [], q);
+    assert.equal(m365.targetFilter, null, q);
+    assert.deepEqual(m365.termFilter,
+      { term: 'Microsoft 365', kind: 'pattern-fact', clientIds: ['CL-004', 'CL-007'] }, q);
+    assert.match(m365.answer,
+      /No client record names Microsoft 365 directly\./, q);
+    assert.match(m365.answer,
+      /mentioned in Decision Record DR-ARCH-01: Harbour Standard, run by 2 clients: CL-004 \u00b7 Birchfieldline Hotel; CL-007 \u00b7 Ahmed Medical Clinic\./, q);
+    assert.doesNotMatch(m365.answer,
+      /CL-00[1235689]|CL-010|Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Guards unchanged: the unscoped person list carries no state wording,
+  // a recorded standard still takes the targetFilter path (termFilter
+  // null), and the named-client relation answer is untouched.
+  const luciaPlain = ask("show Lucia's clients");
+  assert.equal(luciaPlain.aggregate, null);
+  assert.equal(luciaPlain.matchedCount, 0);
+  assert.match(luciaPlain.answer, luciaManaged);
+  assert.doesNotMatch(luciaPlain.answer, /stale|fresh/i);
+  const pciGuard = ask('which clients are subject to PCI DSS?');
+  assert.equal(pciGuard.termFilter, null);
+  assert.deepEqual(pciGuard.targetFilter, {
+    targetIds: ['topic-comp-pci-dss-card-payments'],
+    types: ['SUBJECT_TO'],
+    clientIds: ['CL-004'],
+    state: null
+  });
+  assert.match(pciGuard.answer,
+    /^Clients subject to PCI DSS card payments \(1\): CL-004 \u00b7 Birchfieldline Hotel\.$/);
+  const rossiGuard2 = ask('who manages Rossi?');
+  assert.equal(rossiGuard2.aggregate, null);
+  assert.equal(rossiGuard2.targetFilter, null);
+  assert.equal(rossiGuard2.termFilter, null);
+  assert.match(rossiGuard2.answer,
+    /^CL-001 \u00b7 Rossi Fabrication is managed by Lucia Fernandez\./);
+  assert.match(rossiGuard2.answer,
+    /CL-003 \u00b7 Rossi Foundation is managed by Lucia Fernandez\./);
+  assert.doesNotMatch(rossiGuard2.answer, /Matched \d+ synthetic MSP record/);
 });

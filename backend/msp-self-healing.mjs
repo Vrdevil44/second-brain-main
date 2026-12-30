@@ -2334,7 +2334,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
 // node and every record the word "clients" matched. A bare person
 // question ("who is Lucia Fernandez?") has no client intent and never
 // takes this path.
-function buildPersonClientsAnswer(graph, cleanQ) {
+// Person-scoped client lists ("show Lucia's clients") answer from the
+// MANAGED_BY / TECH_LEAD edges. A state qualifier ("which of Lucia's
+// clients are stale?", "Lucia ke kaun se clients stale hain?") filters
+// that person's clients by evaluated state; before this the qualifier
+// was ignored and the full list came back as if it were the answer.
+function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = []) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const tokens = normalizeAskTokens(cleanQ);
@@ -2357,22 +2362,47 @@ function buildPersonClientsAnswer(graph, cleanQ) {
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
   const clientsFor = (type) => edges
     .filter((e) => e?.type === type && e?.target === person.id)
-    .map((e) => labelById.get(e.source) || String(e.source))
-    .sort();
+    .map((e) => ({ id: e.source, label: labelById.get(e.source) || String(e.source) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
   const managed = clientsFor("MANAGED_BY");
   const techLead = clientsFor("TECH_LEAD");
   const label = String(person.label || person.id);
+  const state = has("stale") ? "stale"
+    : has("fresh") ? "fresh"
+    : has("missing", "incomplete") ? "missing-info"
+    : has("unverified") ? "unverified"
+    : null;
+  const stateLabel = state === "missing-info" ? "missing info" : state;
+  const inState = (clients) => {
+    if (!state) return clients;
+    const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+    return clients.filter((c) => {
+      const ev = byId.get(c.id);
+      if (!ev) return false;
+      if (state === "stale") return ev.status === "stale";
+      if (state === "fresh") return ev.status === "fresh";
+      if (state === "unverified") return ev.ageDays === null;
+      return ev.reasons.some((r) => r.startsWith("missing_"));
+    });
+  };
+  const describe = (clients, verb) => {
+    const total = `${clients.length} client${clients.length === 1 ? "" : "s"}`;
+    if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.`;
+    const filtered = inState(clients);
+    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}.`;
+    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}: ${filtered.map((c) => c.label).join("; ")}.`;
+  };
   const parts = [];
   if (wantsManaged || !wantsTechLead) {
     if (managed.length) {
-      parts.push(`${label} manages ${managed.length} client${managed.length === 1 ? "" : "s"}: ${managed.join("; ")}.`);
+      parts.push(describe(managed, "manages"));
     } else if (wantsManaged) {
       parts.push(`${label} manages no clients.`);
     }
   }
   if (wantsTechLead || !wantsManaged) {
     if (techLead.length) {
-      parts.push(`${label} is tech lead for ${techLead.length} client${techLead.length === 1 ? "" : "s"}: ${techLead.join("; ")}.`);
+      parts.push(describe(techLead, "is tech lead for"));
     } else if (wantsTechLead) {
       parts.push(`${label} is not tech lead for any client.`);
     }
@@ -2380,7 +2410,7 @@ function buildPersonClientsAnswer(graph, cleanQ) {
   if (!parts.length) {
     parts.push(`${label} is not recorded as manager or tech lead for any client.`);
   }
-  return { personId: person.id, text: parts.join(" ") };
+  return { personId: person.id, state, text: parts.join(" ") };
 }
 
 // Named edge-target client filters ("which clients are in Seattle?",
@@ -2472,6 +2502,72 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = []) {
   };
 }
 
+// Client asks naming a term no client edge carries used to fall into
+// token noise: "which clients have HIPAA?" led with a decision-record
+// card, "clients using Microsoft 365" matched nothing but that same
+// card. Two honest direct forms: a well-known compliance standard that
+// is not recorded answers none + the recorded standards; a product
+// named only in a stack pattern's facts answers via the clients
+// running that pattern, saying plainly no client record names it.
+const KNOWN_COMPLIANCE_TERMS = [
+  ["hipaa", "HIPAA"], ["gdpr", "GDPR"], ["nist", "NIST"],
+  ["cmmc", "CMMC"], ["fedramp", "FedRAMP"], ["hitrust", "HITRUST"],
+  ["ccpa", "CCPA"], ["sox", "SOX"]
+];
+function buildTermClientsAnswer(graph, cleanQ) {
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  if (!has("clients", "client", "records", "record")) return null;
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+  const clientIdsAll = [...new Set(edges
+    .filter((e) => typeof e?.source === "string" && e.source.startsWith("client-"))
+    .map((e) => e.source))];
+  const recordedStandards = [...new Set(edges
+    .filter((e) => e?.type === "SUBJECT_TO")
+    .map((e) => labelById.get(e.target) || String(e.target)))].sort();
+  let term = null;
+  if (has("soc")) term = "SOC 2";
+  else if (has("iso")) term = "ISO 27001";
+  else {
+    const hit = KNOWN_COMPLIANCE_TERMS.find(([token]) => tokens.includes(token));
+    if (hit) term = hit[1];
+  }
+  if (term) {
+    const recorded = recordedStandards.some((s) =>
+      s.toLowerCase().includes(term.toLowerCase().split(" ")[0]));
+    if (recorded) return null;
+    return {
+      term,
+      kind: "compliance",
+      clientIds: [],
+      nodeIds: [],
+      text: `No clients are recorded as subject to ${term} (0 of ${clientIdsAll.length}). Recorded compliance standards: ${recordedStandards.join("; ")}.`
+    };
+  }
+  if ((has("microsoft") && has("365")) || has("m365")) {
+    const patterns = nodes.filter((n) =>
+      (Array.isArray(n?.facts) ? n.facts : []).some((f) =>
+        String(f?.text || f?.label || f || "").includes("Microsoft 365")));
+    const runners = [...new Set(edges
+      .filter((e) => e?.type === "RUNS_STACK" && patterns.some((p) => p.id === e.target))
+      .map((e) => e.source))];
+    const labels = runners.map((id) => labelById.get(id) || id).sort();
+    const patternPart = patterns.length
+      ? ` It is mentioned in ${patterns.map((p) => labelById.get(p.id)).join("; ")}, run by ${labels.length} client${labels.length === 1 ? "" : "s"}${labels.length ? `: ${labels.join("; ")}` : ""}.`
+      : " It is not mentioned in any stack pattern either.";
+    return {
+      term: "Microsoft 365",
+      kind: "pattern-fact",
+      clientIds: labels.map((l) => l.split(" ")[0]),
+      nodeIds: patterns.map((p) => p.id),
+      text: `No client record names Microsoft 365 directly.${patternPart}`
+    };
+  }
+  return null;
+}
+
 export function askSyntheticRecords({
   graph,
   stateFile,
@@ -2526,7 +2622,10 @@ export function askSyntheticRecords({
   // Person-scoped client lists answer from the role edges alone: the
   // token-search matches (every record the word "clients" hit) must not
   // trail behind as citations naming clients this person does not hold.
-  const personClients = explicitId ? null : buildPersonClientsAnswer(graph, search.q);
+  const evaluatedRecords = runStalenessCheck({
+    graph, stateFile, windowDays: search.windowDays, asOf: search.asOf
+  }).records;
+  const personClients = explicitId ? null : buildPersonClientsAnswer(graph, search.q, evaluatedRecords);
   if (personClients) {
     matches = [];
     nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
@@ -2673,9 +2772,6 @@ export function askSyntheticRecords({
       }
     }
   }
-  const evaluatedRecords = runStalenessCheck({
-    graph, stateFile, windowDays: search.windowDays, asOf: search.asOf
-  }).records;
   // Named target filters are more specific than the aggregate roster:
   // "list clients in Seattle" must not return every client.
   const targetFilter = (!compare && !personClients && !clientRelation && !connections && !explicitId)
@@ -2684,6 +2780,15 @@ export function askSyntheticRecords({
   if (targetFilter) {
     matches = [];
     nodeMatches = nodeMatches.filter((n) => targetFilter.targetIds.includes(n.id));
+  }
+  // Unknown-term client asks (HIPAA, Microsoft 365) answer honest and
+  // exclusive instead of leading with a stray decision-record card.
+  const termFilter = (!compare && !personClients && !clientRelation && !connections && !targetFilter && !explicitId)
+    ? buildTermClientsAnswer(graph, search.q)
+    : null;
+  if (termFilter) {
+    matches = [];
+    nodeMatches = nodeMatches.filter((n) => termFilter.nodeIds.includes(n.id));
   }
   const staleSummary = {
     total: matches.length,
@@ -2755,6 +2860,8 @@ export function askSyntheticRecords({
     answer = clientRelation.text;
   } else if (targetFilter) {
     answer = targetFilter.text;
+  } else if (termFilter) {
+    answer = termFilter.text;
   } else if (aggregate?.exclusive) {
     answer = aggregate.text;
   } else if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
@@ -2777,7 +2884,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if (aggregate?.exclusive && !compare && !personClients && !clientRelation && !connections && !targetFilter) {
+  if (aggregate?.exclusive && !compare && !personClients && !clientRelation && !connections && !targetFilter && !termFilter) {
     matches = [];
     nodeMatches = [];
   }
@@ -2811,6 +2918,9 @@ export function askSyntheticRecords({
         clientIds: targetFilter.clientIds,
         state: targetFilter.state
       }
+      : null,
+    termFilter: termFilter
+      ? { term: termFilter.term, kind: termFilter.kind, clientIds: termFilter.clientIds }
       : null,
     matches,
     nodeMatches,
