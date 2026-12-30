@@ -5,13 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!--
     Content Security Policy: scripts and styles only from this site, and the
-    only network destinations allowed are this site (for graph.json),
-    api.github.com (for the dump uploads and the connection test), and the
-    tailnet (*.ts.net) for the optional live backend — silently skipped
-    off-tailnet via the baked static fallback.
+    only network destinations allowed are this site (for graph.json) and the
+    local synthetic MSP backend on 127.0.0.1:3000. No GitHub, no tailnet.
   -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://*.ts.net; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#07080d">
@@ -374,7 +372,7 @@
   </div>
 
   <!-- S4:begin -->
-  <section class="askbar" id="askbar" aria-label="Ask the brain" hidden>
+  <section class="askbar" id="askbar" aria-label="Ask the brain">
     <!-- S7:begin -->
     <div class="onebar-results" id="onebar-results" hidden></div>
     <!-- S7:end -->

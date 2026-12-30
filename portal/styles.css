@@ -2278,3 +2278,29 @@ body:not(.view-3d) .onebar-toggle { bottom: 172px; right: 18px; }
 .mode-chip[hidden] { display: none; }
 .mode-chip[data-mode="LIVE"] { color: var(--success); border-color: currentColor; }
 .mode-chip[data-mode="FALLBACK"] { color: var(--warn); border-color: rgba(255, 181, 71, 0.4); }
+
+/* ---- Orb skin (theme only): black void, cortex teal / purple / pink, star-heart accent ---- */
+:root {
+  --bg: #000000;
+  --bg-2: #04050a;
+  --surface: rgba(6, 8, 14, 0.82);
+  --surface-solid: #05060b;
+  --border: rgba(120, 220, 214, 0.12);
+  --border-strong: rgba(120, 220, 214, 0.28);
+  --accent: #b78cff;
+  --accent-2: #8a5cf0;
+  --accent-glow: #ff7ab8;
+  --idea: #3fe0cf;
+  --cluster: #b78cff;
+  --target: #ff7ab8;
+}
+html, body { background: #000; }
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(ellipse 55% 45% at 50% 52%, rgba(63, 224, 207, 0.07), transparent 70%),
+    radial-gradient(ellipse 45% 40% at 62% 46%, rgba(183, 140, 255, 0.06), transparent 70%),
+    radial-gradient(ellipse 35% 30% at 42% 60%, rgba(255, 122, 184, 0.05), transparent 70%);
+}
+.updates-toggle::after { content: " ✦"; color: #ff7ab8; }
+.btn-primary, .askbar-go { background: linear-gradient(135deg, #3fe0cf, #b78cff 55%, #ff7ab8); color: #05060b; }

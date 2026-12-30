@@ -68,11 +68,14 @@ function expandQueryVariants(q, groups) {
   // Config
   // ---------------------------------------------------------------------------
   const CONFIG = {
-    owner: 'Vrdevil44',
-    repo: 'dream-brain',
-    dumpDir: 'daily-dump',
+    // Public synthetic mode: no GitHub, no personal repo, no tailnet. The only
+    // network destinations are this site and the local synthetic MSP backend.
+    owner: '',
+    repo: '',
+    dumpDir: 'local-dump',
     graphUrl: 'graph.json',
-    apiBase: 'https://api.github.com',
+    apiBase: '',
+    mspBase: (window.BRAIN_CONFIG && window.BRAIN_CONFIG.MSP_BASE) || 'http://127.0.0.1:3000',
     tokenKey: 'secondBrain.githubToken',
   };
 
@@ -125,7 +128,7 @@ function expandQueryVariants(q, groups) {
       const isGraph = u.pathname.endsWith('/' + CONFIG.graphUrl) || u.pathname === '/' + CONFIG.graphUrl;
       const isMfa = u.pathname.endsWith('/mfa.json') || u.pathname === '/mfa.json';
       const isLive = u.pathname.endsWith('/live-state.json') || u.pathname === '/live-state.json';
-      const isKb = u.pathname.endsWith('/knowledge-base.json') || u.pathname === '/knowledge-base.json';
+      const isKb = false; // knowledge-base.json is never loaded or served in synthetic mode
       const isCensus = u.pathname.endsWith('/census.json') || u.pathname === '/census.json';
       const isKindSlots = u.pathname.endsWith('/kind-slots.json') || u.pathname === '/kind-slots.json';
       const isPhases = u.pathname.endsWith('/phases.json') || u.pathname === '/phases.json';
@@ -138,18 +141,8 @@ function expandQueryVariants(q, groups) {
       throw new Error('Blocked by privacy rule: ' + m + ' ' + u.pathname);
     }
 
-    if (u.origin === CONFIG.apiBase) {
-      if (m === 'GET' && u.pathname === '/user') return;
-      if (m === 'PUT' && u.pathname.startsWith(DUMP_PATH_PREFIX) && !u.pathname.includes('..')) return;
-      // Updates log: recent commits (private repo, needs token).
-      if (m === 'GET' && /^\/repos\/[^/]+\/dream-brain\/commits/.test(u.pathname)) return;
-      // Sync-now: dispatch the workflow and poll its status.
-      const wf = `/repos/${CONFIG.owner}/dream-brain/actions/`;
-      if (m === 'POST' && u.pathname === wf + 'workflows/sync.yml/dispatches') return;
-      if (m === 'GET' && u.pathname === wf + 'workflows/sync.yml/runs') return;
-      if (m === 'GET' && /^\/repos\/[^/]+\/dream-brain\/actions\/runs\/\d+$/.test(u.pathname)) return;
-      if (m === 'GET' && /^\/repos\/[^/]+\/dream-brain\/actions\/runs\/\d+\/jobs$/.test(u.pathname)) return;
-    }
+    // The local synthetic MSP backend: read-only GETs of /api/msp/*.
+    if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && /^\/api\/msp\/(summary|graph|ask|health|records|questions|changelog|export)/.test(u.pathname)) return;
     throw new Error('Blocked by privacy rule: ' + m + ' ' + u.origin + u.pathname);
   }
 
@@ -1091,7 +1084,7 @@ function expandQueryVariants(q, groups) {
       if (data !== body) hashText = JSON.stringify(data, null, 2) + '\n';
       graphData = data; // decrypted graph stays in memory only
       await loadKindRegistry(); // before first paint: both renderers colour from it
-      $('#open-kb').hidden = false; // KB entry point: only after a full unlock
+      $('#open-kb').hidden = true; // no Knowledge Base in synthetic mode (its file is never loaded)
       await renderView();
       kickWindowSession();
       loadCensus(hashText); // after first paint; same failure discipline: any failure -> no census
@@ -2829,7 +2822,55 @@ function expandQueryVariants(q, groups) {
   $('#dump-scrim').addEventListener('click', () => { if (!dump.uploading) closeDump(); });
   $('#dump-open-settings').addEventListener('click', openSettings);
 
-  // ---- Sync now ---------------------------------------------------------------
+  // ---- Local synthetic mode: Sync, Dump and Ask without GitHub ---------------------
+  async function mspGet(path) {
+    const r = await guardedFetch(CONFIG.mspBase + path, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  // Sync: read the graph and the backend summary again. Honest when the backend is down.
+  $('#sync-now').addEventListener('click', async (e) => {
+    e.stopImmediatePropagation();
+    const btn = $('#sync-now'); if (btn.disabled) return;
+    btn.disabled = true; const label = btn.querySelector('span'), orig = label.textContent; label.textContent = 'Syncing';
+    try {
+      let line;
+      try { const s = await mspGet('/api/msp/summary'); line = 'Synced: ' + s.totalRecords + ' records, ' + s.fresh + ' fresh, ' + s.stale + ' stale, ' + s.missingInfo + ' missing info'; }
+      catch { line = 'Backend offline. Showing the baked synthetic graph.'; }
+      await loadGraph();
+      toast(line);
+    } catch { toast('Sync failed. Try again.', 'err'); }
+    finally { btn.disabled = false; label.textContent = orig; }
+  }, true);
+  // Dump: save the note as a JSON file on this device. Synthetic data only; nothing is sent.
+  function localDump() {
+    const text = $('#dump-text').value;
+    if (text.length > MAX_TEXT) { showSubmitError('The note is over 50,000 characters.'); return; }
+    if (!text.trim() && !dump.files.length) { showSubmitError('Nothing to save yet. Write a note or add a file.'); return; }
+    if (dump.files.length > MAX_FILES) { showSubmitError('Too many files. The limit is ' + MAX_FILES + '.'); return; }
+    for (const f of dump.files) { const err = validateFile(f.file); if (err) { showSubmitError(err); return; } }
+    const now = new Date(), pad = (n) => String(n).padStart(2, '0');
+    const day = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const body = { kind: 'synthetic-local-dump', savedAt: now.toISOString(), note: text.trim(), files: dump.files.map((f) => ({ name: f.name, size: f.file.size })) };
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' })); a.download = 'synthetic-dump-' + day + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.json';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $('#dump-clear').click(); closeDump(); toast('Saved ' + a.download + ' (stays on this device)');
+  }
+  // Ask: the local deterministic MSP answer (no LLM, synthetic records only).
+  async function localAsk() {
+    const input = $('#askbar-input'), q = input.value.trim(); if (!q) return;
+    const panel = $('#askbar-panel'), ans = $('#askbar-answer'), qEl = $('#askbar-question');
+    panel.hidden = false; qEl.hidden = false; qEl.textContent = q; ans.textContent = 'Looking…'; $('#askbar-cites').replaceChildren();
+    try {
+      const r = await mspGet('/api/msp/ask?q=' + encodeURIComponent(q.slice(0, 200)) + '&limit=5');
+      ans.textContent = r.answer || 'No match.';
+      $('#askbar-cites').replaceChildren(...(Array.isArray(r.matches) ? r.matches : []).map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || ''); return li; }));
+    } catch { ans.textContent = 'The local backend is offline. Ask needs it.'; }
+  }
+  $('#askbar-go').addEventListener('click', (e) => { e.stopImmediatePropagation(); void localAsk(); }, true);
+  $('#askbar-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); void localAsk(); } }, true);
+
+  // ---- Sync now (legacy GitHub version, unreachable: the capture handler above takes the click) ---
   // On-demand sync triggered DIRECTLY from the portal: dispatches the
   // sync-now GitHub Actions workflow, then polls its run status with a
   // progress dial. No cron polling — the pipeline starts immediately.
@@ -3308,6 +3349,7 @@ function expandQueryVariants(q, groups) {
   async function submitDump() {
     if (dump.uploading) return;
     clearSubmitError();
+    return localDump(); // synthetic mode: the note is saved as a local file, nothing is uploaded anywhere
 
     const token = getToken();
     if (!token) {
@@ -7879,11 +7921,11 @@ function expandQueryVariants(q, groups) {
     const bar = $('#askbar');
     if (!bar) return;
     const v = (() => { try { return window.__brainVitals && window.__brainVitals.read(); } catch (e) { return null; } })();
-    bar.hidden = !(v && v.unlocked);
+    bar.hidden = false; // synthetic mode: Ask is always available (local MSP backend)
     const state = askBar.askState(askSnapshot());
     const filing = askBar.attachments.length > 0;
     const banner = $('#askbar-asleep');
-    banner.hidden = state === 'live';
+    banner.hidden = true;
     if (state !== 'live') banner.textContent = askBar.STATE_WORDS[state];
     $('#askbar-input').disabled = askBar.busy;
     $('#askbar-go').disabled = askBar.busy;
@@ -9547,6 +9589,7 @@ function expandQueryVariants(q, groups) {
   // askBar.refresh(); S7 only flips the body.onebar-collapsed class.
   const oneBar = {};
   oneBar.isUnlocked = function () {
+    return true; // synthetic local mode: no lock gate, search and Ask always reachable
     try {
       const v = window.__brainVitals && window.__brainVitals.read();
       return !!(v && v.unlocked);
@@ -9640,7 +9683,6 @@ function expandQueryVariants(q, groups) {
   // ===========================================================================
   // Boot
   // ===========================================================================
-  document.body.classList.add('onebar-collapsed');
   resize();
   updateCounter();
   refreshTokenDot();

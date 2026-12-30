@@ -140,6 +140,18 @@ function matchScore(text, query) {
     'INSTANCE': '#a29bfe',
     'COMPONENT': '#74b9ff',
     'UPDATES': '#c56cf0',
+    // Synthetic MSP relation types (cortex teal / purple / pink skin).
+    'MANAGED_BY': '#3fe0cf',
+    'SERVED_BY': '#5aa2ff',
+    'RUNS_STACK': '#b78cff',
+    'TECH_LEAD': '#ff7ab8',
+    'LOCATED_IN': '#d6e86a',
+    'IN_INDUSTRY': '#ffb547',
+    'MEMBER_OF': '#8be9fd',
+    'SUBJECT_TO': '#ff6b9a',
+    'STANDARD_OF': '#a29bfe',
+    'GOVERNED_BY': '#2ed573',
+    'PART_OF': '#c56cf0',
     'DOMAIN': '#eaf6ff', // visual scaffolding: core -> hub -> facts (his call 2026-10-17)
   };
   const TYPES = Object.keys(TYPE_COLORS);
