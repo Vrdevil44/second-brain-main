@@ -39,10 +39,10 @@
   /* ---------- data ---------- */
   let D = null; let rangeDays = 21; let beat = null; let lastEvt = Date.now(); let streamState = 'connecting';
   async function load() {
-    const [m, g, graph, pr, q, cl, out, h, feed, v2, orgs, tr, bld] = await Promise.all([api('/api/kb/metrics'), api('/api/kb/growth?days=' + rangeDays), api('/api/doc/graph'), api('/api/kb/processes'), api('/api/msp/questions'), api('/api/msp/changelog'), api('/api/outward/status').catch(() => null), api('/api/msp/health'), api('/api/kb/feed?limit=200'), api('/api/v2/counts').catch(() => null), api('/api/doc/orgs').catch(() => null), api('/api/training/status').catch(() => null), api('/api/kb/build').catch(() => null)]);
+    const [m, g, graph, pr, q, cl, out, h, feed, v2, orgs, tr, bld, v2h, box, totp, cfg] = await Promise.all([api('/api/kb/metrics'), api('/api/kb/growth?days=' + rangeDays), api('/api/doc/graph'), api('/api/kb/processes'), api('/api/msp/questions'), api('/api/msp/changelog'), api('/api/outward/status').catch(() => null), api('/api/msp/health'), api('/api/kb/feed?limit=200'), api('/api/v2/counts').catch(() => null), api('/api/doc/orgs').catch(() => null), api('/api/training/status').catch(() => null), api('/api/kb/build').catch(() => null), api('/api/v2/health').catch(() => null), api('/api/box/status').catch(() => null), api('/api/totp/entries').catch(() => null), api('/api/settings').catch(() => null)]);
     let drafts = []; let docTotals = { verified: 0, draft: 0, stale: 0, reviewed: 0 };
     if (orgs && orgs.organizations) { const lists = await Promise.all(orgs.organizations.map((o) => api('/api/doc/orgs/' + encodeURIComponent(o.orgId) + '/documents').then((r) => (r.documents || []).map((d) => Object.assign({ orgName: o.name }, d))).catch(() => []))); const all = lists.flat(); all.forEach((d) => { docTotals[d.status] = (docTotals[d.status] || 0) + 1; }); drafts = all.filter((d) => d.status !== 'verified' && d.status !== 'stale').sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || ''))); docTotals.all = all.length; }
-    D = { m, g, graph, pr, q, cl, out, h, feed, v2, drafts, docTotals, tr, bld };
+    D = { m, g, graph, pr, q, cl, out, h, feed, v2, drafts, docTotals, tr, bld, v2h, box, totp, cfg };
   }
   const series = (streams) => { const beats = (D.g.beats || []); let n = 0; const s = beats.map((b) => { if (!streams || streams.includes(b.stream)) n += 1; return n; }); return s.length ? s : [0]; };
   const spark = (vals) => { const W = 120, H = 34, mx = Math.max(1, ...vals), mn = Math.min(...vals); const pts = vals.map((v, i) => [vals.length > 1 ? (i / (vals.length - 1)) * W : W, H - 3 - ((v - mn) / Math.max(1, mx - mn)) * (H - 6)]); const d = pts.map((p) => p.join(',')).join(' L'); return sv('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', 'aria-hidden': 'true' }, sv('path', { class: 'sa', d: 'M0,' + H + ' L' + d + ' L' + W + ',' + H + ' Z' }), sv('path', { class: 'sp', d: 'M' + d })); };
@@ -60,6 +60,16 @@
   /* ---------- skeleton: a bento of 10 cards, everything above the fold ---------- */
   const R = {}; // refs
   let tileRefs = null;
+  const DOC_NOTES = {
+    circuit: 'Each box is a real backend stage. Clicking a stage opens its live event drawer; bright pulses fire when SSE events land.',
+    verify: 'New onboarded documents start as drafts. Clicking Verify marks a document verified and records a new immutable revision.',
+    act: 'Real-time stream of MSP updates, ingested dumps, document revisions, and Screen Hands runs, newest first.',
+    growth: 'Tracks cumulative brain events over the selected window (3 weeks, 3 months, or all history).',
+    findings: 'Records past their freshness SLA or missing operational facts surface here as questions. Answering clears the flag immediately.',
+    life: 'Shows how a raw note moves from Capture through Write Gate and Consolidation into the Knowledge Graph and Ask index.',
+    facts: 'Single-counter breakdown of documents by verification state and entities by type from /api/v2/counts.',
+    sys: 'Engine room controls: backend and v2 store health, Box Tailnet bridge, local TOTP vault count, GPU training caps, outward advisories, and Settings.'
+  };
   function tabCard(id, cls, title, sub, tabs, extra) {
     const panes = {}; const btns = [];
     const head = el('div', { class: 'kb-tabs', role: 'tablist', 'aria-label': title }, ...tabs.map(([k, label], i) => { const b = el('button', { type: 'button', role: 'tab', class: 'kb-tab' + (i === 0 ? ' on' : ''), 'data-k': k, 'aria-selected': String(i === 0), text: label }); btns.push(b); return b; }));
@@ -69,9 +79,9 @@
     btns.forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
     head.addEventListener('keydown', (e) => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const i = btns.findIndex((b) => b.classList.contains('on')); const n = btns[(i + (e.key === 'ArrowRight' ? 1 : btns.length - 1)) % btns.length]; n.focus(); pick(n.dataset.k); });
     const saved = store.get('sb.kb.tab.' + id, store.get('sb.kb.open.' + id, null)); if (saved && panes[saved]) pick(saved);
-    return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null, head), sub ? el('div', { class: 'kb-sub', text: sub }) : null, body);
+    return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null, head), sub ? el('div', { class: 'kb-sub', text: sub }) : null, DOC_NOTES[id] ? el('p', { class: 'kb-docnote', text: DOC_NOTES[id] }) : null, body);
   }
-  function card(id, cls, title, sub, extra) { const body = el('div', { class: 'kb-body' }); R.sec[id] = body; return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null), sub ? el('div', { class: 'kb-sub', text: sub }) : null, body); }
+  function card(id, cls, title, sub, extra) { const body = el('div', { class: 'kb-body' }); R.sec[id] = body; return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null), sub ? el('div', { class: 'kb-sub', text: sub }) : null, DOC_NOTES[id] ? el('p', { class: 'kb-docnote', text: DOC_NOTES[id] }) : null, body); }
   function skeleton() {
     R.sec = {}; R.tiles = el('div', { class: 'kb-tiles' });
     const rangeBtns = el('div', { class: 'kb-range' }, ...[['3w', 21], ['3m', 90], ['All', 3650]].map(([t, d]) => el('button', { type: 'button', class: 'kb-chip' + (rangeDays === d ? ' on' : ''), 'data-d': d, text: t, 'aria-label': 'Growth range ' + t, onclick: () => { rangeDays = d; main.querySelectorAll('.kb-range .kb-chip').forEach((b) => b.classList.toggle('on', Number(b.dataset.d) === d)); refresh(); } })));
@@ -89,7 +99,7 @@
       card('findings', 'k-find', 'Open questions', 'Answer to refresh a record. Synthetic text only.'),
       tabCard('life', 'k-life', 'Lifecycle', null, [['lifecycle', 'Journey of a fact'], ['flow', 'Walkthrough'], ['loop', 'Think loop']]),
       card('facts', 'k-facts', 'Library mix', 'Counted once, from the one counter.'),
-      tabCard('sys', 'k-sys', 'Machine room', null, [['system', 'Health'], ['training', 'GPU training'], ['procmap', 'Process map'], ['build', 'Build'], ['window', 'Outward window'], ['standing', 'Standing']]));
+      tabCard('sys', 'k-sys', 'Machine room', null, [['system', 'Health'], ['training', 'GPU training'], ['settings', 'Settings'], ['procmap', 'Process map'], ['build', 'Build'], ['window', 'Outward window'], ['standing', 'Standing']]));
     R.sec.changes.classList.add('kb-scroll-y'); R.sec.log.classList.add('kb-scroll-y');
     main.querySelectorAll('.kb-card').forEach((c, i) => c.style.setProperty('--i', String(i)));
     spotlight(); buildBoard(); walk(0); buildLoop();
@@ -183,16 +193,42 @@
       el('div', { class: 'kb-vlist' }, dr.length ? dr.map((x) => el('div', { class: 'kb-vrow' }, el('div', {}, el('strong', { text: x.title }), el('div', { class: 'dx-muted kb-tiny', text: x.orgName + ' · ' + x.domain + ' · ' + x.status })), el('button', { type: 'button', class: 'dx-btn kb-vbtn', text: 'Verify', 'aria-label': 'Verify ' + x.title, onclick: async (e) => { e.currentTarget.disabled = true; try { await api('/api/doc/documents/' + encodeURIComponent(x.docId), { method: 'PATCH', body: { status: 'verified', reason: 'Reviewed in Knowledge Base' } }); toast('Verified "' + x.title + '". Verified documents: ' + (ver + 1) + ' of ' + (dt.all || d.documents) + '.'); await refresh(); } catch (er) { e.currentTarget.disabled = false; toast('Could not verify: ' + er.message); } } }))) : [el('p', { class: 'dx-muted', text: 'Nothing waiting for review.' })]));
     // growth
     R.sec.growth.replaceChildren(chart(D.g.points || [], D.g.totalEvents), el('div', { class: 'dx-muted', text: nf.format(D.g.totalEvents || 0) + ' events in range (client updates, dumps, document revisions). Source: backend event log.' }));
-    // findings
+    // findings (filter null cleanly so DOM replaceChildren never renders literal "null")
     const qs = D.q.questions || [];
-    R.sec.findings.replaceChildren(line(el('strong', { text: D.q.questionCount + ' open questions' }), el('span', { class: 'dx-muted', text: ' · ' + s.stale + ' stale · ' + s.missingInfo + ' missing information' })), ...qs.map((x) => { const inp = el('input', { type: 'text', placeholder: 'Your answer (synthetic data only)' }); return el('div', { class: 'kb-q' }, el('strong', { text: x.label }), ' ', pill(x.status === 'stale' ? 'stale' : 'missing', x.status), el('p', { text: x.question }), el('div', { class: 'kb-edit' }, inp, el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Answer', onclick: async () => { if (!inp.value.trim()) return; try { await api('/api/msp/answer', { method: 'POST', body: { questionId: x.questionId, clientId: x.clientId, field: x.field, answer: inp.value.trim() } }); await refresh(); } catch (e) { inp.value = ''; inp.placeholder = 'Could not save: ' + e.message; } } }))); }), qs.length ? null : el('p', { class: 'dx-muted', text: 'Nothing is waiting for an answer.' }));
+    const findingItems = [
+      line(el('strong', { text: D.q.questionCount + ' open questions' }), el('span', { class: 'dx-muted', text: ' · ' + s.stale + ' stale · ' + s.missingInfo + ' missing information' })),
+      ...qs.map((x) => { const inp = el('input', { type: 'text', placeholder: 'Your answer (synthetic data only)' }); return el('div', { class: 'kb-q' }, el('strong', { text: x.label }), ' ', pill(x.status === 'stale' ? 'stale' : 'missing', x.status), el('p', { text: x.question }), el('div', { class: 'kb-edit' }, inp, el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Answer', onclick: async () => { if (!inp.value.trim()) return; try { await api('/api/msp/answer', { method: 'POST', body: { questionId: x.questionId, clientId: x.clientId, field: x.field, answer: inp.value.trim() } }); toast('Answered ' + x.label); await refresh(); } catch (e) { inp.value = ''; inp.placeholder = 'Could not save: ' + e.message; } } }))); })
+    ];
+    if (!qs.length) findingItems.push(el('p', { class: 'dx-muted', text: 'Nothing is waiting for an answer.' }));
+    R.sec.findings.replaceChildren(...findingItems);
     // changes
     const cl = D.cl.entries || []; const byA = {}; cl.forEach((c) => { byA[c.action] = (byA[c.action] || 0) + 1; });
     R.sec.changes.replaceChildren(line(el('span', { text: 'Latest changelog entries: ' + D.cl.total }), ...Object.entries(byA).map(([k, v]) => el('span', { class: 'kb-chip', text: k + ' ' + v }))), line(el('span', { text: 'Revisions kept ' + d.revisions + ' · retired versions stay readable.' })), el('div', { class: 'kb-feedl' }, cl.slice(0, 12).map((c) => el('div', {}, el('span', { class: 'ty', text: c.action }), el('time', { text: ago(c.at) }), el('span', { text: [c.dumpId, c.clientId, (c.linkedClients || []).join(', ')].filter(Boolean).join(' · ') })))));
-    // system
+    // system (with v2 event-store health, Box Tailnet bridge, and local TOTP vault metadata)
     const sysBox = R.sec.system; const pr = D.pr.processes || [];
     if (!sysBox.dataset.mounted) { sysBox.dataset.mounted = '1'; sysBox.replaceChildren(el('div', { id: 'kb-sysinfo' })); mountProc(); }
-    document.getElementById('kb-sysinfo').replaceChildren(line(el('span', { text: 'Backend commit ' + (D.h.commit || 'unknown') + ' · up ' + Math.round(D.h.uptimeSeconds / 60) + ' min · writes ' + D.h.writeAuth + ' · ' + D.h.datasetRecordCount + ' records · state ' + D.h.stateStatus })), el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Process', 'Status', 'Detail'].map((t) => el('th', { text: t })))), el('tbody', {}, pr.map((p) => el('tr', {}, el('td', { text: p.label }), el('td', {}, pill(/running|active/.test(p.status) ? 'fresh' : 'stale', p.status)), el('td', { class: 'dx-muted', text: p.sseClients != null ? p.sseClients + ' live clients' : p.recentRestarts != null ? p.recentRestarts + ' restarts' : '' }))))));
+    const v2h = D.v2h; const box = D.box; const totp = D.totp;
+    document.getElementById('kb-sysinfo').replaceChildren(
+      line(el('span', { text: 'Backend commit ' + (D.h.commit || 'unknown') + ' · up ' + Math.round(D.h.uptimeSeconds / 60) + ' min · writes ' + D.h.writeAuth + ' · ' + D.h.datasetRecordCount + ' records · state ' + D.h.stateStatus })),
+      v2h ? line(pill(v2h.count_drift ? 'stale' : 'fresh', 'v2 store: ' + (v2h.count_drift ? 'drift' : 'synced')), el('span', { class: 'dx-muted', text: 'seq ' + v2h.last_seq + ' · ' + v2h.open_asks + ' asks · ' + v2h.open_heals + ' heals · ' + v2h.stale_fields + ' stale fields' })) : null,
+      box ? line(pill(box.configured && box.reachable ? 'fresh' : 'stale', 'Box bridge: ' + (box.configured ? (box.reachable ? 'connected' : 'offline') : 'local only')), el('span', { class: 'dx-muted', text: 'TOTP local vault: ' + (totp ? totp.count + ' entries (local only)' : 'unavailable') })) : null,
+      el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Process', 'Status', 'Detail'].map((t) => el('th', { text: t })))), el('tbody', {}, pr.map((p) => el('tr', {}, el('td', { text: p.label }), el('td', {}, pill(/running|active/.test(p.status) ? 'fresh' : 'stale', p.status)), el('td', { class: 'dx-muted', text: p.sseClients != null ? p.sseClients + ' live clients' : p.recentRestarts != null ? p.recentRestarts + ' restarts' : '' })))))
+    );
+    // settings tab (live /api/settings)
+    if (R.sec.settings) {
+      const cfg = D.cfg && D.cfg.settings ? D.cfg.settings : null;
+      if (cfg) {
+        const owBtn = el('button', { type: 'button', class: 'dx-btn ' + (cfg.outwardWindowEnabled ? 'dx-primary' : ''), text: 'Outward window: ' + (cfg.outwardWindowEnabled ? 'ON' : 'OFF'), onclick: async (e) => { e.currentTarget.disabled = true; try { await api('/api/settings', { method: 'PATCH', body: { outwardWindowEnabled: !cfg.outwardWindowEnabled } }); toast('Outward window ' + (!cfg.outwardWindowEnabled ? 'enabled' : 'disabled') + '.'); await refresh(); } catch (er) { toast('Could not update setting: ' + er.message); e.currentTarget.disabled = false; } } });
+        const sla = cfg.freshnessWindowDays || {};
+        R.sec.settings.replaceChildren(
+          line(owBtn, pill(cfg.aiEnabled ? 'stale' : 'fresh', 'AI model: ' + (cfg.aiEnabled ? 'ON' : 'OFF (default)'))),
+          line(el('span', { text: 'Idle auto-lock: ' + cfg.idleLockMinutes + ' min' })),
+          line(el('span', { class: 'dx-muted', text: 'Freshness SLAs: default ' + sla.default + 'd · backup ' + sla.backup + 'd · network ' + sla.network + 'd · compliance ' + sla.compliance + 'd' }))
+        );
+      } else {
+        R.sec.settings.replaceChildren(el('p', { class: 'dx-muted', text: 'Settings endpoint /api/settings unavailable.' }));
+      }
+    }
     // activity
     const bs = {}, ba = {}; E.forEach((e) => { bs[e.stream] = (bs[e.stream] || 0) + 1; ba[e.action.replace(/_v\d+$/, '')] = (ba[e.action.replace(/_v\d+$/, '')] || 0) + 1; }); const mx = Math.max(1, ...Object.values(bs));
     R.sec.activity.replaceChildren(el('h3', { text: 'By stream' }), ...Object.entries(bs).map(([k, v]) => el('div', { class: 'kb-act' }, el('span', { text: k }), bar((v / mx) * 100), el('strong', { text: v }))), el('h3', { text: 'By action' }), ...Object.entries(ba).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => el('div', { class: 'kb-act' }, el('span', { text: k }), bar((v / Math.max(...Object.values(ba))) * 100), el('strong', { text: v }))));

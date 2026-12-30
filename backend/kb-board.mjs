@@ -46,12 +46,12 @@ export function mapEventTypeToKbStage(type = "") {
   const t = String(type || "").toLowerCase();
   if (t.includes("dump")) return "capture";
   if (t.includes("answer") || t.includes("patch") || t.includes("create") || t.includes("org_")) return "gate";
-  if (t.includes("onboard") || t.includes("template") || t.includes("import") || t.includes("sync")) return "consolidation";
+  if (t.includes("onboard") || t.includes("template") || t.includes("import") || t.includes("sync") || t.startsWith("v2.")) return "consolidation";
   if (t.includes("graph") || t.includes("document") || t.includes("configuration") || t.includes("password")) return "graph";
   if (t.includes("ask") || t.includes("search")) return "ask";
   if (t.includes("outward")) return "outward";
   if (t.includes("refus") || t.includes("block") || t.includes("reject")) return "rejected";
-  if (t.includes("screen_hands") || t.includes("worker")) return "worker";
+  if (t.includes("screen_hands") || t.includes("worker") || t.includes("settings") || t.includes("training")) return "worker";
   return "loop";
 }
 

@@ -37,6 +37,7 @@ import { getKbMetrics, getKbFeed, getKbGrowth, getKbGrowthReplay, getKbProcesses
 import { getKbBoard, getKbLifecycle, getKbFacts, getKbActivity, getKbStanding, getKbStageEvents, getKbBuild, getKbGrowthExtended, mapEventTypeToKbStage } from "./kb-board.mjs";
 import { EventsStore } from "./events-store.mjs";
 import { listTrainingChunks, getTrainingStatus, recordTrainingRun, runTrainingGate, rollbackTrainingAdapter } from "./training-lane.mjs";
+import { getSettings, patchSettings, loadSettings } from "./settings-store.mjs";
 import { buildUnifiedBrainGraph } from "./graph-builder.mjs";
 import { listTotpEntries, registerTotpEntry, generateTotpCode, deleteTotpEntry } from "./totp-vault.mjs";
 import { getOutwardStatus, runOutwardCheck } from "./outward-window.mjs";
@@ -83,6 +84,7 @@ const OUTWARD_LOG_FILE = process.env.BRAIN_OUTWARD_LOG_FILE || nodePath.resolve(
 const WATCHDOG_LOG_FILE = process.env.BRAIN_WATCHDOG_LOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/dev-all.log");
 const V2_EVENTS_FILE = process.env.BRAIN_V2_EVENTS_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/v2-events.jsonl");
 const TRAINING_STATE_FILE = process.env.BRAIN_TRAINING_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/training-lane-state.json");
+const SETTINGS_FILE = process.env.BRAIN_SETTINGS_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/settings.json");
 const v2Store = new EventsStore({ eventsFile: V2_EVENTS_FILE });
 const SERVER_BOOT_MS = Date.now();
 const APP_VERSION = (() => {
@@ -1217,6 +1219,9 @@ function portalAskConfirm(req, res) {
     if (size > 2048 || !data || typeof data.token !== "string") return portalReply(res, 400, { error: "bad_request" }, echo);
     try {
       const out = await handleAskConfirm({ token: data.token, cancel: data.cancel === true });
+      if (out.ok && !data.cancel) {
+        mspEventBus.emit("msp.dump", { source: "ask-confirm", entityId: out.dumpId || "ask-confirm", action: "ask_confirm" });
+      }
       return portalReply(res, out.status || 200, out, echo);
     } catch (e) {
       return portalReply(res, 500, { error: "confirm_internal" }, echo);
@@ -1321,7 +1326,7 @@ async function historyCatchupLine(baseBuf) {
 const server = http.createServer((req, res) => {
   let path = "/";
   try { path = new URL(req.url, "http://x").pathname; } catch (e) {}
-  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/");
+  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/") || path === "/api/settings";
   const reqStartMs = isMspPath ? Date.now() : 0;
   const reqId = isMspPath ? makeRequestId(req.headers["x-request-id"]) : "";
   if (isMspPath) {
@@ -1344,7 +1349,7 @@ const server = http.createServer((req, res) => {
   if (path === "/api/window-session" && windowOpen()) return portalWindowSession(req, res);
   if (req.method === "OPTIONS") {
     // Scoped CORS for /api/msp/*: local orb origin only, never wildcard '*'.
-    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/")) {
+    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/") || path === "/api/settings") {
       const origin = mspCorsOrigin(req);
       if (!origin) {
         res.writeHead(403, mspSecurityHeaders(reqId, { "Content-Type": "application/json", "Vary": "Origin" }));
@@ -1373,7 +1378,7 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path === "/api/msp/stream" || path === "/api/msp/events" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/")
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path === "/api/msp/stream" || path === "/api/msp/events" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/") || path === "/api/settings"
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
@@ -2092,6 +2097,39 @@ const server = http.createServer((req, res) => {
       });
     }
     return sendJson({ ok: false, status: 404, error: "unknown_screen_hands_route" });
+  } else if (path === "/api/settings") {
+    const sendJson = (out) => {
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    };
+    if (req.method === "GET") return sendJson(getSettings({ settingsFile: SETTINGS_FILE }));
+    if (req.method === "PATCH") {
+      const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+      if (!authCheck.ok) return sendJson({ ok: false, status: 401, error: authCheck.error });
+      const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+      if (!rl.ok) {
+        res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+      }
+      const chunks = []; let size = 0; let tooLarge = false;
+      req.on("data", (c) => {
+        if (tooLarge) return;
+        size += c.length;
+        if (size > 4096) { tooLarge = true; sendJson({ ok: false, status: 413, error: "payload_too_large" }); req.resume(); }
+        else chunks.push(c);
+      });
+      req.on("end", () => {
+        if (tooLarge) return;
+        let data = null;
+        try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
+        if (!data || typeof data !== "object" || Array.isArray(data)) return sendJson({ ok: false, status: 400, error: "invalid JSON body" });
+        const out = patchSettings({ settingsFile: SETTINGS_FILE, body: data });
+        if (out.ok) mspEventBus.emit("settings.updated", { source: "settings-store", action: "patch_settings" });
+        sendJson(out);
+      });
+      return;
+    }
+    return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
   } else if (path.startsWith("/api/training/")) {
     const sendJson = (out) => {
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
@@ -2493,7 +2531,10 @@ const server = http.createServer((req, res) => {
         let data = null;
         try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) {}
         if (!data || typeof data !== "object" || Array.isArray(data)) return sendJson({ ok: false, status: 400, error: "invalid JSON body" });
-        sendJson(runOutwardCheck({ logFile: OUTWARD_LOG_FILE, body: data }));
+        const cfg = loadSettings(SETTINGS_FILE);
+        const out = runOutwardCheck({ logFile: OUTWARD_LOG_FILE, body: data, enabled: cfg.outwardWindowEnabled });
+        mspEventBus.emit(out.ok ? "outward.check" : "outward.blocked", { source: "outward-window", action: out.ok ? "check" : "blocked" });
+        sendJson(out);
       });
       return;
     }
@@ -2734,7 +2775,11 @@ const server = http.createServer((req, res) => {
           windowDays: data.windowDays !== undefined ? data.windowDays : DEFAULT_WINDOW_DAYS,
           asOf: data.asOf || undefined
         });
-        if (out.ok) mspEventBus.emit("msp.dump", { entityId: out.dumpId, action: "dump", summary: out.summary, meta: { linkedClients: out.linkedClients, updatedClients: out.updatedClients } });
+        if (out.ok) {
+          const cls = v2Store.classify({ text: data.text });
+          if (cls.ok) out.classification = { reasons: cls.reasons, proposedEvents: cls.proposedEvents };
+          mspEventBus.emit("msp.dump", { entityId: out.dumpId, action: "dump", summary: out.summary, meta: { linkedClients: out.linkedClients, updatedClients: out.updatedClients } });
+        }
         res.writeHead(out.status || 201, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
         res.end(JSON.stringify(out));
       });

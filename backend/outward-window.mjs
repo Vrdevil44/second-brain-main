@@ -16,38 +16,20 @@ const SECRET_OR_CRED_RE = /\b(password|passwd|passcode|secret|otp|totp|api[_-]?k
 const PERSON_OR_CONTACT_RE = /\b(mr\.|mrs\.|ms\.|dr\.|phone:|cell:|mobile:|ssn|sin\b|dob\b|employee\s+name|client\s+name)\b/i;
 
 const SYNTHETIC_ADVISORIES = [
-  {
-    id: "ADV-FW-001",
-    kind: "vulnerability",
-    vendor: "Firewall",
-    topic: "SSL-VPN / Management Interface Hardening",
-    severity: "high",
-    summary: "Disable WAN management access, enforce MFA on SSL-VPN, and verify firmware currency within 30 days."
-  },
-  {
-    id: "ADV-M365-002",
-    kind: "procedure",
-    vendor: "Microsoft 365",
-    topic: "Conditional Access & Break-Glass Baseline",
-    severity: "medium",
-    summary: "Block legacy authentication, require phishing-resistant MFA for admins, and keep two break-glass accounts excluded with vault-pointer monitoring."
-  },
-  {
-    id: "ADV-BKP-003",
-    kind: "procedure",
-    vendor: "Backup & DR",
-    topic: "3-2-1 Immutable Backup Restore Drill",
-    severity: "medium",
-    summary: "Verify immutable repository lock and run a documented restore drill at least every 30 days."
-  },
-  {
-    id: "ADV-AD-004",
-    kind: "vulnerability",
-    vendor: "Active Directory",
-    topic: "NTLM / LDAP Signing & Tiered Admin Separation",
-    severity: "high",
-    summary: "Enforce LDAP signing/channel binding and isolate Domain Admin credentials from standard workstations."
-  }
+  { id: "ADV-FW-001", kind: "vulnerability", vendor: "Firewall", topic: "SSL-VPN and Management Interface Hardening", severity: "high", summary: "Disable WAN management access, enforce MFA on SSL-VPN, and verify firmware currency within 30 days." },
+  { id: "ADV-M365-002", kind: "procedure", vendor: "Microsoft 365", topic: "Conditional Access and Break-Glass Baseline", severity: "medium", summary: "Block legacy authentication, require phishing-resistant MFA for admins, and keep two break-glass accounts excluded with vault-pointer monitoring." },
+  { id: "ADV-BKP-003", kind: "procedure", vendor: "Backup and DR", topic: "3-2-1 Immutable Backup Restore Drill", severity: "medium", summary: "Verify immutable repository lock and run a documented restore drill at least every 30 days." },
+  { id: "ADV-AD-004", kind: "vulnerability", vendor: "Active Directory", topic: "NTLM and LDAP Signing with Tiered Admin Separation", severity: "high", summary: "Enforce LDAP signing and channel binding, disable NTLMv1, and isolate Domain Admin credentials from standard workstations." },
+  { id: "ADV-INTUNE-005", kind: "procedure", vendor: "Microsoft Intune", topic: "BitLocker Escrow and Endpoint Compliance Policy", severity: "medium", summary: "Verify BitLocker recovery keys escrow to Entra ID and require compliant device status in Conditional Access." },
+  { id: "ADV-VMW-006", kind: "vulnerability", vendor: "VMware ESXi", topic: "Hypervisor Management Network Isolation and Patching", severity: "high", summary: "Keep ESXi and vCenter management interfaces on an isolated VLAN with no internet exposure and apply quarterly security patches." },
+  { id: "ADV-HV-007", kind: "procedure", vendor: "Hyper-V", topic: "Cluster Quorum and Checkpoint Hygiene", severity: "low", summary: "Audit stale VM checkpoints weekly, confirm cluster witness quorum, and test host failover quarterly." },
+  { id: "ADV-SW-008", kind: "procedure", vendor: "Switches and VLANs", topic: "Management VLAN, Spanning Tree and Port Security", severity: "medium", summary: "Separate management VLAN from user and IoT subnets, enable BPDU guard on access ports, and back up running configs." },
+  { id: "ADV-WIFI-009", kind: "vulnerability", vendor: "Wireless", topic: "WPA3 Enterprise and Guest Client Isolation", severity: "medium", summary: "Enforce WPA3/WPA2-AES with client isolation on guest SSIDs and isolate IoT devices from corporate VLANs." },
+  { id: "ADV-DNS-010", kind: "procedure", vendor: "DNS and Mail Auth", topic: "SPF, DKIM and DMARC Enforcement", severity: "medium", summary: "Verify SPF lookup count stays under 10, rotate DKIM keys annually, and progress DMARC policy to quarantine or reject." },
+  { id: "ADV-RMM-011", kind: "vulnerability", vendor: "RMM and Patching", topic: "RMM Agent MFA, Script Signing and Patch SLA", severity: "high", summary: "Require hardware MFA on RMM consoles, enforce script approval workflows, and patch critical OS vulnerabilities within 14 days." },
+  { id: "ADV-EDR-012", kind: "procedure", vendor: "Endpoint Security", topic: "EDR Tamper Protection and Exclusion Review", severity: "medium", summary: "Confirm EDR tamper protection is enabled across all endpoints and review path exclusions every 90 days." },
+  { id: "ADV-VPN-013", kind: "vulnerability", vendor: "Remote Access VPN", topic: "Split-Tunnel Policy and Stale Certificate Revocation", severity: "medium", summary: "Revoke VPN certificates immediately on user offboarding and enforce MFA on all remote access tunnels." },
+  { id: "ADV-COMP-014", kind: "procedure", vendor: "Compliance and Governance", topic: "Quarterly Access Review and Offboarding Checklist", severity: "low", summary: "Run quarterly privileged-role reviews and verify token revocation plus mailbox conversion on every offboarding." }
 ];
 
 function appendLog(logFile, entry) {
@@ -107,7 +89,10 @@ export function getOutwardStatus({ logFile } = {}) {
   };
 }
 
-export function runOutwardCheck({ logFile, body } = {}) {
+export function runOutwardCheck({ logFile, body, enabled = true } = {}) {
+  if (enabled === false) {
+    return { ok: false, status: 409, error: "outward_window_disabled", note: "Outward Window is turned off in Settings." };
+  }
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, status: 400, error: "check body must be a JSON object" };
   }

@@ -709,6 +709,59 @@ export class EventsStore {
       else if (ev.kind === "relation.added" && ev.verb !== "CORE_LINK") diff.linked.push({ rid: ev.rid, from: ev.from, verb: ev.verb, to: ev.to });
     }
 
+    // Post-append healing detectors (propose only, never auto-merge or auto-delete)
+    const proposals = [];
+    for (const created of diff.born) {
+      const normName = String(created.name || "").trim().toLowerCase();
+      for (const other of this.state.entities.values()) {
+        if (!other.alive || other.id === created.id || other.type !== created.type) continue;
+        const otherNames = [other.name, ...(other.aliases || [])].map((n) => String(n || "").trim().toLowerCase());
+        if (normName && otherNames.includes(normName)) {
+          proposals.push({
+            kind: "heal.proposed",
+            hid: `heal-dup-${created.id}-${other.id}`,
+            rule: "duplicate-entity",
+            detail: `Normalized name "${created.name}" matches existing ${other.type} (${other.id}). Propose human merge review.`,
+            ids: [created.id, other.id]
+          });
+          break;
+        }
+      }
+      if (created.type === "Client") {
+        const hasOwner = [...this.state.relations.values()].some((r) => !r.ended && r.verb === "MANAGED_BY" && r.from === created.id);
+        if (!hasOwner) {
+          proposals.push({
+            kind: "heal.proposed",
+            hid: `heal-unowned-${created.id}`,
+            rule: "unowned-client",
+            detail: `Client "${created.name}" (${created.id}) has no active MANAGED_BY person. Propose reassignment.`,
+            ids: [created.id]
+          });
+        }
+      }
+    }
+    if (proposals.length > 0) {
+      const healStamped = [];
+      for (const p of proposals) {
+        if (this.state.heals.has(p.hid)) continue;
+        nextSeq += 1;
+        const hEv = { ...p, seq: nextSeq, t: nowIso, actor: "detector" };
+        apply(this.state, hEv);
+        this.events.push(hEv);
+        healStamped.push(hEv);
+      }
+      if (healStamped.length > 0 && this.eventsFile) {
+        const fd = fs.openSync(this.eventsFile, "a");
+        try {
+          fs.writeSync(fd, healStamped.map((e) => JSON.stringify(e)).join("\n") + "\n", null, "utf8");
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+      prepared.push(...healStamped);
+    }
+
     const counts = countsOf(this.state);
     for (const ev of prepared) {
       this.broadcastSse({ seq: ev.seq, kind: ev.kind, summary: summarizeEvent(ev), as_of: ev.t, counts });
@@ -721,7 +774,8 @@ export class EventsStore {
       last_seq: this.state.lastSeq,
       appended: prepared.length,
       counts,
-      diff
+      diff,
+      healProposals: proposals.length
     };
   }
 
