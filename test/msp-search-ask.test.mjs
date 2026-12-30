@@ -1956,3 +1956,153 @@ test('9) ask person + named target intersects person and target edges exclusive'
     /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\. CL-003 · Rossi Foundation is managed by Lucia Fernandez\.$/);
   assert.doesNotMatch(rossiManager.answer, /CL-005|CL-006/);
 });
+
+test('10) ask except-those group exclusions list the complement set exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-except-those-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Verified from portal/graph.json edges: ARCH-02 RUNS_STACK is
+  // CL-001, CL-002, CL-006; Seattle LOCATED_IN is CL-001 alone;
+  // healthcare IN_INDUSTRY is CL-006 + CL-007; Lucia Fernandez
+  // MANAGED_BY is CL-001, CL-003, CL-005, CL-006; PCI DSS
+  // SUBJECT_TO is CL-004 alone. "Except those <group>" is the
+  // complement of that group, never the group itself, and "those"
+  // is not an unknown client name.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const assertLabels = (answer, ids, q) => {
+    for (const id of ids) assert.ok(answer.includes(labels[id]), `${q}: missing ${labels[id]}`);
+  };
+  const nonArch02Ids = ['CL-003', 'CL-004', 'CL-005', 'CL-007',
+    'CL-008', 'CL-009', 'CL-010'];
+  const nineIds = ['CL-002', 'CL-003', 'CL-004', 'CL-005', 'CL-006',
+    'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+  const nonHealthcareIds = ['CL-001', 'CL-002', 'CL-003', 'CL-004',
+    'CL-005', 'CL-008', 'CL-009', 'CL-010'];
+  const nonPciIds = ['CL-001', 'CL-002', 'CL-003', 'CL-005', 'CL-006',
+    'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+  const luciaIds = ['CL-001', 'CL-003', 'CL-005', 'CL-006'];
+  const nonLuciaIds = ['CL-002', 'CL-004', 'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+
+  for (const c of [
+    { q: 'clients except those running ARCH-02',
+      targetIds: ['pattern-arch-02'], types: ['RUNS_STACK'],
+      clientIds: nonArch02Ids,
+      match: /^Clients not running .*DR-ARCH-02.* \(7\): CL-003/,
+      absent: /CL-001|CL-002|CL-006/ },
+    { q: 'ARCH-02 wale clients ke alawa sab clients dikhao',
+      targetIds: ['pattern-arch-02'], types: ['RUNS_STACK'],
+      clientIds: nonArch02Ids,
+      match: /^Clients not running .*DR-ARCH-02.* \(7\): CL-003/,
+      absent: /CL-001|CL-002|CL-006/ },
+    { q: 'clients except those in Seattle',
+      targetIds: ['place-seattle-wa'], types: ['LOCATED_IN'],
+      clientIds: nineIds,
+      match: /^Clients not in Seattle, WA \(9\): CL-002/,
+      absent: /CL-001/ },
+    { q: 'clients except those in healthcare',
+      targetIds: ['topic-ind-healthcare-and-dental'], types: ['IN_INDUSTRY'],
+      clientIds: nonHealthcareIds,
+      match: /^Clients not in Healthcare and dental \(8\): CL-001/,
+      absent: /CL-006|CL-007/ },
+    { q: 'clients except those subject to PCI DSS',
+      targetIds: ['topic-comp-pci-dss-card-payments'], types: ['SUBJECT_TO'],
+      clientIds: nonPciIds,
+      match: /^Clients not subject to PCI DSS card payments \(9\): CL-001/,
+      absent: /CL-004/ }
+  ]) {
+    const complement = ask(c.q);
+    assert.equal(complement.aggregate, null, c.q);
+    assert.equal(complement.matchedCount, 0, c.q);
+    assert.deepEqual(complement.matches, [], c.q);
+    assert.equal(complement.compare, null, c.q);
+    assert.equal(complement.personClients, null, c.q);
+    assert.equal(complement.siblingClients, null, c.q);
+    assert.equal(complement.rosterExclusion, null, c.q);
+    assert.deepEqual(complement.targetFilter, {
+      targetIds: c.targetIds,
+      types: c.types,
+      clientIds: c.clientIds,
+      state: null,
+      excludedIds: [],
+      excludedPersonId: null,
+      unknownIds: [],
+      notInTargetIds: []
+    }, c.q);
+    assert.match(complement.answer, c.match, c.q);
+    assertLabels(complement.answer, c.clientIds, c.q);
+    assert.doesNotMatch(complement.answer, c.absent, c.q);
+    assert.doesNotMatch(complement.answer,
+      /no client those|nothing was excluded|Matched \d+ synthetic MSP record|No synthetic MSP records matched/i, c.q);
+  }
+
+  const exceptLuciaManaged = ask('clients except those managed by Lucia Fernandez');
+  assert.equal(exceptLuciaManaged.aggregate, null);
+  assert.equal(exceptLuciaManaged.matchedCount, 0);
+  assert.deepEqual(exceptLuciaManaged.matches, []);
+  assert.equal(exceptLuciaManaged.compare, null);
+  assert.equal(exceptLuciaManaged.personClients, null);
+  assert.equal(exceptLuciaManaged.siblingClients, null);
+  assert.equal(exceptLuciaManaged.targetFilter, null);
+  assert.deepEqual(exceptLuciaManaged.rosterExclusion, {
+    excludedIds: luciaIds,
+    clientIds: nonLuciaIds,
+    state: null,
+    unknownIds: [],
+    excludedPersonId: 'person-lucia-fernandez'
+  });
+  assert.match(exceptLuciaManaged.answer,
+    /^Clients not managed by Lucia Fernandez \(6 of 10\): CL-002/);
+  assertLabels(exceptLuciaManaged.answer, nonLuciaIds,
+    'except those managed by Lucia Fernandez');
+  assert.doesNotMatch(exceptLuciaManaged.answer,
+    /CL-001|CL-003|CL-005|CL-006|no client those|Matched \d+ synthetic MSP record|No synthetic MSP records matched/i);
+
+  for (const [q, clientIds] of [
+    ['clients not running ARCH-02', nonArch02Ids],
+    ['all clients except Seattle ones', nineIds],
+    ['clients except healthcare ones', nonHealthcareIds]
+  ]) {
+    const guard = ask(q);
+    assert.equal(guard.aggregate, null, q);
+    assert.equal(guard.matchedCount, 0, q);
+    assert.deepEqual(guard.matches, [], q);
+    assert.equal(guard.rosterExclusion, null, q);
+    assert.deepEqual(guard.targetFilter.clientIds, clientIds, q);
+    assert.deepEqual(guard.targetFilter.excludedIds, [], q);
+    assert.deepEqual(guard.targetFilter.unknownIds, [], q);
+    assertLabels(guard.answer, clientIds, q);
+    assert.doesNotMatch(guard.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  const archMinus001 = ask('clients running ARCH-02 except CL-001');
+  assert.equal(archMinus001.aggregate, null);
+  assert.equal(archMinus001.matchedCount, 0);
+  assert.deepEqual(archMinus001.matches, []);
+  assert.equal(archMinus001.rosterExclusion, null);
+  assert.deepEqual(archMinus001.targetFilter.targetIds, ['pattern-arch-02']);
+  assert.deepEqual(archMinus001.targetFilter.types, ['RUNS_STACK']);
+  assert.deepEqual(archMinus001.targetFilter.clientIds, ['CL-002', 'CL-006']);
+  assert.deepEqual(archMinus001.targetFilter.excludedIds, ['CL-001']);
+  assert.deepEqual(archMinus001.targetFilter.unknownIds, []);
+  assert.deepEqual(archMinus001.targetFilter.notInTargetIds, []);
+  assert.match(archMinus001.answer, /besides CL-001/);
+  assertLabels(archMinus001.answer, ['CL-002', 'CL-006'],
+    'running ARCH-02 except CL-001');
+  assert.doesNotMatch(archMinus001.answer,
+    /CL-00[3-5]|CL-00[7-9]|CL-010|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+});

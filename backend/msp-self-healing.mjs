@@ -2372,10 +2372,22 @@ function findUnknownExclusions(nodes, tokens, explicitIds, excluded) {
   const labelParts = new Set();
   for (const n of nodes) {
     for (const part of String(n?.label || "").toLowerCase()
-      .split(/[^a-z0-9-]+/).filter(Boolean)) labelParts.add(part);
+      .split(/[^a-z0-9-]+/).filter(Boolean)) {
+      labelParts.add(part);
+      // Stack patterns are named by their short form ("ARCH-02" for
+      // "DR-ARCH-02"), the same alias matchClientTargets reads.
+      if (part.startsWith("dr-")) labelParts.add(part.slice(3));
+    }
   }
+  // Group-reference words name a set, never a client: "except those
+  // running ARCH-02" / "except these in Seattle" / Hinglish "Seattle
+  // walon ke alawa" exclude the group the rest of the phrase names.
+  // Reading "those" as an unknown client name killed the negation
+  // and listed exactly the group asked to leave out.
   const guard = new Set(["clients", "client", "records", "record", "than",
     "and", "other", "others", "one", "ones", "rest", "remaining",
+    "those", "these", "them", "that", "running", "subject",
+    "walon", "wale", "wala", "wali",
     ...EXCLUSION_MARKERS]);
   const leftover = tokens.filter((t) => t.length >= 3
     && !AGGREGATE_VOCAB.has(t) && !ASK_STOPWORDS.has(t)
@@ -2683,16 +2695,6 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   const has = (...words) => words.some((w) => tokens.includes(w));
   if (!has("clients", "client", "records", "record")) return null;
   if (!hasExclusionIntent(tokens)) return null;
-  // Role / relation / ranking / queue asks keep their own paths
-  // ("list clients without a manager" is the coverage answer).
-  if (has("manager", "managers", "manages", "managed", "tech", "lead",
-    "leads", "location", "located", "stack", "stacks", "industry",
-    "industries", "compliance", "standard", "standards", "share",
-    "shared", "sharing", "same", "connected", "connection",
-    "connections", "provider", "served", "most", "fewest", "biggest",
-    "smallest", "total", "average", "median", "questions", "question",
-    "verification", "attention", "oldest", "newest", "changed",
-    "changelog")) return null;
   // A person named outside the exclusion ("Lucia's clients except
   // CL-001") belongs to the person path above; a person named AS the
   // exclusion ("list all clients except Lucia", Hinglish "sab clients
@@ -2702,6 +2704,20 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   const side = exclusionSideTokens(tokens, cleanQ);
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const excludedPerson = resolveExcludedPerson(nodes, edges, side);
+  // Role / relation / ranking / queue asks keep their own paths
+  // ("list clients without a manager" is the coverage answer). The
+  // role words alone do not block the group form "clients except
+  // those managed by Lucia": there the person IS the exclusion, so
+  // the complement is this path's answer, not her client list.
+  if (has("location", "located", "stack", "stacks", "industry",
+    "industries", "compliance", "standard", "standards", "share",
+    "shared", "sharing", "same", "connected", "connection",
+    "connections", "provider", "served", "most", "fewest", "biggest",
+    "smallest", "total", "average", "median", "questions", "question",
+    "verification", "attention", "oldest", "newest", "changed",
+    "changelog")) return null;
+  if (!excludedPerson && has("manager", "managers", "manages", "managed",
+    "tech", "lead", "leads")) return null;
   const personNamed = nodes
     .filter((n) => n?.domain === "people")
     .some((p) => String(p.label || "").toLowerCase()
@@ -2852,8 +2868,12 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     }
   }
   const clientExclusion = excluded.length > 0 || unknownIds.length > 0;
+  // An exclusion marker with no client/person/unknown resolved names
+  // the target group itself ("except those in Seattle", "other than
+  // those running ARCH-02", Hinglish "Seattle walon ke alawa"), so
+  // the answer is the complement, whichever marker word was used.
   const negated = !clientExclusion
-    && has("not", "no", "without", "outside", "except");
+    && (has("not", "no", "without", "outside") || hasExclusionIntent(tokens));
   if (negated) clientIds = allClientIds.filter((id) => !clientIds.includes(id));
   const targetCount = clientIds.length;
   const heldExcluded = excluded.filter((c) => clientIds.includes(c.id));
