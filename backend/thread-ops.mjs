@@ -10,9 +10,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { scanPrivacy } from "../local-max/ask/v1/local-max-shared.mjs";
-import { checkFact, gateToday } from "../local-max/ask/v1/write-gate.mjs";
-import { ASK_TYPES } from "../local-max/ask/v1/ask.mjs";
+import { scanPrivacy, ASK_TYPES } from "./ask-stub.mjs";
+import { checkFact, gateToday } from "../scripts/write-gate.mjs";
 
 export const OP_STATES = ["proposed", "merged", "not-applied", "unknown"];
 const OP_CLASSES = ["add", "create"];

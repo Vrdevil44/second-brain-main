@@ -1,5 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
+import nodePath from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import os from "node:os";
@@ -23,7 +25,23 @@ function loadOpsGraph() {
   });
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
-import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "/root/brain/local-max/ask/v1/ask.mjs";
+import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
+
+const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
+// Explicit synthetic allowlist — NEVER loads or serves portal/knowledge-base.json or private setup docs.
+const SYNTHETIC_ALLOWED = new Set([
+  "portal/graph.json",
+  "portal/census.json",
+  "portal/live-state.json",
+  "portal/sync-status.json",
+  "portal/dev-progress.json",
+  "portal/graph-history.jsonl"
+]);
+function readSyntheticFile(file) {
+  if (!SYNTHETIC_ALLOWED.has(file)) return null;
+  const rel = file.replace(/^portal\//, "");
+  try { return fs.readFileSync(nodePath.join(SYNTHETIC_PORTAL_DIR, rel)); } catch (e) { return null; }
+}
 
 const BEAT_FILE = "/root/brain/runtime/offline-beat.json";
 const AWAKE_FILE = "/root/brain/runtime/awake-cycle.count";
@@ -71,7 +89,7 @@ function writeWindowFlag(enabled, remote) {
 // Born in sync: the marker starts out matching the flag the owner
 // already set by hand, so the auto module never reads a stale
 // absence of the marker as consent to open.
-syncWindowOwnerOff({ markerPath: WINDOW_OWNER_OFF, enabled: readWindowFlag(), at: new Date().toISOString() });
+try { syncWindowOwnerOff({ markerPath: WINDOW_OWNER_OFF, enabled: readWindowFlag(), at: new Date().toISOString() }); } catch (e) {}
 
 // S3 controls: gate queue — read-only, derived from the same inbox that the
 // st.inbox count comes from. Titles + plain-words status only; file contents
@@ -145,6 +163,10 @@ function readSync() {
     if (!Number.isNaN(t)) { at = new Date(t).toISOString(); ageSec = Math.max(0, (Date.now() - t) / 1000); }
   } catch (e) { /* no relay contact yet */ }
   if (ageSec === null) {
+    const synBuf = readSyntheticFile("portal/sync-status.json");
+    if (synBuf) {
+      try { return JSON.parse(synBuf.toString("utf8")); } catch (e) {}
+    }
     return { v: 2, at: null, state: "waiting", words: "Sync waiting \u2014 no relay contact yet", dial: { percent: 0, label: "waiting" } };
   }
   if (ageSec <= 900) {
@@ -330,6 +352,9 @@ let liveFactsInflight = null;
 // clone's origin/master is the fallback.
 const MIRROR_GIT = "/root/brain/mirror.git";
 function showMaster(file) {
+  if (!fs.existsSync(MIRROR_GIT)) {
+    return Promise.resolve(readSyntheticFile(file));
+  }
   const run = (args) => new Promise((resolve) => {
     execFile("git", args, { timeout: 5000, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout));
   });
@@ -1205,6 +1230,7 @@ const server = http.createServer((req, res) => {
   const liveRoute = path === "/api/live-state" || path === "/live-state" || path === "/api/stream" || path === "/stream"
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
+    || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
@@ -1278,6 +1304,43 @@ const server = http.createServer((req, res) => {
       if (!buf) {
         res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
         return res.end(JSON.stringify({ error: "graph unavailable" }));
+      }
+      res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(buf);
+    });
+  } else if (path === "/api/facts" || path === "/facts") {
+    if (req.method !== "GET") { res.writeHead(405, { "Content-Type": "application/json", "Allow": "GET" }); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
+    showMaster("portal/graph.json").then((buf) => {
+      if (!buf) {
+        res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ error: "facts unavailable" }));
+      }
+      try {
+        const g = JSON.parse(buf.toString("utf8"));
+        const sp = new URL(req.url, "http://x").searchParams;
+        const q = (sp.get("q") || "").trim().toLowerCase();
+        const client = (sp.get("client") || "").trim().toLowerCase();
+        let facts = [];
+        for (const n of (g.nodes || [])) {
+          for (const f of (n.facts || [])) {
+            facts.push({ id: f.id, nodeId: n.id, nodeLabel: n.label, domain: n.domain, date: f.date, label: f.label, text: f.text });
+          }
+        }
+        if (client) facts = facts.filter((f) => f.nodeId.toLowerCase().includes(client) || f.nodeLabel.toLowerCase().includes(client));
+        if (q) facts = facts.filter((f) => f.text.toLowerCase().includes(q) || f.nodeLabel.toLowerCase().includes(q));
+        res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        res.end(JSON.stringify({ source: "synthetic-msp", count: facts.length, facts }));
+      } catch (e) {
+        res.writeHead(500, Object.assign({ "Content-Type": "application/json" }, corsH));
+        res.end(JSON.stringify({ error: "facts parse failed" }));
+      }
+    });
+  } else if (path === "/api/census" || path === "/census") {
+    if (req.method !== "GET") { res.writeHead(405, { "Content-Type": "application/json", "Allow": "GET" }); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
+    showMaster("portal/census.json").then((buf) => {
+      if (!buf) {
+        res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ error: "census unavailable" }));
       }
       res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
       res.end(buf);
@@ -1463,7 +1526,8 @@ const server = http.createServer((req, res) => {
     // text). Served tailnet-only via Serve, like the rest of the backend.
     let data;
     try { data = fs.readFileSync("/root/brain/backend/graph-history.jsonl"); }
-    catch (e) { res.writeHead(404, { "Content-Type": "text/plain" }); res.end("history not available"); return; }
+    catch (e) { data = readSyntheticFile("portal/graph-history.jsonl"); }
+    if (!data) { res.writeHead(404, { "Content-Type": "text/plain" }); res.end("history not available"); return; }
     // H1: append a serve-time catch-up row when the repo graph is ahead of the
     // base file. Any failure serves the base file exactly as before.
     historyCatchupLine(data).catch(() => "").then((extra) => {
@@ -1553,5 +1617,6 @@ try { currentState = composeState(); lastBroadcastHash = stateHash(currentState)
 try { fetchMaster().catch(() => {}); } catch (e) {}
 try { refreshGraph().catch(() => {}); } catch (e) {}
 
-server.listen(3000, "127.0.0.1", () => log("backend listening on 127.0.0.1:3000"));
+const PORT = Number(process.env.PORT || 3000);
+server.listen(PORT, "127.0.0.1", () => log("backend listening on 127.0.0.1:" + PORT));
 log("backend starting");
