@@ -236,6 +236,26 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.equal(nextStep.aggregate.exclusive, true);
   assert.match(nextStep.answer, /Needs attention \(10 flagged, oldest first\): CL-001/);
 
+  // Help / greeting asks get the capability list, not a stray node match;
+  // missing-information asks list the missing-info queue itself.
+  for (const q of ['hello', 'help', 'what can you do?']) {
+    const help = ask(q);
+    assert.equal(help.aggregate.exclusive, true, q);
+    assert.match(help.answer, /Ask me about the synthetic MSP graph/, q);
+    assert.doesNotMatch(help.answer, /Portal Sidebar Layout|No synthetic MSP records matched/, q);
+  }
+  const missing = ask('which clients are missing information?');
+  assert.equal(missing.aggregate.exclusive, true);
+  assert.match(missing.answer, /Missing information \(7 records, oldest first\):/);
+  assert.doesNotMatch(missing.answer, /Matched \d+ synthetic MSP record/);
+
+  // An explicit client ID scopes the answer to that one record.
+  const whyStale = ask('why is CL-001 stale?');
+  assert.equal(whyStale.matchedCount, 1);
+  assert.match(whyStale.answer, /Matched 1 synthetic MSP record\(s\) for "why is CL-001 stale\?"/);
+  assert.match(whyStale.answer, /CL-001 · Rossi Fabrication \[stale/);
+  assert.doesNotMatch(whyStale.answer, /CL-002/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
