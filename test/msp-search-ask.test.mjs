@@ -2448,3 +2448,43 @@ test('13) ask person negation, Hinglish remaining, and bare ranking forms answer
   assert.match(clientConns.answer,
     /Most connections: tie between CL-004 · Birchfieldline Hotel and CL-006 · Westbrook Wellness Clinic/);
 });
+
+test('14) ask two-client commonality and shared-manager questions answer direct, plain compare stays compare', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-commonality-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // CL-001 and CL-003 share account manager Lucia Fernandez, so a
+  // commonality question leads with that shared relation, never the
+  // generic compare text. Same for the Hinglish common form.
+  for (const q of ['what do CL-001 and CL-003 have in common?',
+    'CL-001 aur CL-003 mein kya common hai?']) {
+    const r = ask(q);
+    assert.equal(r.ok, true, q);
+    assert.match(r.answer, /Lucia Fernandez/, q);
+    assert.match(r.answer, /share/i, q);
+    assert.doesNotMatch(r.answer, /^Comparing/, q);
+  }
+
+  // Shared-manager yes/no questions lead with the verdict and name
+  // the manager(s): CL-001/CL-003 share Lucia Fernandez, while
+  // CL-001 (Lucia Fernandez) and CL-002 (Kevin Nakamura) do not.
+  const noShare = ask('do CL-001 and CL-002 share a manager?');
+  assert.equal(noShare.ok, true);
+  assert.match(noShare.answer, /^No\b/);
+  assert.match(noShare.answer, /Lucia Fernandez/);
+  assert.match(noShare.answer, /Kevin Nakamura/);
+
+  const yesShare = ask('do CL-001 and CL-003 share the same manager?');
+  assert.equal(yesShare.ok, true);
+  assert.match(yesShare.answer, /^Yes\b/);
+  assert.match(yesShare.answer, /Lucia Fernandez/);
+
+  // Regression guard: a plain compare request still gets the
+  // compare answer, not the commonality shortcut.
+  const plain = ask('compare CL-001 vs CL-002');
+  assert.equal(plain.ok, true);
+  assert.match(plain.answer, /^Comparing/);
+});

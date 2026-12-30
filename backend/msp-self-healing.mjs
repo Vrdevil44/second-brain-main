@@ -3829,6 +3829,64 @@ export function askSyntheticRecords({
       return `${m.label} [${m.state}, ${agePart}, ${qPart}${rels ? `; ${rels}` : ""}].`;
     });
     compareAnswer = `Comparing ${compare.clientIds.join(" vs ")}: ${lines.join(" ")}`;
+    // Commonality asks ("what do CL-001 and CL-003 have in common?",
+    // "do CL-001 and CL-002 share a manager?", "CL-001 aur CL-003
+    // mein kya common hai?", "dono ka manager ek hi hai kya?") want
+    // the intersection of the two clients' relations answered
+    // direct, not only the side-by-side lines to eyeball. A named
+    // relation gets a plain Yes/No with each client's value; the
+    // general form lists every shared relation target.
+    const rawTokens = search.q.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+    const commonIntent = rawTokens.some((t) => ["common", "share", "shared", "sharing", "same", "dono", "alike", "similar"].includes(t))
+      || (rawTokens.includes("ek") && rawTokens.includes("hi"));
+    if (commonIntent) {
+      const relLabels = [
+        ["MANAGED_BY", "manager"], ["TECH_LEAD", "tech lead"],
+        ["LOCATED_IN", "location"], ["RUNS_STACK", "stack"],
+        ["IN_INDUSTRY", "industry"], ["SERVED_BY", "provider"],
+        ["SUBJECT_TO", "compliance standard"], ["GOVERNED_BY", "governed by"]
+      ];
+      const targetsOf = (clientId, type) => (graph?.edges || [])
+        .filter((e) => e?.type === type && e?.source === clientId)
+        .map((e) => e.target);
+      const sharedByType = relLabels.map(([type, label]) => {
+        const sets = matches.map((m) => new Set(targetsOf(m.clientId, type)));
+        const shared = [...(sets[0] || [])].filter((id) => sets.every((s) => s.has(id)));
+        return { type, label, shared };
+      });
+      const asked = [
+        ["MANAGED_BY", ["manager", "manages", "managed"]],
+        ["TECH_LEAD", ["tech", "lead"]],
+        ["LOCATED_IN", ["city", "located", "location", "sheher"]],
+        ["RUNS_STACK", ["stack"]],
+        ["IN_INDUSTRY", ["industry"]],
+        ["SERVED_BY", ["provider", "served"]],
+        ["SUBJECT_TO", ["compliance", "standard"]]
+      ].find(([, words]) => words.some((w) => rawTokens.includes(w)));
+      const ids = compare.clientIds.join(" and ");
+      let lead;
+      if (asked) {
+        const { label, shared } = sharedByType.find((s) => s.type === asked[0]);
+        if (shared.length) {
+          lead = `Yes — ${ids} share the same ${label}: ${shared.map((id) => labelById.get(id) || id).join(", ")}.`;
+        } else {
+          const each = matches.map((m) => {
+            const vals = targetsOf(m.clientId, asked[0]).map((id) => labelById.get(id) || id);
+            return `${String(m.label).split(" ")[0]}: ${vals.length ? vals.join(", ") : `no ${label} recorded`}`;
+          }).join("; ");
+          lead = `No — ${ids} do not share a ${label} (${each}).`;
+        }
+      } else {
+        const parts = sharedByType.filter((s) => s.shared.length)
+          .map((s) => `${s.label} ${s.shared.map((id) => labelById.get(id) || id).join(", ")}`);
+        lead = parts.length
+          ? `${ids} share: ${parts.join("; ")}.`
+          : `${ids} share no recorded relations in the synthetic graph.`;
+      }
+      compare.sharedRelations = sharedByType.filter((s) => s.shared.length)
+        .map((s) => ({ type: s.type, targetIds: s.shared }));
+      compareAnswer = `${lead} ${compareAnswer}`;
+    }
   }
 
   let answer;
