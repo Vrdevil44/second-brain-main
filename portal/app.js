@@ -3478,21 +3478,6 @@ function expandQueryVariants(q, groups) {
   // ===========================================================================
   // SETTINGS
   // ===========================================================================
-  const tokenInput = $('#token-input');
-
-  const EXPIRY_KEY = 'secondBrain.tokenExpiry';
-
-  // Write/read/remove probe: tells us if this browser will really keep the token.
-  function storageWorks() {
-    try {
-      const k = 'secondBrain.probe';
-      localStorage.setItem(k, '1');
-      const ok = localStorage.getItem(k) === '1';
-      localStorage.removeItem(k);
-      return ok;
-    } catch { return false; }
-  }
-
   function renderSession() {
     const sec = $('#device-section');
     sec.hidden = !lockWatch; // only when the published (encrypted) graph is in use
@@ -3504,68 +3489,16 @@ function expandQueryVariants(q, groups) {
     $('#idle-minutes').value = idleMinutes();
   }
 
-  function renderTokenExpiry(iso) {
-    const box = $('#token-expiry');
-    if (!iso) { box.textContent = ''; box.className = 'connection'; return; }
-    const d = new Date(iso);
-    if (isNaN(d)) { box.textContent = ''; box.className = 'connection'; return; }
-    const days = Math.ceil((d - Date.now()) / 86400000);
-    box.textContent = 'Token expires on ' + d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) +
-      (days <= 7 ? ' (' + (days > 0 ? days + ' day' + (days === 1 ? '' : 's') + ' left' : 'expired') + '). Make a new one soon.' : '.');
-    box.className = 'connection ' + (days <= 7 ? 'err' : 'ok');
-  }
-
-  // GET /user with the token: OK + expiry date, or one distinct message per failure.
-  // GitHub reports the expiry in the github-authentication-token-expiration
-  // header; if the browser doesn't expose it we simply don't show a date.
-  async function checkToken(t) {
-    try {
-      const res = await guardedFetch(CONFIG.apiBase + '/user', { headers: githubHeaders(t), cache: 'no-store' });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) return { ok: false, message: apiErrorMessage(res.status, body, { test: true }) };
-      const exp = res.headers.get('github-authentication-token-expiration');
-      const parsed = exp ? new Date(exp.replace(' UTC', 'Z').replace(' ', 'T')) : null;
-      const iso = parsed && !isNaN(parsed) ? parsed.toISOString() : '';
-      return { ok: true, login: body.login, expiry: iso };
-    } catch (e) {
-      return { ok: false, message: 'Couldn\'t reach GitHub (network error). Check your connection and try again.' };
-    }
-  }
-
   function openSettings() {
     // Local synthetic mode: nothing here needs an account or a token.
-    $('#access-section').hidden = true;
     const localNote = $('#local-mode-note');
     if (localNote) localNote.hidden = false;
-    tokenInput.value = getToken();
-    $('#token-error').textContent = '';
-    setConnection('', '');
     refreshBrainControls(); // S3 (D5): re-read the window flag + gate queue on every open
-    let stored = '';
-    try { stored = localStorage.getItem(EXPIRY_KEY) || ''; } catch { /* ignore */ }
-    renderTokenExpiry(stored);
-    $('#storage-warning').hidden = storageWorks();
     renderSession();
     $('#settings-modal').hidden = false;
-    const t = null; // local synthetic mode: never validate a token against GitHub
-    if (t) {
-      checkToken(t).then((r) => {
-        if (tokenInput.value.trim() !== t || $('#settings-modal').hidden) return;
-        if (r.ok) {
-          try { if (r.expiry) localStorage.setItem(EXPIRY_KEY, r.expiry); } catch { /* ignore */ }
-          renderTokenExpiry(r.expiry);
-          setConnection('Token OK' + (r.login ? ' (@' + r.login + ')' : '') + '.', 'ok');
-        } else {
-          setConnection(r.message, 'err');
-        }
-      });
-    }
   }
   function closeSettings() {
     $('#settings-modal').hidden = true;
-    tokenInput.type = 'password';
-    $('#token-toggle').textContent = 'Show';
-    $('#token-toggle').setAttribute('aria-pressed', 'false');
   }
   function refreshTokenDot() {
     // Local synthetic mode: the dot means "running on this device".
@@ -3574,11 +3507,6 @@ function expandQueryVariants(q, groups) {
     $('#token-dot').title = tokenDotText;
     $('#token-dot').setAttribute('aria-label', tokenDotText);
     $('#open-settings').title = 'Settings';
-  }
-  function setConnection(msg, kind) {
-    const c = $('#connection-status');
-    c.textContent = msg;
-    c.className = 'connection' + (kind ? ' ' + kind : '');
   }
 
   $('#lock-now').addEventListener('click', lockNow);
@@ -3592,61 +3520,6 @@ function expandQueryVariants(q, groups) {
   $('#open-settings').addEventListener('click', openSettings);
   $('#close-settings').addEventListener('click', closeSettings);
   $('#settings-modal').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeSettings(); });
-
-  $('#token-toggle').addEventListener('click', () => {
-    const show = tokenInput.type === 'password';
-    tokenInput.type = show ? 'text' : 'password';
-    $('#token-toggle').textContent = show ? 'Hide' : 'Show';
-    $('#token-toggle').setAttribute('aria-pressed', String(show));
-  });
-
-  tokenInput.addEventListener('input', () => { $('#token-error').textContent = ''; setConnection('', ''); });
-
-  $('#token-save').addEventListener('click', () => {
-    const t = tokenInput.value.trim();
-    const err = tokenFormatError(t);
-    if (err) { $('#token-error').textContent = err; return; }
-    if (!setToken(t)) { $('#token-error').textContent = 'Couldn\'t save: this browser is blocking localStorage.'; return; }
-    try { localStorage.removeItem(EXPIRY_KEY); } catch { /* ignore */ }
-    refreshTokenDot();
-    refreshTokenWarning();
-    toast('Token saved in this browser', 'ok');
-    closeSettings();
-  });
-
-  $('#token-clear').addEventListener('click', () => {
-    setToken('');
-    try { localStorage.removeItem(EXPIRY_KEY); } catch { /* ignore */ }
-    renderTokenExpiry('');
-    tokenInput.value = '';
-    refreshTokenDot();
-    refreshTokenWarning();
-    setConnection('Token removed from this browser.', '');
-  });
-
-  $('#token-test').addEventListener('click', async () => {
-    const t = tokenInput.value.trim();
-    const err = tokenFormatError(t);
-    if (err) { $('#token-error').textContent = err; return; }
-    const btn = $('#token-test');
-    btn.disabled = true;
-    btn.classList.add('loading');
-    setConnection('Checking…', '');
-    try {
-      const r = await checkToken(t);
-      if (r.ok) {
-        renderTokenExpiry(r.expiry);
-        setConnection('Connected as @' + r.login + '. Remember to Save.', 'ok');
-      } else {
-        setConnection(r.message, 'err');
-      }
-    } finally {
-      btn.disabled = false;
-      btn.classList.remove('loading');
-    }
-  });
-
-  tokenInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#token-save').click(); });
 
   // ===========================================================================
   // S3 controls — keyboard shortcuts + Brain controls section

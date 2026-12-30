@@ -305,35 +305,6 @@
 
       <p class="muted small" id="local-mode-note" hidden>Local synthetic mode: no account or token needed. The graph, Ask, Dump and Sync all run on this device, on demo data.</p>
 
-      <div id="access-section" hidden>
-      <h3 class="section-title">Access</h3>
-      <label class="field-label" for="token-input">GitHub personal access token</label>
-      <div class="input-row">
-        <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_… or github_pat_…">
-        <button class="btn btn-small btn-ghost" type="button" id="token-toggle" aria-pressed="false">Show</button>
-      </div>
-      <div class="field-error" id="token-error" role="alert"></div>
-
-      <ul class="note-list small muted">
-        <li>Dumping requires the token. The graph works without it.</li>
-        <li>Stored only in this browser's localStorage (so it doesn't follow you to another browser) and sent only to <code>api.github.com</code>.</li>
-        <li>Use a fine-grained token limited to <code>Vrdevil44/dream-brain</code> with <em>Contents: Read and write</em> and a 1-year expiry.</li>
-      </ul>
-
-      <div class="callout callout-warn" id="storage-warning" role="alert" hidden>This browser won't remember the token (storage blocked).</div>
-      <div class="connection" id="token-expiry" role="status"></div>
-      <div class="connection" id="connection-status" role="status"></div>
-
-      <div class="panel-actions">
-        <button class="btn btn-ghost" type="button" id="token-clear">Remove token</button>
-        <button class="btn" type="button" id="token-test">
-          <span class="spinner" aria-hidden="true"></span>
-          <span class="label">Test connection</span>
-        </button>
-        <button class="btn btn-primary" type="button" id="token-save">Save</button>
-      </div>
-      </div>
-
       <!-- S3: Brain controls — plain words, no jargon -->
       <div id="brain-controls-section">
         <h3 class="section-title">Brain controls</h3>

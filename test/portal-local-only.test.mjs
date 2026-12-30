@@ -63,7 +63,9 @@ test('Dump panel copy is truthful in local synthetic mode', () => {
 test('Updates and Settings tell the local truth, no token prompt', () => {
   assert.match(app, /Local synthetic demo\. No live brain is connected here/);
   assert.ok(!/Add your GitHub token in Settings to see updates/.test(app.replace(/return;\n    const token[\s\S]*$/, '')), 'updates never prompts for a token');
-  assert.match(app, /\$\('#access-section'\)\.hidden = true;/);
+  assert.ok(!html.includes('access-section') && !html.includes('token-input'), 'no dead token Settings UI in markup');
+  assert.ok(!/dream-brain/.test(html), 'no private repo name in portal markup');
+  assert.ok(!app.includes('access-section') && !app.includes('token-input'), 'no dead token wiring in app.js');
   assert.match(html, /id="local-mode-note"/);
   assert.match(html, /Local synthetic mode, no token needed/);
   assert.ok(!/GitHub token not connected/.test(html), 'no stale token dot copy');
