@@ -714,6 +714,7 @@ function expandQueryVariants(q, groups) {
         live !== null ? nf.format(live) + ' ' + 'live facts' : nf.format(fc.facts) + ' facts');
     } else if (c.nodes !== null) parts.push(nf.format(c.nodes) + ' nodes');
     if (fc) parts.push(nf.format(fc.relations) + ' relations');
+    if (graphData && Array.isArray(graphData.nodes)) { const dn = graphData.nodes.filter((n) => n.docWorld && n.id !== 'core'); if (dn.length) parts.push(nf.format(dn.filter((n) => n.kind === 'organization').length) + ' clients · ' + nf.format(dn.filter((n) => n.kind === 'document').length) + ' docs'); }
     else if (c.edges !== null) parts.push(nf.format(c.edges) + ' relations');
     if (graphData && graphData.generated) {
       const d = new Date(graphData.generated);
@@ -1106,7 +1107,15 @@ function expandQueryVariants(q, groups) {
       return true;
     } catch { return false; }
   }
-  setInterval(async () => { if (graphData && await loadDocWorld(true)) { await rebuildGraphView(); try { if (window.BrainUniverse && BrainUniverse.syncDone) BrainUniverse.syncDone(1, []); } catch { /* scene not ready */ } } }, 8000);
+  async function refreshHead() {
+    try {
+      const h = await mspGet('/api/msp/health'); const sub = $('#vitals-strip'); if (!sub) return;
+      let chip = $('#head-chip'); if (!chip) { chip = document.createElement('span'); chip.id = 'head-chip'; chip.className = 'head-chip'; sub.insertBefore(chip, sub.firstChild); }
+      chip.textContent = 'HEAD ' + (h.commit || 'unknown'); chip.title = 'The backend on this machine is running commit ' + (h.commit || 'unknown') + '. If this is not the newest, pull and restart.';
+    } catch { const chip = $('#head-chip'); if (chip) chip.textContent = 'HEAD offline'; }
+  }
+  setTimeout(refreshHead, 2500); setInterval(refreshHead, 30000);
+  setInterval(async () => { if (graphData && await loadDocWorld(true)) { const view = window.BrainUniverse && BrainUniverse.getView ? BrainUniverse.getView() : null; await rebuildGraphView(); if (view && BrainUniverse.setView) for (let k = 1; k <= 30; k++) setTimeout(() => BrainUniverse.setView(view), k * 300); renderGraphMeta(); try { if (window.BrainUniverse && BrainUniverse.syncDone) BrainUniverse.syncDone(1, []); } catch { /* scene not ready */ } } }, 8000);
 
   async function loadGraph() {
     const status = $('#graph-status');

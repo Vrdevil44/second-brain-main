@@ -2280,31 +2280,30 @@ body:not(.view-3d) .onebar-toggle { bottom: 172px; right: 18px; }
 .mode-chip[data-mode="LIVE"] { color: var(--success); border-color: currentColor; }
 .mode-chip[data-mode="FALLBACK"] { color: var(--warn); border-color: rgba(255, 181, 71, 0.4); }
 
-/* ---- Orb skin (theme only): black void, cortex teal / purple / pink, star-heart accent ---- */
+/* ---- Purple theme (restored 2026-12-30): near-black violet void, one purple family, no pink or cyan tints ---- */
 :root {
-  --bg: #000000;
-  --bg-2: #04050a;
-  --surface: rgba(6, 8, 14, 0.82);
-  --surface-solid: #05060b;
-  --border: rgba(120, 220, 214, 0.12);
-  --border-strong: rgba(120, 220, 214, 0.28);
-  --accent: #b78cff;
-  --accent-2: #8a5cf0;
-  --accent-glow: #ff7ab8;
-  --idea: #3fe0cf;
-  --cluster: #b78cff;
-  --target: #ff7ab8;
+  --bg: #06050d;
+  --bg-2: #0a0914;
+  --surface: rgba(14, 12, 26, 0.84);
+  --surface-solid: #0e0c1a;
+  --border: rgba(160, 140, 255, 0.14);
+  --border-strong: rgba(160, 140, 255, 0.3);
+  --accent: #9a86ff;
+  --accent-2: #6f58ea;
+  --accent-glow: #b9a8ff;
+  --idea: #38d6c4;
+  --cluster: #9a86ff;
+  --target: #ffb547;
 }
-html, body { background: #000; }
+html, body { background: #06050d; }
 body::before {
   content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
   background:
-    radial-gradient(ellipse 55% 45% at 50% 52%, rgba(63, 224, 207, 0.07), transparent 70%),
-    radial-gradient(ellipse 45% 40% at 62% 46%, rgba(183, 140, 255, 0.06), transparent 70%),
-    radial-gradient(ellipse 35% 30% at 42% 60%, rgba(255, 122, 184, 0.05), transparent 70%);
+    radial-gradient(ellipse 55% 45% at 50% 52%, rgba(120, 90, 240, 0.09), transparent 70%),
+    radial-gradient(ellipse 40% 35% at 62% 44%, rgba(154, 134, 255, 0.06), transparent 70%);
 }
-.updates-toggle::after { content: " ✦"; color: #ff7ab8; }
-.btn-primary, .askbar-go { background: linear-gradient(135deg, #3fe0cf, #b78cff 55%, #ff7ab8); color: #05060b; }
+.updates-toggle::after { content: " ✦"; color: #b9a8ff; }
+.btn-primary, .askbar-go { background: linear-gradient(135deg, #9a86ff, #6f58ea); color: #fff; }
 
 /* CSP-clean classes (2026-12-29): the page CSP is style-src 'self' with no
    unsafe-inline, so inline style attributes were silently dropped — legend
@@ -2329,7 +2328,9 @@ body::before {
 
 /* Live link chip */
 .live-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 11px; letter-spacing: .04em; border: 1px solid var(--border-strong); color: var(--text-2); margin-right: 6px; }
-.live-chip[data-state="live"] { color: #9ff3ea; border-color: rgba(63, 224, 207, 0.5); }
+.live-chip[data-state="live"] { color: #d6ccff; border-color: rgba(185, 168, 255, 0.55); }
 .live-chip[data-state="retry"] { color: #ffcf85; border-color: rgba(255, 181, 71, 0.55); }
 .live-chip[data-state="off"] { color: #ff9a9a; border-color: rgba(255, 107, 107, 0.6); }
 .live-chip[data-pulse="1"] { box-shadow: 0 0 0 3px rgba(183, 140, 255, 0.35); }
+
+.head-chip { display: inline-block; margin-right: 8px; padding: 3px 8px; font-size: 11px; color: var(--text-2); border: 1px solid var(--border-strong); border-radius: 999px; pointer-events: auto; position: relative; z-index: 2; font-variant-numeric: tabular-nums; }

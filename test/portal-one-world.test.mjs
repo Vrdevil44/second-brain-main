@@ -19,3 +19,12 @@ test('one world: documentation relations have colours, panel opens Documentation
   assert.match(html, /id="open-docs"/); assert.match(html, /id="open-hands"/);
   assert.doesNotMatch(html, /id="open-mesh"/);
 });
+
+test('purple theme restored, HEAD chip, camera kept on live rebuild, counters include documented items', () => {
+  const css = readFileSync('portal/styles.css', 'utf8');
+  assert.match(css, /Purple theme \(restored/); assert.doesNotMatch(css.slice(css.indexOf('Purple theme (restored')), css.indexOf('CSP-clean classes')), /ff7ab8|3fe0cf/);
+  assert.match(app, /head-chip/); assert.match(app, /HEAD /);
+  assert.match(app, /BrainUniverse\.getView/); assert.match(app, /BrainUniverse\.setView/);
+  assert.match(uni, /getView\(\)/); assert.match(uni, /setView\(v\)/);
+  assert.match(app, /clients · /);
+});

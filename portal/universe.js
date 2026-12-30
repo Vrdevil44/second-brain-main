@@ -3116,6 +3116,9 @@ function matchScore(text, query) {
   window.BrainUniverse = {
     init,
     destroy,
+    // Keep the camera across a live rebuild: read before, restore after.
+    getView() { try { const p = S.graph.cameraPosition(); const t = S.graph.controls && S.graph.controls().target; return { pos: { x: p.x, y: p.y, z: p.z }, look: t ? { x: t.x, y: t.y, z: t.z } : { x: 0, y: 0, z: 0 } }; } catch (e) { return null; } },
+    setView(v) { try { if (v && S && S.graph) { S.userMovedCamera = true; S.fitOnStop = false; stopRotation(); S.graph.cameraPosition(v.pos, v.look, 0); } } catch (e) {} },
     selectNode: (id) => tapNode(id),
     clearSelection: () => closePanel(),
     // Focus-orbit prototype (item 12, portal-face design §3): one constant
