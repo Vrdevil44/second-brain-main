@@ -2,7 +2,7 @@
   "version": "2026-11-18.1",
   "imported_from": "box /root/brain/backend (live, 2026-10-26)",
   "files": {
-    "server.mjs": "ff0858fbbf8dca9c242e6aeec7c6d922fc132fa34981f1ab2e290b6bb5040d5b",
+    "server.mjs": "9552388306166415175d06a18888dd072fad08bfd433502175364a3a243e46c2",
     "brain-room.html": "f5a2065f0309980f2b49d9e7903d26d679bbac2baf2e14fd1ef01b48dc83c680",
     "localmind.sh": "5ed6e4c581c3b4002890eae63958618c1c5b4d4168902c1fff285df41279ae67",
     "history-catchup.mjs": "966b56469e6a7663ee8d5158709686916ce1301e9f3f00e9ffd9747f4ede86e6",

@@ -8478,6 +8478,48 @@ export function readSyntheticDumps({ dumpsFile, limit = 25 } = {}) {
   };
 }
 
+export function searchSyntheticDumps({ dumpsFile, q, limit = 5 } = {}) {
+  const query = typeof q === "string" ? q.trim() : "";
+  if (!query || !dumpsFile || !fs.existsSync(dumpsFile)) {
+    return { ok: true, query, total: 0, results: [] };
+  }
+  const qLower = query.toLowerCase();
+  const allTokens = qLower.split(/[^a-z0-9-]+/).filter((t) => t.length >= 2);
+  const meaningful = allTokens.filter((t) => !ASK_STOPWORDS.has(t));
+  const tokens = meaningful.length ? meaningful : allTokens;
+  if (tokens.length === 0) return { ok: true, query, total: 0, results: [] };
+
+  const dumps = readSyntheticDumps({ dumpsFile, limit: 100 }).dumps || [];
+  const scored = [];
+  for (const d of dumps) {
+    const hay = `${d.title || ""} ${d.text || ""} ${d.clientId || ""} ${(d.linkedClients || []).join(" ")}`.toLowerCase();
+    let score = 0;
+    const matchedTokens = [];
+    if (qLower.length >= 4 && hay.includes(qLower)) score += 6;
+    for (const tok of tokens) {
+      if (hay.includes(tok)) {
+        score += 2;
+        matchedTokens.push(tok);
+      }
+    }
+    if (score > 0) {
+      scored.push({
+        dumpId: d.dumpId,
+        at: d.at,
+        title: d.title || null,
+        text: d.text,
+        clientId: d.clientId || null,
+        linkedClients: d.linkedClients || [],
+        matchedTokens,
+        score
+      });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || String(b.at).localeCompare(String(a.at)));
+  const cap = Math.max(1, Math.min(20, Number(limit) || 5));
+  return { ok: true, query, total: scored.length, results: scored.slice(0, cap) };
+}
+
 export function submitSyntheticDump({
   graph,
   stateFile,

@@ -66,7 +66,19 @@ test("Technical plan services: KB metrics/feed/growth/processes, unified graph, 
   try {
     await waitForHealth(base);
 
-    // 1) Onboard a synthetic org so doc-core + unified graph + Ask doc reader have rich data
+    // 1) Pre-create onboarding preview returns exact counts matching actual POST /api/doc/onboard
+    const pre = await (await fetch(`${base}/api/doc/onboard/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        identityModel: "hybrid",
+        m365Enabled: true,
+        sites: ["HQ", "Clinic-East"]
+      })
+    })).json();
+    assert.equal(pre.ok, true);
+    assert.equal(pre.preview, true);
+
     const ob = await (await fetch(`${base}/api/doc/onboard`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -76,12 +88,16 @@ test("Technical plan services: KB metrics/feed/growth/processes, unified graph, 
         m365Enabled: true,
         mfaProvider: "Entra MFA",
         backupPlatform: "Datto",
-        sites: ["HQ"]
+        sites: ["HQ", "Clinic-East"]
       })
     })).json();
     assert.equal(ob.ok, true);
+    assert.equal(ob.created.documents, pre.exactCounts.documents);
+    assert.equal(ob.created.passwords, pre.exactCounts.passwords);
+    assert.equal(ob.created.configurations, pre.exactCounts.configurations);
+    assert.equal(ob.openQuestions.length, pre.exactCounts.openQuestions);
 
-    // 2) KB metrics, feed, growth, processes
+    // 2) KB metrics, feed, growth (with 1-beat replay), processes
     const metrics = await (await fetch(`${base}/api/kb/metrics`)).json();
     assert.equal(metrics.ok, true);
     assert.equal(metrics.documentation.organizations, 1);
@@ -96,22 +112,48 @@ test("Technical plan services: KB metrics/feed/growth/processes, unified graph, 
     const growth = await (await fetch(`${base}/api/kb/growth?days=14`)).json();
     assert.equal(growth.ok, true);
     assert.ok(growth.totalEvents >= 1);
+    assert.ok(growth.totalBeats >= 20, "expected 1-beat growth frames");
+
+    const replay = await (await fetch(`${base}/api/kb/growth/replay?limit=5&sinceBeat=0`)).json();
+    assert.equal(replay.ok, true);
+    assert.equal(replay.order, "oldest-first-1-beat");
+    assert.equal(replay.beats[0].beat, 1);
+    assert.equal(replay.beats[1].beat, 2);
 
     const procs = await (await fetch(`${base}/api/kb/processes`)).json();
     assert.equal(procs.ok, true);
     assert.ok(procs.processes.some((p) => p.id === "backend-api" && p.status === "running"));
 
-    // 3) Unified Graph Construction Service
+    // 3) Unified Graph Construction Service (Core -> Company -> Clients -> projects/contacts/environments/sub-clients)
     const ug = await (await fetch(`${base}/api/graph/unified`)).json();
     assert.equal(ug.ok, true);
     assert.ok(ug.nodes.some((n) => n.id === "core"));
-    assert.ok(ug.nodes.some((n) => n.id === ob.orgId));
+    assert.ok(ug.nodes.some((n) => n.id === "company-msp" && n.kind === "company"));
+    assert.ok(ug.nodes.some((n) => n.id === "hub-clients"));
+    assert.ok(ug.edges.some((e) => e.source === "core" && e.target === "company-msp" && e.relation === "OWNS_COMPANY"));
+    assert.ok(ug.edges.some((e) => e.source === "company-msp" && e.target === "hub-clients" && e.relation === "HAS_CLIENTS"));
+    assert.ok(ug.edges.some((e) => e.source === "hub-clients" && e.target === ob.orgId && e.relation === "HAS_CLIENT"));
+    assert.ok(ug.edges.some((e) => e.source === ob.orgId && e.relation === "HAS_SUB_CLIENT"));
     assert.ok(ug.nodes.some((n) => n.id === "hub-screen-hands"));
     assert.ok(typeof ug.fingerprint === "string" && ug.fingerprint.length === 16);
 
     const rebuilt = await (await fetch(`${base}/api/graph/rebuild`, { method: "POST" })).json();
     assert.equal(rebuilt.ok, true);
     assert.equal(rebuilt.fingerprint, ug.fingerprint);
+
+    // 3b) Dump note ingested -> Ask retrieves it directly
+    const dumpRes = await (await fetch(`${base}/api/msp/dump`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Rack 2 UPS", text: "Replaced Eaton 9PX UPS battery cartridge on Rack 2 at Aldercrest." })
+    })).json();
+    assert.equal(dumpRes.ok, true);
+
+    const dumpAsk = await (await fetch(`${base}/api/msp/ask?q=Eaton+9PX+UPS+battery`)).json();
+    assert.equal(dumpAsk.ok, true);
+    assert.ok(dumpAsk.dumpMatchCount >= 1);
+    assert.ok(dumpAsk.answer.includes(dumpRes.dumpId));
+    assert.ok(dumpAsk.answer.includes("Eaton 9PX"));
 
     // 4) Screen Hands share-screen recording session -> steps -> password block -> promote
     const sess = await (await fetch(`${base}/api/screen-hands/sessions`, {

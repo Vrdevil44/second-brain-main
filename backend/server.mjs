@@ -26,12 +26,12 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
-import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
-import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph, askDocCore } from "./msp-doc-core.mjs";
+import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, searchSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
+import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, previewOnboardClient, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph, askDocCore } from "./msp-doc-core.mjs";
 import { listProcedures, getProcedure, saveProcedure, inspectAccessibilityTree, snapshotAccessibilityTree, replayProcedure, runInstantCommand, readScreenHandsAudit, listRecordingSessions, startRecordingSession, appendSessionStep, promoteSessionToProcedure } from "./screen-hands.mjs";
 import { probeBoxHealth, runBoxSyntheticRoundTrip } from "./box-bridge.mjs";
 import { MspEventBus } from "./msp-sse-bus.mjs";
-import { getKbMetrics, getKbFeed, getKbGrowth, getKbProcesses } from "./kb-telemetry.mjs";
+import { getKbMetrics, getKbFeed, getKbGrowth, getKbGrowthReplay, getKbProcesses } from "./kb-telemetry.mjs";
 import { buildUnifiedBrainGraph } from "./graph-builder.mjs";
 import { listTotpEntries, registerTotpEntry, generateTotpCode, deleteTotpEntry } from "./totp-vault.mjs";
 import { getOutwardStatus, runOutwardCheck } from "./outward-window.mjs";
@@ -1719,11 +1719,26 @@ const server = http.createServer((req, res) => {
       );
       const isMspStatusQuery = /\b(stale|fresh|missing|overdue|outdated|which\s+clients?|how\s+many\s+clients?|open\s+questions?|needs?\s+attention)\b/i.test(qStr);
       if (out.ok && !isMspStatusQuery) {
+        // 1) Retrieve ingested dump notes matching the query
+        const dumpOut = searchSyntheticDumps({ dumpsFile: SYNTHETIC_DUMPS_FILE, q: qStr, limit: 5 });
+        if (dumpOut.ok && dumpOut.results.length > 0) {
+          out.dumpMatches = dumpOut.results;
+          out.dumpMatchCount = dumpOut.total;
+          const topDump = dumpOut.results[0];
+          const dumpSnippet = `Ingested dump ${topDump.dumpId}${topDump.title ? ` (${topDump.title})` : ""}: ${topDump.text}`;
+          if (!mspMatched) {
+            out.answer = dumpSnippet;
+            out.source = "msp+dumps";
+          } else if (!String(out.answer || "").includes(topDump.dumpId)) {
+            out.answer = `${out.answer} ${dumpSnippet}`;
+          }
+        }
+        // 2) Retrieve documentation-core matches
         const docOut = askDocCore({ storeFile: DOC_STORE_FILE, q: qStr, limit: 5 });
         if (docOut.ok && docOut.totalMatches > 0) {
           out.docMatches = docOut.matches;
           out.docMatchCount = docOut.totalMatches;
-          if (!mspMatched) {
+          if (!mspMatched && (!dumpOut.ok || dumpOut.results.length === 0)) {
             out.answer = docOut.answer;
             out.source = "msp+doc-core";
           }
@@ -2046,6 +2061,16 @@ const server = http.createServer((req, res) => {
         days: sp.has("days") ? sp.get("days") : undefined
       }));
     }
+    if (path === "/api/kb/growth/replay") {
+      return sendJson(getKbGrowthReplay({
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        dumpsFile: SYNTHETIC_DUMPS_FILE,
+        docStoreFile: DOC_STORE_FILE,
+        auditFile: SCREEN_HANDS_AUDIT_FILE,
+        limit: sp.has("limit") ? sp.get("limit") : undefined,
+        sinceBeat: sp.has("sinceBeat") ? sp.get("sinceBeat") : 0
+      }));
+    }
     if (path === "/api/kb/processes") {
       return sendJson(getKbProcesses({
         startedAtMs: SERVER_BOOT_MS,
@@ -2215,6 +2240,26 @@ const server = http.createServer((req, res) => {
     if (parts[0] === "onboard" && parts[1] === "questions" && parts.length === 2) {
       if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
       return sendJson({ ok: true, status: 200, source: "msp-doc-core", questions: ONBOARDING_QUESTIONS });
+    }
+    if (parts[0] === "onboard" && parts[1] === "preview" && parts.length === 2) {
+      if (req.method === "GET") {
+        const sitesParam = sp.get("sites");
+        const tplParam = sp.get("templateIds");
+        return sendJson(previewOnboardClient({
+          storeFile: DOC_STORE_FILE,
+          body: {
+            identityModel: sp.get("identityModel") || "hybrid",
+            m365Enabled: sp.has("m365Enabled") ? sp.get("m365Enabled") !== "false" : undefined,
+            includeOptional: sp.get("includeOptional") === "true" || sp.get("includeOptional") === "1",
+            sites: sitesParam ? sitesParam.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+            templateIds: tplParam ? tplParam.split(",").map((s) => s.trim()).filter(Boolean) : undefined
+          }
+        }));
+      }
+      if (req.method === "POST") {
+        return withWriteGuard((body) => previewOnboardClient({ storeFile: DOC_STORE_FILE, body }));
+      }
+      return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
     }
     if (parts[0] === "export" && parts.length === 1) {
       if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });

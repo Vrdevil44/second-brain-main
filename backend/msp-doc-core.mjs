@@ -852,6 +852,68 @@ export function patchConfiguration({ storeFile, cfgId, body } = {}) {
   return { ok: true, status: 200, source: "msp-doc-core", configuration: cfg };
 }
 
+// ---------- Adaptive Onboarding Pre-Create Exact Counts Preview ----------
+export function previewOnboardClient({ storeFile, body = {} } = {}) {
+  const store = loadDocStore(storeFile);
+  const identityModel = String(body.identityModel || "hybrid").trim().toLowerCase();
+  if (!IDENTITY_MODELS.has(identityModel)) {
+    return { ok: false, status: 400, error: "invalid_identity_model", allowed: Array.from(IDENTITY_MODELS) };
+  }
+  const m365Enabled = body.m365Enabled !== undefined ? Boolean(body.m365Enabled) : identityModel !== "on-prem";
+  const sites = Array.isArray(body.sites) && body.sites.length
+    ? body.sites.map((s) => String(s).trim()).filter(Boolean).slice(0, 20)
+    : ["HQ"];
+  const isMultiSite = sites.length > 1;
+  const includeOptional = Boolean(body.includeOptional);
+  const requestedTemplateIds = new Set(
+    Array.isArray(body.templateIds) ? body.templateIds.map((id) => String(id).trim()).filter(Boolean) : []
+  );
+
+  const domains = EXPECTED_CLIENT_DOMAINS.filter((d) => m365Enabled || d.id !== "microsoft-365").map((d) => d.id);
+  const eligibleTemplates = store.templates.filter((tpl) => {
+    if (!Array.isArray(tpl.conditions) || !tpl.conditions.includes(identityModel)) return false;
+    if (!m365Enabled && tpl.domain === "microsoft-365") return false;
+    return true;
+  });
+  const coreTemplates = eligibleTemplates.filter((t) => Boolean(t.defaultOnboard) || (isMultiSite && t.templateId === "tpl-gov-multisite"));
+  const willCreateTemplates = eligibleTemplates.filter((t) =>
+    Boolean(t.defaultOnboard) || (isMultiSite && t.templateId === "tpl-gov-multisite") || includeOptional || requestedTemplateIds.has(t.templateId)
+  );
+  const optionalTemplates = eligibleTemplates.filter((t) => !willCreateTemplates.includes(t));
+
+  const pwCount = 2 + (m365Enabled ? 1 : 0) + (identityModel === "hybrid" || identityModel === "on-prem" ? 1 : 0);
+  const cfgCount = 2 + (m365Enabled ? 1 : 0) + (identityModel === "hybrid" || identityModel === "on-prem" ? 1 : 0);
+
+  return {
+    ok: true,
+    status: 200,
+    source: "msp-doc-core",
+    preview: true,
+    identityModel,
+    m365Enabled,
+    sites,
+    domains,
+    exactCounts: {
+      domains: domains.length,
+      documents: willCreateTemplates.length,
+      revisions: willCreateTemplates.length,
+      passwords: pwCount,
+      configurations: cfgCount,
+      openQuestions: willCreateTemplates.length + pwCount + cfgCount
+    },
+    templateSummary: {
+      identityModel,
+      eligibleCount: eligibleTemplates.length,
+      coreOnboardCount: coreTemplates.length,
+      optionalCount: eligibleTemplates.length - coreTemplates.length,
+      willCreateCount: willCreateTemplates.length,
+      skippedOptionalCount: optionalTemplates.length,
+      availableOptionalTemplateIds: optionalTemplates.map((t) => t.templateId)
+    },
+    willCreateTemplateIds: willCreateTemplates.map((t) => t.templateId)
+  };
+}
+
 // ---------- Adaptive Onboarding Engine ----------
 function fillTemplate(str, vars) {
   return String(str || "").replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ""));

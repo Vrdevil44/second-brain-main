@@ -201,6 +201,8 @@ export function getKbGrowth({
     return { ...pt, cumulative };
   });
 
+  const replay = getKbGrowthReplay({ changelogFile, dumpsFile, docStoreFile, limit: 100 });
+
   return {
     ok: true,
     status: 200,
@@ -208,7 +210,102 @@ export function getKbGrowth({
     days: span,
     count: points.length,
     totalEvents: cumulative,
-    points
+    points,
+    beatCount: replay.count,
+    totalBeats: replay.totalBeats,
+    beats: replay.beats
+  };
+}
+
+export function getKbGrowthReplay({
+  changelogFile,
+  dumpsFile,
+  docStoreFile,
+  auditFile = null,
+  limit = 100,
+  sinceBeat = 0
+} = {}) {
+  let cap = 100;
+  if (limit !== undefined && limit !== null && limit !== "") {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > 500) {
+      return { ok: false, status: 400, error: "limit must be an integer between 1 and 500" };
+    }
+    cap = n;
+  }
+  const startBeat = Math.max(0, Number.isInteger(Number(sinceBeat)) ? Number(sinceBeat) : 0);
+
+  const raw = [];
+  for (const e of parseJsonlTail(changelogFile, 500)) {
+    raw.push({
+      at: e.at || "",
+      stream: "msp",
+      action: e.action || "update",
+      entityId: e.clientId || e.dumpId || "",
+      summary: e.field ? `Updated ${e.field} on ${e.clientId || "record"}` : `${e.action || "update"} ${e.clientId || e.dumpId || ""}`.trim()
+    });
+  }
+  for (const d of parseJsonlTail(dumpsFile, 300)) {
+    raw.push({
+      at: d.at || "",
+      stream: "dump",
+      action: "dump_ingested",
+      entityId: d.dumpId || "",
+      summary: d.title ? `Dump "${d.title}"` : `Dump ${d.dumpId || ""} ingested`
+    });
+  }
+  const docStore = loadDocStore(docStoreFile);
+  for (const r of docStore.revisions) {
+    raw.push({
+      at: r.at || "",
+      stream: "doc-core",
+      action: `doc_v${r.version}`,
+      entityId: r.docId || "",
+      summary: `${r.title || r.docId} (v${r.version})`
+    });
+  }
+  if (auditFile) {
+    const audit = readScreenHandsAudit({ auditFile, limit: 200 });
+    for (const a of audit.entries || []) {
+      raw.push({
+        at: a.at || "",
+        stream: "screen-hands",
+        action: a.action || "run",
+        entityId: a.procedureId || a.op || "",
+        summary: `Screen Hands ${a.action}`
+      });
+    }
+  }
+
+  // Chronological oldest-first so each beat replays 1 growth step forward
+  raw.sort((a, b) => {
+    const ta = Date.parse(a.at);
+    const tb = Date.parse(b.at);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+    return String(a.at).localeCompare(String(b.at));
+  });
+
+  const beats = raw.map((ev, i) => ({
+    beat: i + 1,
+    at: ev.at,
+    stream: ev.stream,
+    action: ev.action,
+    entityId: ev.entityId,
+    summary: ev.summary,
+    cumulativeEvents: i + 1
+  }));
+
+  const sliced = beats.filter((b) => b.beat > startBeat).slice(0, cap);
+  return {
+    ok: true,
+    status: 200,
+    source: "kb-telemetry",
+    order: "oldest-first-1-beat",
+    totalBeats: beats.length,
+    sinceBeat: startBeat,
+    count: sliced.length,
+    limit: cap,
+    beats: sliced
   };
 }
 
