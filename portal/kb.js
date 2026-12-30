@@ -245,8 +245,8 @@
     paintBoard(); paintSections(); if (drawerId) openDrawer(drawerId); lastEvt = Date.now(); chip(); }
   function paintTiles() {
     const T = tiles();
-    if (!tileRefs || tileRefs.length !== T.length) { tileRefs = T.map(([label, , , , c]) => { const b = el('b', { 'aria-live': 'off' }); const u = el('span', { class: 'u' }); const note = el('div', { class: 'note' }); const sp = el('div', { class: 'sp-host' }); const n = el('div', { class: 'kb-tile kb-' + c }, el('small', { text: label }), el('div', { class: 'big' }, b, u), note, sp); R.tiles.append(n); n.style.setProperty('--i', String(R.tiles.children.length)); return { b, u, note, sp }; }); }
-    T.forEach(([, val, note, s, , unit], i) => { const r = tileRefs[i]; if (typeof val === 'number') countUp(r.b, val); else r.b.textContent = val; r.u.textContent = unit || ''; setText(r.note, note); r.sp.replaceChildren(spark(s)); });
+    if (!tileRefs || tileRefs.length !== T.length) { tileRefs = T.map(([label, , , , c]) => { const b = el('b', { 'aria-live': 'off' }); const u = el('span', { class: 'u' }); const note = el('div', { class: 'note' }); const sp = el('div', { class: 'sp-host' }); const n = el('div', { class: 'kb-tile kb-' + c }, el('small', { text: label }), el('div', { class: 'big' }, b, u), note, sp); R.tiles.append(n); n.style.setProperty('--i', String(R.tiles.children.length)); return { b, u, note, sp, n }; }); }
+    T.forEach(([, val, note, s, , unit], i) => { const r = tileRefs[i]; const prev = r.b.dataset.v; if (typeof val === 'number') countUp(r.b, val); else r.b.textContent = val; if (prev != null && String(prev) !== String(val) && typeof val === 'number') { r.n.classList.add('flash'); setTimeout(() => r.n.classList.remove('flash'), 1400); } r.u.textContent = unit || ''; setText(r.note, note); r.sp.replaceChildren(spark(s)); });
     const v = D.v2; R.src.textContent = v ? 'Single counter: /api/v2/counts · as of ' + new Date(v.as_of).toLocaleString() + ' · seq ' + v.last_seq : 'Counter /api/v2/counts not reachable: showing the loaded graph';
   }
   function stream() {
@@ -255,6 +255,8 @@
     es.onerror = () => { streamState = es.readyState === 2 ? 'down' : 'connecting'; chip(); };
     const onEvt = (ev) => { lastEvt = Date.now(); streamState = 'open'; let d = {}; try { d = JSON.parse(ev.data); } catch { /* ignore */ } const b = d.beat != null ? d.beat : (d.state && d.state.beat); if (b != null) beat = b; if (ev.type === 'beat') hot(['loop']); else if (ev.type !== 'ping' && ev.type !== 'state') { hot(/doc|org|password|config/i.test(ev.data || '') ? ['capture', 'gate', 'consolidation', 'graph', 'index'] : ['capture', 'gate', 'graph']); clearTimeout(timer); timer = setTimeout(refresh, 1200); } chip(); if (D) paintLoop(); };
     for (const n of ['state', 'beat', 'graph', 'core.pulse', 'doorbell', 'message']) es.addEventListener(n, onEvt);
+    // The v2 event store: every appended event refreshes the counter and the cards within about a second.
+    try { const e2 = new EventSource(BASE + '/api/v2/stream'); e2.addEventListener('event', () => { lastEvt = Date.now(); hot(['capture', 'graph']); clearTimeout(timer); timer = setTimeout(refresh, 800); }); } catch { /* v2 stream not available */ }
   }
   setInterval(() => { if (!document.hidden) refresh(); }, 15000);
   refresh().then(() => { stream(); const h = location.hash.slice(1); const t = h && document.getElementById(h); if (t) { if (t.tagName === 'DETAILS') t.open = true; t.scrollIntoView(); } });
