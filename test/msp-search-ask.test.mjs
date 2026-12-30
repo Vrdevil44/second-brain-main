@@ -5492,3 +5492,57 @@ test('50) ask open questions share/ordinal, call last and Hinglish queue answer 
   assert.match(ask('which client was last verified?').answer,
     /last verified/i);
 });
+
+test('51) ask compliance open-questions share denominator, queue position by client, Hinglish group share answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Compliance is multi-assignment: QA-derived from graph.json,
+  // 4 clients under 2 frameworks each (8 assignments), 6 under
+  // none, so shares are of all 10 open questions (20/20/20/10/
+  // 10), never of the 8 assignments (fabricated 25.0% 2 of 8).
+  const complianceShare = ask('what share of open questions does each compliance framework hold?').answer;
+  assert.match(complianceShare,
+    /Share of open questions by compliance framework: BC PIPA privacy 20\.0% \(2 of 10\); Cyber insurance security requirements 20\.0% \(2 of 10\); Provincial health privacy law 20\.0% \(2 of 10\); PCI DSS card payments 10\.0% \(1 of 10\); PIPEDA privacy 10\.0% \(1 of 10\) \(6 of 10 flagged clients have no compliance framework recorded, and 4 clients sit under 8 compliance frameworks between them, so shares are of all 10 open questions and need not sum to 100%\)\./);
+  assert.doesNotMatch(complianceShare, /25\.0% \(2 of 8\)/);
+  assert.match(ask('which compliance framework has the most open questions?').answer,
+    /Most open questions by compliance framework: tie between BC PIPA privacy and Cyber insurance security requirements and Provincial health privacy law \(2 each\)\./);
+  assert.match(ask('kis compliance framework mein sabse zyada open questions hain?').answer,
+    /Most open questions by compliance framework: tie between BC PIPA privacy/);
+
+  // Queue position by client, English and Hinglish; before,
+  // position answered the users rank, the Hinglish form the
+  // bare record card, and where-form the client's city. Queue
+  // order is client ID (all last verified 2026-11-24).
+  assert.match(ask('what position is CL-007 in the call queue?').answer,
+    /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue \(6 ahead, 3 behind/);
+  assert.match(ask('CL-007 queue mein kis number par hai?').answer,
+    /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue/);
+  assert.match(ask('where is CL-001 in the call queue?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 10 in the flagged call queue \(0 ahead, 9 behind/);
+  assert.match(ask('CL-010 call queue mein kahan hai?').answer,
+    /CL-010 · Johansson Property Management is 10th of 10 in the flagged call queue \(9 ahead, 0 behind/);
+  assert.match(ask('CL-999 queue mein kis number par hai?').answer,
+    /CL-999 is not in the flagged queue: no such client record \(10 flagged\)\./);
+
+  // Hinglish open-questions share by tech lead / city already
+  // answered direct; lock the QA-derived shares in.
+  assert.match(ask('har tech lead ke paas open questions ka kitna share hai?').answer,
+    /Share of open questions by tech lead: Yuki Tanabe 40\.0% \(4 of 10\); Emily Sorensen 30\.0% \(3 of 10\)/);
+  assert.match(ask('har sheher mein open questions ka kitna share hai?').answer,
+    /Share of open questions by city: Metro Vancouver, BC 40\.0% \(4 of 10\); Calgary, AB 20\.0% \(2 of 10\)/);
+  assert.match(ask('kis sheher mein sabse kam open questions hain?').answer,
+    /Fewest open questions by city: tie between Portland, OR and Seattle, WA \(1 each\)\./);
+
+  // Guards: single-client footprint and users rank unchanged,
+  // manager share still sums over the same pool.
+  assert.match(ask('how many users does CL-007 have?').answer,
+    /CL-007 · Ahmed Medical Clinic: 187 users, 272 devices \(459 combined\)\./);
+  assert.match(ask('what is CL-007 rank by users?').answer,
+    /CL-007 · Ahmed Medical Clinic ranks 1st of 10 clients by users \(187 users\)\./);
+  assert.match(ask('what share of open questions does each manager hold?').answer,
+    /Share of open questions by manager: Harpreet Gill 40\.0% \(4 of 10\)/);
+});
