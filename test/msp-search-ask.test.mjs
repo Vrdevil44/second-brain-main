@@ -5882,3 +5882,56 @@ test('57) ask verified/unverified-scoped call queue and queue position honesty',
   assert.match(ask('which complete client should I call first?').answer,
     /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients/);
 });
+
+test('58) ask verified call-last and verification-window call scope honesty', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline: all 10 dated 2026-11-24 (36d ago), so verified
+  // pool is 10, verified-in-30-days pool is 0, and
+  // not-verified-in-30-days pool is all 10.
+  // Before, "call last" beside verified answered the
+  // last-verified date roster instead of the queue tail.
+  for (const q of ['which verified client should I call last?',
+    'verified client ko last mein call karun, kaun sa?']) {
+    const a = ask(q).answer;
+    assert.match(a,
+      /Call last among verified clients: CL-010 · Johansson Property Management, 10th of 10 verified clients in the flagged queue \(10th of 10 overall\)\./);
+    assert.doesNotMatch(a, /Last verified by client/);
+  }
+
+  // Not verified inside the window is the stale pool, never
+  // the empty never-verified pool (the old inversion).
+  for (const q of ['clients not verified in 30 days, who should I call first?',
+    '30 din se verified nahi hai, pehle kise call karun?',
+    'who should I call first among clients verified more than 30 days ago?']) {
+    const a = ask(q).answer;
+    assert.match(a, /Not verified in the last 30 days: 10 of 10 clients/);
+    assert.match(a,
+      /Call first among not verified in the last 30 days clients: CL-001 · Rossi Fabrication, 1st of 10/);
+    assert.doesNotMatch(a, /nobody, there are 0 unverified/);
+  }
+
+  // Verified inside the window is empty here even though
+  // every record has a verified date.
+  for (const q of ['which client verified within 30 days should I call first?',
+    'which client was verified in the last 30 days, call first?']) {
+    const a = ask(q).answer;
+    assert.match(a, /Verified in the last 30 days: 0 of 10 clients\./);
+    assert.match(a,
+      /Call first among verified in the last 30 days clients: nobody, there are 0 verified in the last 30 days clients in the flagged queue/);
+    assert.doesNotMatch(a, /Call first among verified clients: CL-001/);
+  }
+
+  // Guards: bare last-verified date ask and window roster
+  // without a call word keep their own paths.
+  assert.match(ask('when was each client last verified?').answer,
+    /Last verified: every dated client was last verified on the same date, 2026-11-24/);
+  assert.match(ask('which clients have not been verified in the last 30 days?').answer,
+    /Not verified in the last 30 days: 10 of 10 clients/);
+  assert.match(ask('who should I call last?').answer,
+    /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
+});

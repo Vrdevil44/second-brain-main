@@ -1747,7 +1747,11 @@ const AGGREGATE_VOCAB = new Set([
   // share of stale users sit under each compliance framework?"):
   // without sit/sits the ask fell out of the vocabulary into a
   // decision-record card while the Hinglish form answered.
-  "sit", "sits"
+  "sit", "sits",
+  // Verification-window call asks ("which client verified
+  // within 30 days should I call first?"): without within the
+  // ask fell out of the vocabulary into a compliance card.
+  "within"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1796,7 +1800,12 @@ const HINGLISH_TOKENS = new Map([
   // kisko call karun?"): kisko/karun/aakhri fell out of the
   // vocabulary into a no-match while the English ordinal forms
   // answer direct. aakhir/aakhri = last in queue here.
-  ["kisko", "which"], ["karun", "call"], ["karoon", "call"],
+  ["kisko", "which"], ["kise", "which"],
+  ["karun", "call"], ["karoon", "call"],
+  // Verification-window Hinglish ("30 din se verified nahi
+  // hai, pehle kise call karun?"): din/kise fell out of the
+  // vocabulary into a decision-record card.
+  ["din", "days"], ["dino", "days"], ["dinon", "days"],
   ["aakhri", "last"], ["aakhiri", "last"], ["aakhir", "last"],
   ["pehla", "first"], ["pehli", "first"],
   ["hisaab", null], ["hisab", null],
@@ -1997,11 +2006,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // I contact last?", Hinglish "aakhri number par kisko call
   // karun?") names the end of the same flagged queue; before,
   // call-last answered the stale list and contact-last topic
-  // cards. "last verified" keeps its own path (verified token).
+  // cards. A verified scope keeps the tail ("which verified
+  // client should I call last?" picks CL-010, not the
+  // last-verified date roster); only the bare "last verified"
+  // date phrase without a call/contact word keeps its own
+  // path, and "last 30 days" is a window, never the tail.
+  const lastIsTail = meaningful.some((t, i) => t === "last" &&
+    !/^\d+$/.test(meaningful[i + 1] || "") &&
+    meaningful[i + 1] !== "days");
+  const lastVerifiedPhrase = meaningful.some((t, i) =>
+    t === "last" && meaningful[i + 1] === "verified");
   const wantsCallLast = meaningful.some((t) =>
       ["call", "contact", "queue"].includes(t)) &&
-    meaningful.includes("last") &&
-    !meaningful.includes("verified");
+    lastIsTail &&
+    !(lastVerifiedPhrase && !meaningful.some((t) =>
+      ["call", "contact"].includes(t)));
   const wantsCallFirst = (meaningful.some((t) =>
         ["call", "contact"].includes(t)) ||
       // Queue-only scoped form ("complete queue mein sabse
@@ -2345,9 +2364,26 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const MONTHS = { january: 1, february: 2, march: 3, april: 4, may: 5,
     june: 6, july: 7, august: 8, september: 9, october: 10,
     november: 11, december: 12 };
-  const verifiedWindowMatch = cleanQ.toLowerCase().match(
+  const rawAsk = cleanQ.toLowerCase();
+  const verifiedWindowMatch = rawAsk.match(
     /\bverified\b[^?]*\blast\s+(\d+)\s+days?\b/)
-    || cleanQ.toLowerCase().match(/\blast\s+(\d+)\s+days?\b[^?]*\bverified\b/);
+    || rawAsk.match(/\blast\s+(\d+)\s+days?\b[^?]*\bverified\b/)
+    // Window forms without "last" ("verified within 30 days",
+    // "not verified in 30 days", "verified more than 30 days
+    // ago", Hinglish "30 din se verified nahi hai") name the
+    // same window; before, within fell out of the vocabulary,
+    // the not-verified form answered the empty unverified
+    // pool, and more-than-ago answered the date roster.
+    || rawAsk.match(/\bverified\b[^?]*\b(?:within|in)\s+(?:the\s+)?(\d+)\s+days?\b/)
+    || rawAsk.match(/\bverified\b[^?]*\bmore\s+than\s+(\d+)\s+days?\s+ago\b/)
+    || rawAsk.match(/\b(\d+)\s+din\b[^?]*\bverified\b/);
+  // Outside-window direction: not verified inside it, verified
+  // longer ago than it, or Hinglish verified-nahi. The inside
+  // pool is ageDays <= days; outside is everyone else.
+  const verifiedWindowOutside = Boolean(verifiedWindowMatch) && (
+    /\bnot\s+(?:been\s+)?verified\b/.test(rawAsk) ||
+    /\bverified\b[^?]*\bmore\s+than\s+\d+\s+days?\s+ago\b/.test(rawAsk) ||
+    /\bverified\b[^?]*\bnahi(?:n)?\b/.test(rawAsk));
   const verifiedMonthMatch = cleanQ.toLowerCase().match(
     /\bverified\b[^?]*\b(before|after|since|in)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b/)
     // Hinglish month-first form ("December 2026 mein kitne
@@ -2373,6 +2409,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     && meaningful.some((t) => ["users", "user", "devices", "device",
       "clients", "client"].includes(t));
   const wantsLastVerified = !wantsVerifiedWindow && !wantsVerifiedRoster &&
+    !wantsCallFirst &&
     meaningful.includes("verified") &&
     meaningful.some((t) => ["last", "recent", "recently", "longest",
       "ago", "each"].includes(t)) &&
@@ -3991,7 +4028,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       if (verifiedWindowMatch) {
         const days = Number(verifiedWindowMatch[1]);
         const inside = dated.filter((r) => r.ageDays !== null && r.ageDays <= days);
-        if (meaningful.includes("not")) {
+        if (verifiedWindowOutside) {
           // "Which clients have not been verified in the last 30
           // days?" wants the outside-window roster named, not
           // only the inside count.
@@ -4242,7 +4279,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             !stateWordNegated(meaningful, ["verified"])) ||
           (meaningful.includes("unverified") &&
             stateWordNegated(meaningful, ["unverified"])));
+      // Verification-window call asks ("clients not verified
+      // in 30 days, who should I call first?", "verified
+      // within 30 days, call first?", Hinglish "30 din se
+      // verified nahi hai, pehle kise call karun?") scope the
+      // pick to that window pool, ahead of the plain
+      // verified/unverified scope: not-verified-in-window is
+      // every stale record (10 of 10 here), never the empty
+      // never-verified pool, and verified-in-window is empty
+      // here even though every record has a verified date.
+      const windowScopedCall = verifiedWindowMatch
+        ? (() => {
+            const days = Number(verifiedWindowMatch[1]);
+            const insideWindow = (r) =>
+              r.ageDays !== null && r.ageDays <= days;
+            return verifiedWindowOutside
+              ? { label: `not verified in the last ${days} days`,
+                  queue: flagged.filter((r) => !insideWindow(r)) }
+              : { label: `verified in the last ${days} days`,
+                  queue: flagged.filter(insideWindow) };
+          })()
+        : null;
       const scopedCall = freshScopedCall ? null
+        : windowScopedCall ? windowScopedCall
         : unverifiedScopedCall
           ? { label: "unverified",
               queue: flagged.filter((r) => r.ageDays === null) }
