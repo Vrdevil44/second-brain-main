@@ -3533,6 +3533,10 @@ function expandQueryVariants(q, groups) {
   }
 
   function openSettings() {
+    // Local synthetic mode: nothing here needs an account or a token.
+    $('#access-section').hidden = true;
+    const localNote = $('#local-mode-note');
+    if (localNote) localNote.hidden = false;
     tokenInput.value = getToken();
     $('#token-error').textContent = '';
     setConnection('', '');
@@ -3543,8 +3547,7 @@ function expandQueryVariants(q, groups) {
     $('#storage-warning').hidden = storageWorks();
     renderSession();
     $('#settings-modal').hidden = false;
-    setTimeout(() => tokenInput.focus(), 30);
-    const t = getToken();
+    const t = null; // local synthetic mode: never validate a token against GitHub
     if (t) {
       checkToken(t).then((r) => {
         if (tokenInput.value.trim() !== t || $('#settings-modal').hidden) return;
@@ -3565,11 +3568,12 @@ function expandQueryVariants(q, groups) {
     $('#token-toggle').setAttribute('aria-pressed', 'false');
   }
   function refreshTokenDot() {
-    $('#token-dot').classList.toggle('on', !!getToken());
-    const tokenDotText = getToken() ? 'GitHub token connected' : 'GitHub token not connected';
+    // Local synthetic mode: the dot means "running on this device".
+    $('#token-dot').classList.add('on');
+    const tokenDotText = 'Local synthetic mode, no token needed';
     $('#token-dot').title = tokenDotText;
     $('#token-dot').setAttribute('aria-label', tokenDotText);
-    $('#open-settings').title = getToken() ? 'Settings (token saved)' : 'Settings (no token)';
+    $('#open-settings').title = 'Settings';
   }
   function setConnection(msg, kind) {
     const c = $('#connection-status');
@@ -3929,6 +3933,12 @@ function expandQueryVariants(q, groups) {
   async function loadUpdatesLog() {
     const list = $('#updates-list');
     if (!list) return;
+    // Local synthetic mode: no account, no token, no repo fetch. The feed
+    // only ever shows what this device itself produced (beat entries).
+    const beatItems = [...list.querySelectorAll('.beat-entry, .beat-summary')];
+    list.innerHTML = '<li class="muted">Local synthetic demo. No live brain is connected here, so there are no remote updates to show.</li>';
+    for (const b of beatItems) list.appendChild(b);
+    return;
     const token = getToken();
     try {
       let commits;
@@ -4347,6 +4357,11 @@ function expandQueryVariants(q, groups) {
     renderProcessesHealth(st);
     const demands = Array.isArray(st.demands)? st.demands.filter(Boolean).slice(0, 5) : [];
     if (!demands.length) return; // silence holds: quiet beats add nothing
+    // Synthetic demands are objects ({id, headline}); older beats were strings.
+    const demandText = (d) => (typeof d === 'string' ? d : (d.headline || d.text || d.id || ''));
+    const beatSig = st.beat + '|' + demands.map(demandText).join('\n');
+    if (beatSig === appendBeatUpdates.lastSig) return; // same beat re-polled: no duplicates
+    appendBeatUpdates.lastSig = beatSig;
     // Drop the Loading/token placeholder once real entries exist.
     if (!list.querySelector('li:not(.muted)')) {
       const ph = list.querySelector('li.muted');
@@ -4356,14 +4371,14 @@ function expandQueryVariants(q, groups) {
     for (const d of demands) {
       const li = document.createElement('li');
       li.className = 'beat-entry';
-      li.textContent = String(d).slice(0, 160); // textContent only: untrusted beat text
+      li.textContent = demandText(d).slice(0, 160); // textContent only: untrusted beat text
       frag.appendChild(li);
     }
     // Closing entry for the batch: compact beat summary, plain words, no F-IDs.
     let fix = 0, links = 0;
     for (const d of demands) {
-      if (/^UNACCEPTABLE/i.test(d)) fix++;
-      else if (/^MISSING LINK/i.test(d)) links++;
+      if (/^UNACCEPTABLE/i.test(demandText(d))) fix++;
+      else if (/^MISSING LINK/i.test(demandText(d))) links++;
     }
     const parts = [];
     if (fix) parts.push(fix + ' fix demand' + (fix === 1 ? '' : 's'));

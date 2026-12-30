@@ -57,3 +57,18 @@ test('Dump panel copy is truthful in local synthetic mode', () => {
   assert.match(app, /\$\('#dump-token-warning'\)\.hidden = true;/);
   assert.match(html, /Save dump/);
 });
+
+test('Updates and Settings tell the local truth, no token prompt', () => {
+  assert.match(app, /Local synthetic demo\. No live brain is connected here/);
+  assert.ok(!/Add your GitHub token in Settings to see updates/.test(app.replace(/return;\n    const token[\s\S]*$/, '')), 'updates never prompts for a token');
+  assert.match(app, /\$\('#access-section'\)\.hidden = true;/);
+  assert.match(html, /id="local-mode-note"/);
+  assert.match(html, /Local synthetic mode, no token needed/);
+  assert.ok(!/GitHub token not connected/.test(html), 'no stale token dot copy');
+});
+
+test('beat demands render their headline, never [object Object]', () => {
+  assert.match(app, /d\.headline \|\| d\.text \|\| d\.id/);
+  assert.ok(!/li\.textContent = String\(d\)/.test(app));
+  assert.match(app, /appendBeatUpdates\.lastSig/);
+});

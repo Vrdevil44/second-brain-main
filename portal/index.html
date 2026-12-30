@@ -85,7 +85,7 @@
       </button>
       <button class="btn btn-icon" id="open-settings" type="button" aria-label="Settings" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-        <span class="status-dot" id="token-dot" title="GitHub token not connected" aria-label="GitHub token not connected"></span>
+        <span class="status-dot on" id="token-dot" title="Local synthetic mode, no token needed" aria-label="Local synthetic mode, no token needed"></span>
       </button>
     </div>
   </header>
@@ -303,7 +303,9 @@
         </button>
       </div>
 
-      <div id="access-section">
+      <p class="muted small" id="local-mode-note" hidden>Local synthetic mode: no account or token needed. The graph, Ask, Dump and Sync all run on this device, on demo data.</p>
+
+      <div id="access-section" hidden>
       <h3 class="section-title">Access</h3>
       <label class="field-label" for="token-input">GitHub personal access token</label>
       <div class="input-row">
