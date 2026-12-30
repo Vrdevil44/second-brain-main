@@ -1793,7 +1793,13 @@ function normalizeAskTokens(cleanQ) {
     // so the ratio intent sees both metrics like "devices per user".
     .flatMap((t) => {
       const m = t.match(/^(devices?|users?)-to-(devices?|users?)$/);
-      return m ? [m[1], "per", m[2]] : [t];
+      if (m) return [m[1], "per", m[2]];
+      // "missing-info clients" is one hyphenated token; expand it
+      // so the state qualifier sees "missing" like the spaced
+      // "missing information" form instead of falling out of the
+      // aggregate vocabulary into token noise.
+      if (t === "missing-info") return ["missing", "info"];
+      return [t];
     })
     .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
     .filter(Boolean);
@@ -1891,6 +1897,88 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // token search answered with a matched-record list and no number.
   const wantsPercentage =
     meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
+  // State-scoped group ranking ("which manager has the most stale
+  // clients?", "which tech lead / stack / city has the most
+  // clients with missing information?", "which industry has the
+  // highest percentage of stale clients?", Hinglish "kis stack
+  // mein sabse zyada missing-info clients hain?") ranks the
+  // groups by clients IN that state; before, the manager ranking
+  // counted every client, the tech-lead/stack/city forms answered
+  // the state list with no ranking, and the industry percentage
+  // gave only the overall share. Exactly one grouping and one
+  // state qualifier, a client word and a ranking word required;
+  // footprint metrics keep their own paths below.
+  const STATE_GROUP_KINDS = [
+    { words: ["manager", "managers", "manages", "managed"], type: "MANAGED_BY", noun: "manager", plural: "managers" },
+    { words: ["tech"], type: "TECH_LEAD", noun: "tech lead", plural: "tech leads",
+      also: ["lead", "leads"] },
+    { words: ["locations", "location", "cities", "city", "regions", "region"], type: "LOCATED_IN", noun: "city", plural: "cities" },
+    { words: ["province", "provinces"], type: "LOCATED_IN", noun: "province/state", plural: "provinces/states",
+      transform: (label) => (label.includes(",") ? label.split(",").pop().trim() : label) },
+    { words: ["industries", "industry"], type: "IN_INDUSTRY", noun: "industry", plural: "industries" },
+    { words: ["stacks", "stack", "archetypes", "archetype", "pattern", "patterns"], type: "RUNS_STACK", noun: "stack", plural: "stacks" },
+    { words: ["compliance", "frameworks", "framework"], type: "SUBJECT_TO", noun: "compliance framework", plural: "compliance frameworks" }
+  ];
+  const stateGroupKinds = STATE_GROUP_KINDS.filter((g) =>
+    g.words.some((w) => meaningful.includes(w)) &&
+    (!g.also || g.also.some((w) => meaningful.includes(w))));
+  const stateGroupAsk = stateGroupKinds.length === 1 &&
+    aggregateStateParts.length === 1 &&
+    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
+    meaningful.some((t) => ["most", "fewest", "least", "each", "per",
+      "many", "highest", "lowest", "percentage", "percent",
+      "proportion", "by", "grouped", "top"].includes(t)) &&
+    !meaningful.some((t) => ["users", "user", "devices", "device",
+      "questions", "question", "oldest", "newest", "attention",
+      "changed", "changes", "change", "update", "updates",
+      "both", "pair", "pairs", "together", "share", "shared",
+      "sharing", "same"].includes(t))
+    ? stateGroupKinds[0] : null;
+  if (stateGroupAsk && evaluatedRecords.length) {
+    const state = aggregateStates;
+    const stateLabel = stateGroupLabel(state);
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const recordById = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+    const byGroup = new Map();
+    for (const e of edges) {
+      if (e?.type !== stateGroupAsk.type) continue;
+      const rawTarget = labelById.get(e.target) || String(e.target);
+      const target = stateGroupAsk.transform
+        ? stateGroupAsk.transform(rawTarget) : rawTarget;
+      if (!byGroup.has(target)) byGroup.set(target, []);
+      byGroup.get(target).push(e.source);
+    }
+    const rows = [...byGroup.entries()].map(([name, ids]) => {
+      const inState = ids.filter((id) =>
+        clientInStateGroup(state, recordById.get(id)));
+      return { name, total: ids.length, count: inState.length,
+        share: ids.length ? inState.length / ids.length : 0,
+        clients: inState.map((id) => labelById.get(id) || id).sort() };
+    });
+    const byShare = wantsPercentage;
+    const wantsFewest = meaningful.some((t) =>
+      ["fewest", "least", "lowest"].includes(t));
+    rows.sort((a, b) => byShare
+      ? (b.share - a.share) || (b.total - a.total) || a.name.localeCompare(b.name)
+      : (b.count - a.count) || (b.total - a.total) || a.name.localeCompare(b.name));
+    if (rows.length) {
+      const edge = wantsFewest ? rows[rows.length - 1] : rows[0];
+      const leaders = rows.filter((r) => byShare
+        ? r.share === edge.share : r.count === edge.count);
+      const pct = (r) => `${Math.round(r.share * 1000) / 10}%`;
+      const leaderText = leaders.map((r) => r.name).join(" and ");
+      const headline = byShare
+        ? leaders.length > 1
+          ? `${wantsFewest ? "Lowest" : "Highest"} ${stateLabel} share by ${stateGroupAsk.noun}: tie between ${leaderText} (${pct(edge)} each).`
+          : `${wantsFewest ? "Lowest" : "Highest"} ${stateLabel} share by ${stateGroupAsk.noun}: ${leaderText} (${pct(edge)}, ${edge.count} of ${edge.total}).`
+        : wantsFewest
+          ? `Fewest ${stateLabel} clients by ${stateGroupAsk.noun}: ${leaderText} (${edge.count} each).`
+          : leaders.length > 1
+            ? `Most ${stateLabel} clients by ${stateGroupAsk.noun}: tie between ${leaderText} (${edge.count} each).`
+            : `Most ${stateLabel} clients by ${stateGroupAsk.noun}: ${leaderText} (${edge.count} of ${edge.total}).`;
+      parts.push(`${headline} ${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients per ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${r.count} of ${r.total} (${pct(r)}${r.clients.length ? `: ${r.clients.join(", ")}` : ""})`).join("; ")}.`);
+    }
+  }
   // Footprint metric named in the ask, shared by the group and
   // state footprint paths below: both metrics (or the word
   // footprint) mean the combined users+devices sum.
@@ -1913,7 +2001,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "tech", "lead", "leads"].includes(t));
   const wantsStatusList =
-    !wantsPercentage && !combinedStates && !wantsStateDifference &&
+    !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference &&
     !wantsStateFootprintTotal &&
     meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
@@ -1930,7 +2018,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which clients are missing information?" wants the missing-info queue
   // itself; token search matched stale-noise records instead.
   const wantsMissingList =
-    !wantsPercentage && !combinedStates && !wantsStateDifference &&
+    !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference &&
     meaningful.includes("missing") &&
     !meaningful.some((t) => ["questions", "question"].includes(t));
   // Last-verified asks ("when was each client last verified?",
@@ -2060,7 +2148,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     !meaningful.some((t) => ["most", "fewest", "least", "per", "each",
       "top", "workload", "workloads"].includes(t));
-  const wantsManagerRanking = !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
+  const wantsManagerRanking = !stateGroupAsk && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top",
       "handle", "handles", "handling", "workload", "workloads"].includes(t))));
@@ -2128,12 +2216,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsClientCoverage = roleCoverage.filter((r) =>
     meaningful.some((t) => ["have", "has"].includes(t)) && (clientAt === -1 || clientAt < r.at) ||
     (clientAt >= 0 && clientAt < r.at));
-  const wantsPeopleWithoutClients = roleCoverage.length > 0 && wantsClientCoverage.length === 0;
+  const wantsPeopleWithoutClients = !stateGroupAsk && roleCoverage.length > 0 && wantsClientCoverage.length === 0;
   // "which records are complete / incomplete?" wants records split by
   // missing-info reasons; "which clients are unverified?" wants the
   // never-verified queue. Token search matched fact words or nothing.
-  const wantsCompleteList = !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.some((t) => ["complete", "incomplete"].includes(t));
-  const wantsUnverifiedList = !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.includes("unverified");
+  const wantsCompleteList = !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.some((t) => ["complete", "incomplete"].includes(t));
+  const wantsUnverifiedList = !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.includes("unverified");
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
   // a stray systems node never named them. Coverage asks ("no tech
@@ -3316,7 +3404,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
+  const exclusive = Boolean(stateGroupAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -3325,7 +3413,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     if (wantsHelp) {
       parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Dump saves a note locally; Sync re-reads the graph and freshness summary.");
     }
-    if (wantsPercentage) {
+    if (wantsPercentage && !stateGroupAsk) {
       const total = summary.totalRecords || evaluatedRecords.length;
       const share = (label, count) => {
         const pct = total ? Math.round((count / total) * 1000) / 10 : 0;

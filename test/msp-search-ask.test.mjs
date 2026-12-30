@@ -5073,3 +5073,68 @@ test('42) ask distribution stats, ordinal most-common city and city ratio answer
     /Second largest location by total users: Calgary, AB \(207 users total across 2 clients, rank 2 of 5 locations\)\./);
   assert.match(ask('range of users').answer, /Users range: 2 to 187 users/);
 });
+
+test('43) ask state-scoped group ranking (manager/tech lead/stack/city/industry) answers direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-state-group-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json: all 10 stale, missing-info 7
+  // (CL-001,002,003,005,008,009,010). Manager missing-info tie
+  // Harpreet Gill 3 of 4 / Lucia Fernandez 3 of 4, Kevin
+  // Nakamura 1 of 1, Tom Becker 0 of 1. Before, the manager
+  // ranking counted every client with no state scoping.
+  assert.match(ask('which account manager has the most stale clients?').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\. Stale clients per manager: Harpreet Gill 4 of 4 \(100%: CL-004/);
+  assert.match(ask('kis account manager ke sabse zyada stale clients hain?').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('which manager has the most clients with missing information?').answer,
+    /Most missing info clients by manager: tie between Harpreet Gill and Lucia Fernandez \(3 each\)\. Missing info clients per manager: Harpreet Gill 3 of 4 \(75%: CL-008 · Juniper Machining, CL-009 · Clearwaterline Chartered Accountants, CL-010 · Johansson Property Management\); Lucia Fernandez 3 of 4 \(75%: CL-001 · Rossi Fabrication, CL-003 · Rossi Foundation, CL-005 · MacLeod & Lindgren Engineering\); Kevin Nakamura 1 of 1 \(100%: CL-002 · Alder Manufacturing\); Tom Becker 0 of 1 \(0%\)\./);
+  assert.match(ask('how many stale clients does each account manager have?').answer,
+    /Stale clients per manager: Harpreet Gill 4 of 4/);
+  assert.match(ask('which account manager has the fewest stale clients?').answer,
+    /Fewest stale clients by manager: Kevin Nakamura and Tom Becker \(1 each\)\./);
+
+  // Tech lead missing-info: Yuki Tanabe 3 of 4, Emily Sorensen
+  // 2 of 3, Marcus Whitfield 0. Before, the missing-info list
+  // answered with no ranking.
+  assert.match(ask('which tech lead has the most clients with missing information?').answer,
+    /Most missing info clients by tech lead: Yuki Tanabe \(3 of 4\)\. Missing info clients per tech lead: Yuki Tanabe 3 of 4 \(75%: CL-001 · Rossi Fabrication, CL-002 · Alder Manufacturing, CL-008 · Juniper Machining\); Emily Sorensen 2 of 3/);
+
+  // Stack missing-info: three-way tie at 2 (DR-ARCH-02 of 3,
+  // DR-ARCH-03 and DR-ARCH-08 of 2), DR-ARCH-01 zero. The
+  // hyphenated Hinglish form fell to a node card before.
+  assert.match(ask('which stack has the most clients with missing information?').answer,
+    /Most missing info clients by stack: tie between Decision Record DR-ARCH-02: Appliance Continuity and Decision Record DR-ARCH-03: Lean Essentials and Decision Record DR-ARCH-08: Legacy Mixed \(2 each\)\./);
+  assert.match(ask('kis stack mein sabse zyada missing-info clients hain?').answer,
+    /Most missing info clients by stack: tie between Decision Record DR-ARCH-02/);
+
+  // City stale: Metro Vancouver 4 of 4. Industry stale share:
+  // every industry 100%, tie named with per-industry shares,
+  // not just the overall percentage.
+  assert.match(ask('which city has the most stale clients?').answer,
+    /Most stale clients by city: Metro Vancouver, BC \(4 of 4\)\. Stale clients per city: Metro Vancouver, BC 4 of 4 \(100%: CL-006/);
+  assert.match(ask('which city has the most missing-info clients?').answer,
+    /Most missing info clients by city: tie between Metro Vancouver, BC and Fraser Valley, BC \(2 each\)\./);
+  assert.match(ask('which industry has the highest percentage of stale clients?').answer,
+    /Highest stale share by industry: tie between Manufacturing and distribution and Healthcare and dental .* \(100% each\)\. Stale clients per industry: Manufacturing and distribution 3 of 3 \(100%:/);
+  assert.match(ask('which industry has the most missing-info clients?').answer,
+    /Most missing info clients by industry: Manufacturing and distribution \(3 of 3\)\./);
+
+  // Guards: bare rankings, state lists, person percentage and
+  // footprint ranking unchanged.
+  assert.match(ask('which manager has the most clients?').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('which clients are missing information?').answer,
+    /Missing information \(7 records, oldest first\):/);
+  assert.match(ask('which clients are stale?').answer,
+    /Stale records \(10, oldest first\):/);
+  assert.match(ask('what percentage of Lucia clients are stale?').answer,
+    /Lucia Fernandez manages 4 clients, 4 stale \(100% of 4\)/);
+  assert.match(ask('average users per account manager?').answer,
+    /Most users by manager: Tom Becker/);
+  assert.match(ask('what percentage of clients are stale?').answer,
+    /Stale: 100% \(10 of 10 records\)\./);
+});
