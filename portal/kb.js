@@ -1,5 +1,5 @@
 /* Knowledge Base live board. One long scroll: tiles, section chips, circuit board, data-flow strip and 14 sections.
- * Data: /api/kb/*, /api/msp/*, /api/doc/*, /api/outward/status, /api/stream (SSE). Synthetic backend only; nothing reads knowledge-base.json. */
+ * Data: /api/kb/*, /api/msp/*, /api/doc/*, /api/outward/status, /api/training/status, /api/stream (SSE). Synthetic backend only. */
 (() => {
   'use strict';
   const BASE = (window.BRAIN_CONFIG && window.BRAIN_CONFIG.MSP_BASE) || 'http://127.0.0.1:3000';
@@ -39,10 +39,10 @@
   /* ---------- data ---------- */
   let D = null; let rangeDays = 21; let beat = null; let lastEvt = Date.now(); let streamState = 'connecting';
   async function load() {
-    const [m, g, graph, pr, q, cl, out, h, feed, v2, orgs] = await Promise.all([api('/api/kb/metrics'), api('/api/kb/growth?days=' + rangeDays), api('/api/doc/graph'), api('/api/kb/processes'), api('/api/msp/questions'), api('/api/msp/changelog'), api('/api/outward/status').catch(() => null), api('/api/msp/health'), api('/api/kb/feed?limit=200'), api('/api/v2/counts').catch(() => null), api('/api/doc/orgs').catch(() => null)]);
+    const [m, g, graph, pr, q, cl, out, h, feed, v2, orgs, tr, bld] = await Promise.all([api('/api/kb/metrics'), api('/api/kb/growth?days=' + rangeDays), api('/api/doc/graph'), api('/api/kb/processes'), api('/api/msp/questions'), api('/api/msp/changelog'), api('/api/outward/status').catch(() => null), api('/api/msp/health'), api('/api/kb/feed?limit=200'), api('/api/v2/counts').catch(() => null), api('/api/doc/orgs').catch(() => null), api('/api/training/status').catch(() => null), api('/api/kb/build').catch(() => null)]);
     let drafts = []; let docTotals = { verified: 0, draft: 0, stale: 0, reviewed: 0 };
     if (orgs && orgs.organizations) { const lists = await Promise.all(orgs.organizations.map((o) => api('/api/doc/orgs/' + encodeURIComponent(o.orgId) + '/documents').then((r) => (r.documents || []).map((d) => Object.assign({ orgName: o.name }, d))).catch(() => []))); const all = lists.flat(); all.forEach((d) => { docTotals[d.status] = (docTotals[d.status] || 0) + 1; }); drafts = all.filter((d) => d.status !== 'verified' && d.status !== 'stale').sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || ''))); docTotals.all = all.length; }
-    D = { m, g, graph, pr, q, cl, out, h, feed, v2, drafts, docTotals };
+    D = { m, g, graph, pr, q, cl, out, h, feed, v2, drafts, docTotals, tr, bld };
   }
   const series = (streams) => { const beats = (D.g.beats || []); let n = 0; const s = beats.map((b) => { if (!streams || streams.includes(b.stream)) n += 1; return n; }); return s.length ? s : [0]; };
   const spark = (vals) => { const W = 120, H = 34, mx = Math.max(1, ...vals), mn = Math.min(...vals); const pts = vals.map((v, i) => [vals.length > 1 ? (i / (vals.length - 1)) * W : W, H - 3 - ((v - mn) / Math.max(1, mx - mn)) * (H - 6)]); const d = pts.map((p) => p.join(',')).join(' L'); return sv('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', 'aria-hidden': 'true' }, sv('path', { class: 'sa', d: 'M0,' + H + ' L' + d + ' L' + W + ',' + H + ' Z' }), sv('path', { class: 'sp', d: 'M' + d })); };
@@ -68,16 +68,20 @@
     const pick = (k) => { btns.forEach((b) => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }); Object.entries(panes).forEach(([kk, p]) => p.classList.toggle('on', kk === k)); store.set('sb.kb.tab.' + id, k); };
     btns.forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
     head.addEventListener('keydown', (e) => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const i = btns.findIndex((b) => b.classList.contains('on')); const n = btns[(i + (e.key === 'ArrowRight' ? 1 : btns.length - 1)) % btns.length]; n.focus(); pick(n.dataset.k); });
-    const saved = store.get('sb.kb.tab.' + id, null); if (saved && panes[saved]) pick(saved);
+    const saved = store.get('sb.kb.tab.' + id, store.get('sb.kb.open.' + id, null)); if (saved && panes[saved]) pick(saved);
     return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null, head), sub ? el('div', { class: 'kb-sub', text: sub }) : null, body);
   }
   function card(id, cls, title, sub, extra) { const body = el('div', { class: 'kb-body' }); R.sec[id] = body; return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null), sub ? el('div', { class: 'kb-sub', text: sub }) : null, body); }
   function skeleton() {
     R.sec = {}; R.tiles = el('div', { class: 'kb-tiles' });
     const rangeBtns = el('div', { class: 'kb-range' }, ...[['3w', 21], ['3m', 90], ['All', 3650]].map(([t, d]) => el('button', { type: 'button', class: 'kb-chip' + (rangeDays === d ? ' on' : ''), 'data-d': d, text: t, 'aria-label': 'Growth range ' + t, onclick: () => { rangeDays = d; main.querySelectorAll('.kb-range .kb-chip').forEach((b) => b.classList.toggle('on', Number(b.dataset.d) === d)); refresh(); } })));
+    const cmdBar = el('div', { class: 'kb-edit' },
+      el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Sync now', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const res = await api('/api/msp/sync', { method: 'POST' }); hot(['consolidation', 'graph']); toast('Synced: ' + (res.summary ? res.summary.fresh + ' fresh, ' + res.summary.stale + ' stale' : 'reconciled') + '.'); await refresh(); } catch (er) { toast('Sync failed: ' + er.message); } finally { b.disabled = false; } } }),
+      el('button', { type: 'button', class: 'dx-btn', text: 'Rebuild graph', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const res = await api('/api/graph/rebuild', { method: 'POST' }); hot(['graph', 'index']); toast('Graph rebuilt: ' + res.nodeCount + ' nodes, ' + res.edgeCount + ' edges.'); await refresh(); } catch (er) { toast('Rebuild failed: ' + er.message); } finally { b.disabled = false; } } })
+    );
     R.src = el('div', { class: 'kb-src', 'aria-live': 'polite' });
     main.replaceChildren(
-      el('div', { class: 'kb-hero' }, el('div', { class: 'kb-h' }, el('i', { class: 'kb-dot' }), 'How the brain works, right now'), R.src), R.tiles,
+      el('div', { class: 'kb-hero' }, el('div', { class: 'kb-h' }, el('i', { class: 'kb-dot' }), 'Command Center: how the brain works, right now'), cmdBar, R.src), R.tiles,
       card('circuit', 'k-circuit', 'The system, live', 'Where data enters, is checked, filed and quoted back. Click a stage.'),
       card('verify', 'k-verify', 'Verification', 'A person confirms each document. Verified documents count here.'),
       tabCard('act', 'k-act', 'Activity', null, [['feed', 'Live feed'], ['changes', 'Changes'], ['log', 'Log'], ['activity', 'Streams']]),
@@ -85,7 +89,7 @@
       card('findings', 'k-find', 'Open questions', 'Answer to refresh a record. Synthetic text only.'),
       tabCard('life', 'k-life', 'Lifecycle', null, [['lifecycle', 'Journey of a fact'], ['flow', 'Walkthrough'], ['loop', 'Think loop']]),
       card('facts', 'k-facts', 'Library mix', 'Counted once, from the one counter.'),
-      tabCard('sys', 'k-sys', 'Machine room', null, [['system', 'Health'], ['procmap', 'Process map'], ['build', 'Build'], ['window', 'Outward window'], ['standing', 'Standing']]));
+      tabCard('sys', 'k-sys', 'Machine room', null, [['system', 'Health'], ['training', 'GPU training'], ['procmap', 'Process map'], ['build', 'Build'], ['window', 'Outward window'], ['standing', 'Standing']]));
     R.sec.changes.classList.add('kb-scroll-y'); R.sec.log.classList.add('kb-scroll-y');
     main.querySelectorAll('.kb-card').forEach((c, i) => c.style.setProperty('--i', String(i)));
     spotlight(); buildBoard(); walk(0); buildLoop();
@@ -133,10 +137,17 @@
   const drawer = document.getElementById('kb-drawer'); let drawerId = null;
   function openDrawer(id) {
     drawerId = id; const s = STAGES[id]; for (const [k, n] of Object.entries(cmpEls)) n.classList.toggle('sel', k === id);
-    const ev = (D.feed.entries || []).filter((e) => !s.streams.length || s.streams.includes(e.stream)).slice(0, 10);
+    const evList = el('div', { class: 'kb-feedl' });
+    const renderEvs = (items) => {
+      if (!items.length) return evList.replaceChildren(el('p', { class: 'dx-muted', text: 'No events for this stage in the window.' }));
+      evList.replaceChildren(...items.map((e) => el('div', {}, el('span', { class: 'ty ty-' + tyc(e.stream || (e.kind || '').split('.')[0]), text: e.stream || e.kind || id }), el('time', { text: ago(e.at) }), el('span', { text: e.summary || e.action || e.kind }))));
+    };
+    const fallbackEv = (D.feed.entries || []).filter((e) => !s.streams.length || s.streams.includes(e.stream)).slice(0, 10);
+    renderEvs(fallbackEv);
+    api('/api/kb/stage/' + encodeURIComponent(id) + '/events?limit=10').then((r) => { if (drawerId === id && r && Array.isArray(r.events) && r.events.length) renderEvs(r.events); }).catch(() => {});
     drawer.replaceChildren(el('div', { class: 'kb-line' }, el('h2', { text: s.t }), el('span', { class: 'kb-spacer' }), el('button', { type: 'button', class: 'dx-btn dx-ghost', text: 'Close', onclick: closeDrawer })),
       el('p', { text: s.does }), el('p', { class: 'dx-muted', text: 'In: ' + s.inn }), el('p', { class: 'dx-muted', text: 'Out: ' + s.out }), el('p', {}, el('strong', { text: 'Now: ' }), lastCounts[id] || ''),
-      el('h3', { text: 'Last events' }), ev.length ? el('div', { class: 'kb-feedl' }, ev.map((e) => el('div', {}, el('span', { class: 'ty ty-' + tyc(e.stream), text: e.stream }), el('time', { text: ago(e.at) }), el('span', { text: e.summary || e.action })))) : el('p', { class: 'dx-muted', text: 'No events for this stage in the window.' }),
+      el('h3', { text: 'Last events' }), evList,
       s.link ? el('p', {}, el('a', { class: 'dx-btn', href: s.link[0], text: s.link[1] })) : null);
     drawer.hidden = false; drawer.querySelector('button').focus();
   }
@@ -185,11 +196,66 @@
     // activity
     const bs = {}, ba = {}; E.forEach((e) => { bs[e.stream] = (bs[e.stream] || 0) + 1; ba[e.action.replace(/_v\d+$/, '')] = (ba[e.action.replace(/_v\d+$/, '')] || 0) + 1; }); const mx = Math.max(1, ...Object.values(bs));
     R.sec.activity.replaceChildren(el('h3', { text: 'By stream' }), ...Object.entries(bs).map(([k, v]) => el('div', { class: 'kb-act' }, el('span', { text: k }), bar((v / mx) * 100), el('strong', { text: v }))), el('h3', { text: 'By action' }), ...Object.entries(ba).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => el('div', { class: 'kb-act' }, el('span', { text: k }), bar((v / Math.max(...Object.values(ba))) * 100), el('strong', { text: v }))));
-    // outward
-    const o = D.out; R.sec.window.replaceChildren(o ? el('div', {}, line(pill(o.recentChecksCount ? 'fresh' : 'stale', 'State: idle, advisory, local only'), el('span', { text: ' ' + o.recentChecksCount + ' checks recorded' })), line(el('span', { text: 'Allowed: ' + o.allowedKinds.join(', ') + '.' })), line(el('span', { class: 'dx-muted', text: 'Never sent out: ' + o.blockedCategories.join(', ') + '.' }))) : el('p', { class: 'dx-muted', text: 'The outward window did not answer.' }));
-    // build
-    const ph = [['Local backend and portal', 'done'], ['Documentation core with revisions', 'done'], ['One world: documents merged into the brain', 'done'], ['Screen Hands record and learn', 'done'], ['Knowledge Base live board', 'running'], ['AI context and graph service', 'planned'], ['Self-hosted TOTP display', 'planned']];
-    R.sec.build.replaceChildren(line(el('span', { text: 'Backend commit ' + (D.h.commit || '?') + ' · ' + d.templates + ' templates · ' + m.screenHands.procedures + ' Hands procedures · ' + d.organizations + ' documented clients' })), ...ph.map(([t, st], i) => line(pill(st === 'done' ? 'fresh' : st === 'running' ? 'stale' : 'missing', st), el('span', { text: 'Phase ' + i + ' · ' + t }))));
+    // outward (interactive advisory check with strict privacy boundary)
+    const o = D.out;
+    if (o) {
+      const kindSel = el('select', { 'aria-label': 'Advisory kind' }, el('option', { value: 'vulnerability', text: 'vulnerability' }), el('option', { value: 'procedure', text: 'procedure' }));
+      const qInp = el('input', { type: 'text', placeholder: 'Generic tool or procedure check (e.g. firewall SSL-VPN)' });
+      const resBox = el('div', { class: 'dx-muted kb-tiny' });
+      const runBtn = el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Run check', onclick: async () => {
+        if (!qInp.value.trim()) return;
+        runBtn.disabled = true;
+        try {
+          const r = await api('/api/outward/check', { method: 'POST', body: { kind: kindSel.value, query: qInp.value.trim() } });
+          hot(['outward']);
+          resBox.textContent = r.matchCount ? 'Matched ' + r.matchCount + ': ' + r.matches.map((x) => x.topic + ' (' + x.severity + ')').join('; ') : 'No advisory matches for "' + r.query + '".';
+          toast('Outward check complete (' + r.matchCount + ' match).');
+          await refresh();
+        } catch (er) {
+          hot(['rejected']);
+          resBox.textContent = 'Blocked (' + (er.status || 'err') + '): ' + er.message;
+          toast('Outward check blocked: ' + er.message);
+        } finally { runBtn.disabled = false; }
+      } });
+      R.sec.window.replaceChildren(
+        line(pill(o.recentChecksCount ? 'fresh' : 'stale', 'State: idle, advisory, local only'), el('span', { text: ' ' + o.recentChecksCount + ' checks recorded' })),
+        line(el('span', { text: 'Allowed: ' + o.allowedKinds.join(', ') + '.' })),
+        line(el('span', { class: 'dx-muted', text: 'Never sent out: ' + o.blockedCategories.join(', ') + '.' })),
+        el('div', { class: 'kb-edit' }, kindSel, qInp, runBtn),
+        resBox
+      );
+    } else {
+      R.sec.window.replaceChildren(el('p', { class: 'dx-muted', text: 'The outward window did not answer.' }));
+    }
+    // GPU training lane (live from /api/training/status)
+    const tr = D.tr;
+    if (tr && R.sec.training) {
+      const capPct = Math.min(100, Math.round((tr.quota.usedWeeklyGpuMinutes / Math.max(1, tr.caps.maxWeeklyGpuMinutes)) * 100));
+      const rbBtn = tr.adapter.rollbackAvailable ? el('button', { type: 'button', class: 'dx-btn', text: 'Rollback to ' + tr.adapter.previousTag, onclick: async (e) => { e.currentTarget.disabled = true; try { const r = await api('/api/training/rollback', { method: 'POST', body: { reason: 'kb_command_center' } }); toast('Rolled back active adapter to ' + r.activeTag); await refresh(); } catch (er) { toast('Rollback failed: ' + er.message); e.currentTarget.disabled = false; } } }) : null;
+      R.sec.training.replaceChildren(
+        line(pill('fresh', 'Active: ' + tr.adapter.activeTag), tr.adapter.previousTag ? el('span', { class: 'dx-muted', text: 'Previous: ' + tr.adapter.previousTag }) : null, rbBtn),
+        line(el('span', { text: 'Weekly GPU cap: ' + tr.quota.usedWeeklyGpuMinutes + ' / ' + tr.caps.maxWeeklyGpuMinutes + ' min (' + tr.caps.maxWeeklyGpuHours + 'h cap, ' + tr.caps.maxRunHours + 'h max run)' })),
+        bar(capPct),
+        line(el('span', { class: 'dx-muted', text: 'Refresh trigger: ' + tr.trigger.newFactsSinceLastRun + ' / ' + tr.caps.refreshFactsThreshold + ' new facts · ' + (tr.trigger.triggerReady ? 'READY' : 'waiting') })),
+        el('table', { class: 'dx-table' },
+          el('thead', {}, el('tr', {}, ...['Chunk', 'Rows (train/sealed)', 'Status'].map((t) => el('th', { text: t })))),
+          el('tbody', {}, (tr.chunks || []).map((c) => el('tr', {}, el('td', { text: c.chunk }), el('td', { text: c.trainRows + ' / ' + c.sealedRows }), el('td', {}, pill(c.verified ? 'fresh' : 'stale', c.verified ? 'SHA-256 verified' : 'unverified'))))))
+      );
+    } else if (R.sec.training) {
+      R.sec.training.replaceChildren(el('p', { class: 'dx-muted', text: 'Training lane endpoint /api/training/status unavailable.' }));
+    }
+    // build (live from /api/kb/build with fallback)
+    const bld = D.bld;
+    if (bld && Array.isArray(bld.phases) && bld.phases.length) {
+      R.sec.build.replaceChildren(
+        line(el('span', { text: 'Backend commit ' + (D.h.commit || '?') + ' · ' + bld.summary.pct + '% complete (' + bld.summary.done + '/' + bld.summary.total + ') · Next: ' + bld.summary.next })),
+        bar(bld.summary.pct),
+        ...bld.phases.map((p) => line(pill(p.status === 'done' ? 'fresh' : p.status === 'running' ? 'stale' : 'missing', p.status), el('span', { text: p.name + ' (' + p.completedItems + '/' + p.totalItems + ', gate: ' + p.gate + ')' })))
+      );
+    } else {
+      const ph = [['Local backend and portal', 'done'], ['Documentation core with revisions', 'done'], ['One world: documents merged into the brain', 'done'], ['Screen Hands record and learn', 'done'], ['Knowledge Base live board', 'running'], ['AI context and graph service', 'planned'], ['Self-hosted TOTP display', 'planned']];
+      R.sec.build.replaceChildren(line(el('span', { text: 'Backend commit ' + (D.h.commit || '?') + ' · ' + d.templates + ' templates · ' + m.screenHands.procedures + ' Hands procedures · ' + d.organizations + ' documented clients' })), ...ph.map(([t, st], i) => line(pill(st === 'done' ? 'fresh' : st === 'running' ? 'stale' : 'missing', st), el('span', { text: 'Phase ' + i + ' · ' + t }))));
+    }
     // standing
     R.sec.standing.replaceChildren(line(el('span', { text: 'Client records fresh: ' + m.totals.freshnessPct + '%' })), bar(m.totals.freshnessPct), line(el('span', { text: 'Documents verified: ' + Math.round((ver / Math.max(1, d.documents)) * 100) + '% (' + ver + ' of ' + d.documents + ')' })), bar((ver / Math.max(1, d.documents)) * 100), line(el('span', { class: 'dx-muted', text: s.fresh + ' fresh · ' + s.stale + ' stale · ' + s.missingInfo + ' missing information' })));
     // log (infinite)
@@ -253,8 +319,8 @@
     let es; try { es = new EventSource(BASE + '/api/stream'); } catch { streamState = 'down'; return; }
     es.onopen = () => { streamState = 'open'; chip(); };
     es.onerror = () => { streamState = es.readyState === 2 ? 'down' : 'connecting'; chip(); };
-    const onEvt = (ev) => { lastEvt = Date.now(); streamState = 'open'; let d = {}; try { d = JSON.parse(ev.data); } catch { /* ignore */ } const b = d.beat != null ? d.beat : (d.state && d.state.beat); if (b != null) beat = b; if (ev.type === 'beat') hot(['loop']); else if (ev.type !== 'ping' && ev.type !== 'state') { hot(/doc|org|password|config/i.test(ev.data || '') ? ['capture', 'gate', 'consolidation', 'graph', 'index'] : ['capture', 'gate', 'graph']); clearTimeout(timer); timer = setTimeout(refresh, 1200); } chip(); if (D) paintLoop(); };
-    for (const n of ['state', 'beat', 'graph', 'core.pulse', 'doorbell', 'message']) es.addEventListener(n, onEvt);
+    const onEvt = (ev) => { lastEvt = Date.now(); streamState = 'open'; let d = {}; try { d = JSON.parse(ev.data); } catch { /* ignore */ } const b = d.beat != null ? d.beat : (d.state && d.state.beat); if (b != null) beat = b; if (ev.type === 'kb' && d.stage) { hot([d.stage]); clearTimeout(timer); timer = setTimeout(refresh, 900); } else if (ev.type === 'beat') hot(['loop']); else if (ev.type !== 'ping' && ev.type !== 'state') { hot(/doc|org|password|config/i.test(ev.data || '') ? ['capture', 'gate', 'consolidation', 'graph', 'index'] : ['capture', 'gate', 'graph']); clearTimeout(timer); timer = setTimeout(refresh, 1200); } chip(); if (D) paintLoop(); };
+    for (const n of ['state', 'beat', 'graph', 'kb', 'core.pulse', 'doorbell', 'message']) es.addEventListener(n, onEvt);
     // The v2 event store: every appended event refreshes the counter and the cards within about a second.
     try { const e2 = new EventSource(BASE + '/api/v2/stream'); e2.addEventListener('event', () => { lastEvt = Date.now(); hot(['capture', 'graph']); clearTimeout(timer); timer = setTimeout(refresh, 800); }); } catch { /* v2 stream not available */ }
   }

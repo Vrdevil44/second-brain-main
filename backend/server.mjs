@@ -416,6 +416,10 @@ let liveFactsInflight = null;
 // clone's origin/master is the fallback.
 const MIRROR_GIT = "/root/brain/mirror.git";
 function showMaster(file) {
+  if (process.env.BRAIN_SYNTHETIC_ONLY === "1" || file === "portal/graph.json") {
+    const localBuf = readSyntheticFile(file);
+    if (localBuf) return Promise.resolve(localBuf);
+  }
   if (!fs.existsSync(MIRROR_GIT)) {
     return Promise.resolve(readSyntheticFile(file));
   }
