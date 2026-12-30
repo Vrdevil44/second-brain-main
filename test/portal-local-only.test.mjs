@@ -71,6 +71,16 @@ test('Updates and Settings tell the local truth, no token prompt', () => {
   assert.ok(!/GitHub token not connected/.test(html), 'no stale token dot copy');
 });
 
+test('Brain controls stay hidden in local synthetic mode, no tailnet copy', () => {
+  // The outward-window switch talks to a live engine. With no LIVE_API_BASE
+  // attached there is nothing to switch, so Settings must not show a dead
+  // "needs live connection" control or claim a tailnet connection.
+  assert.match(html, /id="brain-controls-section" hidden/);
+  assert.ok(!/tailnet connection/.test(html), 'no tailnet claim in portal markup');
+  assert.match(app, /brainSection\.hidden = !liveApiBase\(\);/);
+  assert.match(app, /if \(liveApiBase\(\)\) refreshBrainControls\(\);/);
+});
+
 test('beat demands render their headline, never [object Object]', () => {
   assert.match(app, /d\.headline \|\| d\.text \|\| d\.id/);
   assert.ok(!/li\.textContent = String\(d\)/.test(app));

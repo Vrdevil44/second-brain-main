@@ -3493,7 +3493,12 @@ function expandQueryVariants(q, groups) {
     // Local synthetic mode: nothing here needs an account or a token.
     const localNote = $('#local-mode-note');
     if (localNote) localNote.hidden = false;
-    refreshBrainControls(); // S3 (D5): re-read the window flag + gate queue on every open
+    // Brain controls switch a live engine; with no LIVE_API_BASE attached
+    // (local synthetic mode) there is nothing to switch, so the section
+    // stays hidden instead of promising a live connection that isn't there.
+    const brainSection = $('#brain-controls-section');
+    if (brainSection) brainSection.hidden = !liveApiBase();
+    if (liveApiBase()) refreshBrainControls(); // S3 (D5): re-read the window flag on every open
     renderSession();
     $('#settings-modal').hidden = false;
   }

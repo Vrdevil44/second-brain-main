@@ -305,10 +305,12 @@
 
       <p class="muted small" id="local-mode-note" hidden>Local synthetic mode: no account or token needed. The graph, Ask, Dump and Sync all run on this device, on demo data.</p>
 
-      <!-- S3: Brain controls — plain words, no jargon -->
-      <div id="brain-controls-section">
+      <!-- S3: Brain controls — plain words, no jargon. Only shown when a
+           live engine is attached (LIVE_API_BASE set); in local synthetic
+           mode there is no live brain to switch, so app.js keeps it hidden. -->
+      <div id="brain-controls-section" hidden>
         <h3 class="section-title">Brain controls</h3>
-        <p class="muted small">The brain's own switches, in plain words. They talk to the live brain over this device's tailnet connection.</p>
+        <p class="muted small">The brain's own switches, in plain words. They talk to the connected brain engine.</p>
 
         <div class="field-label" id="window-label">Outward window</div>
         <div class="bc-row">
