@@ -1702,6 +1702,7 @@ const server = http.createServer((req, res) => {
         const out = getSyntheticRecord({
           graph: JSON.parse(buf.toString("utf8")),
           stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
           clientId: rawId,
           windowDays,
           asOf
@@ -1765,12 +1766,20 @@ const server = http.createServer((req, res) => {
       return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" }));
     }
   } else if (path === "/api/msp/changelog") {
-    if (req.method !== "GET") { res.writeHead(405, { "Content-Type": "application/json", "Allow": "GET" }); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
-    const sp = new URL(req.url, "http://x").searchParams;
-    const limit = Number(sp.get("limit")) || DEFAULT_CHANGELOG_LIMIT;
-    const out = readChangelog({ changelogFile: SYNTHETIC_CHANGELOG_FILE, limit });
-    res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
-    res.end(JSON.stringify(out));
+    if (req.method !== "GET") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
+    showMaster("portal/graph.json").then((buf) => {
+      const sp = new URL(req.url, "http://x").searchParams;
+      const out = readChangelog({
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        limit: sp.has("limit") ? sp.get("limit") : undefined,
+        graph: buf ? JSON.parse(buf.toString("utf8")) : null,
+        stateFile: SYNTHETIC_STATE_FILE,
+        windowDays: Math.max(1, Number(sp.get("windowDays")) || DEFAULT_WINDOW_DAYS),
+        asOf: sp.get("asOf") || undefined
+      });
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    });
   } else if (path === "/api/msp/answer") {
     if (req.method !== "POST") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "POST" }, corsH)); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
     const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);

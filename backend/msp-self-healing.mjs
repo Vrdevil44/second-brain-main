@@ -568,6 +568,7 @@ export function applyConversationalUpdate({
   const logEntry = {
     at: updateEntry.at,
     source: "synthetic-msp-copy",
+    action: "answer",
     clientId: rec.clientId,
     questionId: updateEntry.questionId,
     answer: ans,
@@ -592,29 +593,67 @@ export function applyConversationalUpdate({
   };
 }
 
-export function readChangelog({ changelogFile, limit = DEFAULT_CHANGELOG_LIMIT } = {}) {
-  const cap = Math.min(MAX_CHANGELOG_LIMIT, Math.max(1, Number(limit) || DEFAULT_CHANGELOG_LIMIT));
-  if (!changelogFile || !fs.existsSync(changelogFile)) {
-    return { source: "synthetic-msp-copy", total: 0, count: 0, limit: cap, entries: [] };
+const CHANGELOG_SAFE_FIELDS = [
+  "at", "source", "action", "clientId", "label", "domain", "questionId",
+  "answer", "patchedFields", "before", "after", "schemaVersion", "recordCount", "importedChecksum"
+];
+
+function sanitizeChangelogEntry(raw) {
+  const clean = {};
+  for (const k of CHANGELOG_SAFE_FIELDS) {
+    if (raw[k] !== undefined) clean[k] = raw[k];
   }
-  const raw = fs.readFileSync(changelogFile, "utf8").trim();
-  if (!raw) {
-    return { source: "synthetic-msp-copy", total: 0, count: 0, limit: cap, entries: [] };
+  if (!clean.action) clean.action = clean.patchedFields ? "patch" : clean.answer ? "answer" : "update";
+  return clean;
+}
+
+export function readChangelog({
+  changelogFile,
+  limit,
+  graph = null,
+  stateFile = null,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+} = {}) {
+  let cap = DEFAULT_CHANGELOG_LIMIT;
+  if (limit !== undefined && limit !== null && limit !== "") {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_CHANGELOG_LIMIT) {
+      return { ok: false, status: 400, error: `limit must be an integer between 1 and ${MAX_CHANGELOG_LIMIT}` };
+    }
+    cap = n;
   }
-  const parsed = [];
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try { parsed.push(JSON.parse(line)); } catch (e) { /* ignore corrupt line */ }
+
+  let newestFirst = [];
+  if (changelogFile && fs.existsSync(changelogFile)) {
+    const raw = fs.readFileSync(changelogFile, "utf8").trim();
+    if (raw) {
+      const parsed = [];
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj && typeof obj === "object" && !Array.isArray(obj)) parsed.push(sanitizeChangelogEntry(obj));
+        } catch (e) { /* ignore corrupt line */ }
+      }
+      newestFirst = parsed.reverse();
+    }
   }
-  const newestFirst = parsed.reverse();
+
   const entries = newestFirst.slice(0, cap);
-  return {
+  const out = {
+    ok: true,
+    status: 200,
     source: "synthetic-msp-copy",
     total: newestFirst.length,
     count: entries.length,
     limit: cap,
     entries
   };
+  if (graph) {
+    out.summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays, asOf });
+  }
+  return out;
 }
 
 function formatRecordDetail(rec, ev, windowDays) {
@@ -668,6 +707,7 @@ function formatRecordDetail(rec, ev, windowDays) {
 export function getSyntheticRecord({
   graph,
   stateFile,
+  changelogFile = null,
   clientId,
   windowDays = DEFAULT_WINDOW_DAYS,
   asOf = todayUtcDate()
@@ -684,13 +724,15 @@ export function getSyntheticRecord({
   if (!rec) return { ok: false, status: 404, error: `synthetic record not found: ${cid}` };
 
   const ev = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
   return {
     ok: true,
     status: 200,
     source: "synthetic-msp-copy",
     windowDays: w,
     asOf: d,
-    record: formatRecordDetail(rec, ev, w)
+    record: formatRecordDetail(rec, ev, w),
+    summary
   };
 }
 

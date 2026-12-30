@@ -58,7 +58,8 @@ Vibhu rejected the previous planet-only orb look (*"ye brain nahi lag raha"*). T
 | End-to-end 9-step living-documentation smoke (`scripts/msp-e2e-smoke.mjs`, `npm run test:e2e`) | Antigravity | `done` (`1868c00`) | `[FOR MAX REVIEW]` |
 | Deterministic Ask & Search API (`GET /api/msp/search`, `GET /api/msp/ask`) for orb Ask box | Antigravity | `done` (`0560db4`) | `[FOR MAX REVIEW]` |
 | Synthetic record creation (`POST /api/msp/records`, slug + 409/400/422 + graph/summary reconcile) | Antigravity | `done` (`a31d05f`) | `[FOR MAX REVIEW]` |
-| Record update parity (`PATCH /api/msp/records/:id` mirroring create guards + search/summary reconcile) | Antigravity | `done` | `[FOR MAX REVIEW]` |
+| Record update parity (`PATCH /api/msp/records/:id` mirroring create guards + search/summary reconcile) | Antigravity | `done` (`3c5fbe9`) | `[FOR MAX REVIEW]` |
+| Read-side completeness (`GET /api/msp/records/:id` & `GET /api/msp/changelog` strict limit + summary reconcile) | Antigravity | `done` | `[FOR MAX REVIEW]` |
 | Remediation decision on `portal/knowledge-base.json` (currently blocked `404` on backend & excluded from display) | Vibhu | `parked` | `[FOR VIBHU REVIEW]` |
 | Vercel display cutover & box data-hub deployment | Vibhu + Max | `parked` (later) | `[FOR VIBHU REVIEW]` |
 
@@ -83,3 +84,4 @@ Vibhu rejected the previous planet-only orb look (*"ye brain nahi lag raha"*). T
 - **2026-12-29 18:50 MST — Antigravity:** Added deterministic no-LLM `GET /api/msp/search` and `GET /api/msp/ask` endpoints for the orb Ask box with strict 400 validation, synthetic-only citations, and `test/msp-search-ask.test.mjs`. `[FOR MAX REVIEW]`
 - **2026-12-29 18:55 MST — Antigravity:** Added `POST /api/msp/records` (201 creation, strict allow-list, deterministic slug + collision suffix, duplicate exact name 409, 400/422/401/429 guards, immediate graph/summary/search reconciliation, `test/msp-create-record.test.mjs`). **FOR-CLAUDE:** Create Record UI can wire to `POST /api/msp/records` later (see `docs/msp-api-contract.md`). `[FOR MAX REVIEW]`
 - **2026-12-29 19:00 MST — Antigravity:** Upgraded `PATCH /api/msp/records/:id` to full create-guard parity (`name` with `409` dup guard, `domain`, `relations`, `notes`, `lastVerified`, `complianceReviewed`, `migrationPlanConfirmed`, `status`, returning reconciled `summary` + immediate `search` sync). **FOR-CLAUDE:** Edit Record UI in `ui/orb` can PATCH any of those 8 fields directly (see `docs/msp-api-contract.md`). `[FOR MAX REVIEW]`
+- **2026-12-29 19:04 MST — Antigravity:** Hardened read-side completeness on `GET /api/msp/records/:id` (reconciled `summary` + calm `404`) and `GET /api/msp/changelog` (strict `1..200` `limit` returning `400`, sanitized `create`/`patch`/`answer` entries with zero token leaks, reconciled `summary`, `test/msp-read-completeness.test.mjs`). **FOR-CLAUDE:** Focus History UI can wire directly to `GET /api/msp/records/:id` and `GET /api/msp/changelog?limit=20`. `[FOR MAX REVIEW]`
