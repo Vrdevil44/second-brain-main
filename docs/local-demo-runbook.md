@@ -61,11 +61,23 @@ curl.exe -s -o NUL -w "knowledge-base.json -> HTTP %{http_code}`n" "http://127.0
 ## 3. Run Verification Tests
 
 ```powershell
-npm.cmd test          # Full synthetic-safe core suite (~7s, 0 failures)
+npm.cmd test          # Full synthetic-safe core suite (~8s, 0 failures)
 npm.cmd run test:msp  # Synthetic MSP portal payload smoke (2/2)
+npm.cmd run test:e2e  # 9-step HTTP end-to-end living-documentation smoke (isolated ephemeral ports)
 npm.cmd run backup        # Export timestamped snapshot + .sha256 to gitignored backups/ (keeps newest 5)
 npm.cmd run restore-drill # Import latest backup into fresh temp state and verify summary/meta reconciliation
 ```
+
+`npm.cmd run test:e2e` boots isolated temporary backends on loopback (`127.0.0.1`) and proves 9 steps in order:
+1. `health` (`200`, `writeAuth=enabled`, `records=10`) + `/api/knowledge-base.json` blocked (`404`)
+2. `summary` (`fresh=0`, `stale=10`, `openQuestions=10`)
+3. `questions` (surfaces oldest missing-info record `client-cl-001`)
+4. `answer` (`401` without token, `200` with token, flips `stale` -> `fresh`, `remainingQuestions=9`)
+5. `changelog` (`total=1`, newest=`client-cl-001`, `flagged=false`)
+6. `records` (stale count drops `10` -> `9`)
+7. `export` (versioned snapshot canonical SHA-256 matches)
+8. `import` (imports verified snapshot into a second fresh backend state with token)
+9. `meta` (reconciles 1:1 with `summary` on the second backend, `stateSource=local-file`)
 
 ---
 

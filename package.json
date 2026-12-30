@@ -15,7 +15,8 @@
     "restore-drill": "node scripts/msp-backup.mjs --restore-drill",
     "test": "node scripts/run-tests.mjs",
     "test:legacy": "node scripts/run-tests.mjs --legacy",
-    "test:msp": "node --test test/msp-demo-portal.test.mjs"
+    "test:msp": "node --test test/msp-demo-portal.test.mjs",
+    "test:e2e": "node scripts/msp-e2e-smoke.mjs"
   },
   "engines": {
     "node": ">=24"
