@@ -2020,7 +2020,7 @@ function normalizeAskTokens(cleanQ) {
     // of the bare "first" hijacking the ask into call-first.
     .replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s](first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)\b/g,
       "$1-$2");
-  return phraseFixed.split(/[^a-z0-9-]+/).filter(Boolean)
+  const expanded = phraseFixed.split(/[^a-z0-9-]+/).filter(Boolean)
     // "devices-to-users ratio" is one hyphenated token; expand it
     // so the ratio intent sees both metrics like "devices per user".
     .flatMap((t) => {
@@ -2067,7 +2067,31 @@ function normalizeAskTokens(cleanQ) {
       // instead of a no-match / stray node card.
       if (t === "outdated") return ["stale"];
       return [t];
-    })
+    });
+  // Word-number slices ("top two managers by devices", "bottom
+  // three cities", Hinglish "sabse zyada devices wale do
+  // manager") carry the N as a word; every slice parser reads a
+  // digit, and the word fell out of the aggregate vocabulary
+  // into a generic match. Convert only in slice position: right
+  // after top/bottom/last, or right after wale/wali/wala (which
+  // the Hinglish map drops, so this pass runs before it). Bare
+  // number words elsewhere ("do managers share a client?")
+  // stay untouched.
+  const NUMBER_WORDS = {
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+    eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+    ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5,
+    chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10
+  };
+  const sliced = expanded.map((t, i) => {
+    const prev = expanded[i - 1];
+    if (["top", "bottom", "last", "wale", "wali", "wala"].includes(prev)
+      && NUMBER_WORDS[t]) {
+      return String(NUMBER_WORDS[t]);
+    }
+    return t;
+  });
+  return sliced
     .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
     .filter(Boolean);
 }

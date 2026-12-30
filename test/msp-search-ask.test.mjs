@@ -6742,3 +6742,36 @@ test('77) ask client-ratio slices + Hinglish window-share slice', (t) => {
   assert.doesNotMatch(ask('what share of clients not verified in 30 days does each manager hold?').answer,
     /Top 2 managers by share/);
 });
+
+test('78) ask word-number top/bottom slices (English + Hinglish)', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-wordnum-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, word-number slices ignored the N: "top two managers
+  // by devices" answered the most headline only, "bottom three
+  // cities by devices" fell into a generic matched list, and
+  // Hinglish "wale do manager" likewise lost the slice. Slice
+  // parsers read digits, so normalizeAskTokens now converts a
+  // number word only in slice position (after top/bottom/last
+  // or wale/wali/wala). QA-derived from graph.json: manager
+  // devices Kevin 276, Tom 272; city devices bottom Portland 7,
+  // Seattle 36, Fraser Valley 86.
+  assert.match(ask('show the top two managers by devices').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
+  assert.match(ask('show the bottom three cities by devices').answer,
+    /Bottom 3 locations by total devices: Portland, OR 7; Seattle, WA 36; Fraser Valley, BC 86\./);
+  assert.match(ask('sabse zyada devices wale do manager dikhao').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
+  assert.match(ask('sabse kam devices wale teen city dikhao').answer,
+    /Bottom 3 locations by total devices: Portland, OR 7; Seattle, WA 36; Fraser Valley, BC 86\./);
+  assert.match(ask('show the last two managers by devices').answer,
+    /Bottom 2 managers by devices: Harpreet Gill 128 devices; Lucia Fernandez 187 devices\./);
+  // Guards: digit slices and bare number words unchanged.
+  assert.match(ask('show the top 2 managers by devices').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
+  assert.doesNotMatch(ask('which manager has the most devices?').answer,
+    /Top \d+ managers by devices/);
+});
