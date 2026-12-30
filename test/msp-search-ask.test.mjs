@@ -6153,3 +6153,37 @@ test('63) ask named-person pool share, two-person share difference, state-group 
   assert.doesNotMatch(ask('which clients does Harpreet Gill manage?').answer,
     /of all stale clients/);
 });
+
+test('64) ask role-footprint ordinal distinct level (manager/tech lead by devices/users)', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline (QA-derived): 10 clients, 863 devices, 565 users.
+  // Manager devices 276/272/187/128, manager users
+  // 187/164/128/86, tech-lead devices 378/361/62/58/4 — no
+  // ties, every holder its own distinct level. Before, the
+  // ordinal was ignored and only the most-headline answered.
+  for (const q of ['who is the second manager by devices?',
+    'dusra manager devices ke hisab se kaun hai?']) {
+    assert.match(ask(q).answer,
+      /Second distinct level by devices per manager: Tom Becker \(272 devices across 1 client; top level 276 held by Kevin Nakamura\)\./);
+  }
+  assert.match(ask('who is the third manager by devices?').answer,
+    /Third distinct level by devices per manager: Lucia Fernandez \(187 devices across 4 clients; top level 276 held by Kevin Nakamura\)\./);
+  assert.match(ask('who is the second tech lead by devices?').answer,
+    /Second distinct level by devices per tech lead: Emily Sorensen \(361 devices across 3 clients; top level 378 held by Yuki Tanabe\)\./);
+  assert.match(ask('who is the second manager by users?').answer,
+    /Second distinct level by users per manager: Kevin Nakamura \(164 users across 1 client; top level 187 held by Tom Becker\)\./);
+  // Beyond distinct levels: honest none, levels named (only
+  // 4 managers, so no fifth exists at any tie reading).
+  assert.match(ask('who is the fifth manager by devices?').answer,
+    /Fifth distinct level by devices per manager: none, there are only 4 distinct levels \(276, 272, 187, 128\)\./);
+  // Guard: most-ranking unchanged, no ordinal headline.
+  assert.match(ask('which manager has the most devices?').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)\./);
+  assert.doesNotMatch(ask('which manager has the most devices?').answer,
+    /distinct level/);
+});

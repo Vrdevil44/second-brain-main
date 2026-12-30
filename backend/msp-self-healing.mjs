@@ -3906,7 +3906,40 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           const leadFigure = wantsFootprintAverage
             ? `${lead.average} ${footprintMetric} average per client (${lead.sum} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"})`
             : `${lead.sum} ${footprintMetric} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}`;
-          parts.push(`${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}). ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
+          // Ordinal role-footprint asks ("second manager by
+          // devices?", Hinglish "dusra manager devices ke hisab
+          // se") want that distinct level, ties named together,
+          // like the state-group ordinal; before, the ordinal
+          // was ignored and the most-devices headline answered
+          // a second-place ask.
+          const ROLE_ORDINALS = { second: 2, "2nd": 2, third: 3,
+            "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
+          const roleOrdinalWord = meaningful.find((t) => ROLE_ORDINALS[t]);
+          const roleOrdinal = roleOrdinalWord
+            ? ROLE_ORDINALS[roleOrdinalWord] : null;
+          let roleHeadline = `${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}).`;
+          if (roleOrdinal) {
+            const valueOf = (h) => wantsFootprintAverage ? h.average : h.sum;
+            const levels = [...new Set(ordered.map(valueOf))];
+            const word = roleOrdinalWord.replace(/^\d/, (d) =>
+              ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
+            const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+            if (roleOrdinal <= levels.length) {
+              const level = levels[roleOrdinal - 1];
+              const picks = ordered.filter((h) => valueOf(h) === level);
+              const topHolders = ordered.filter((h) =>
+                valueOf(h) === levels[0]).map((h) => h.holder);
+              const figure = picks.length > 1
+                ? `${level} ${footprintMetric} each`
+                : wantsFootprintAverage
+                  ? `${level} ${footprintMetric} average per client (${picks[0].sum} total across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"})`
+                  : `${level} ${footprintMetric} across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"}`;
+              roleHeadline = `${capWord} distinct level by ${footprintMetric} per ${group.noun}: ${picks.map((h) => h.holder).join(" and ")} (${figure}; top level ${levels[0]} held by ${topHolders.join(" and ")}).`;
+            } else {
+              roleHeadline = `${capWord} distinct level by ${footprintMetric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
+            }
+          }
+          parts.push(`${roleHeadline} ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
         }
       } else if (wantsClosest) {
         const benchmarkValue = benchmarkWord === "median"
