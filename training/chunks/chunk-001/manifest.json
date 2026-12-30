@@ -1,0 +1,18 @@
+{
+  "chunk": "chunk-001",
+  "seed": 20261230,
+  "synthetic_only": true,
+  "behaviours": [
+    "answer_from_state",
+    "say_missing",
+    "ask_followup",
+    "place_in_graph",
+    "refuse_invent"
+  ],
+  "train_rows": 56,
+  "sealed_rows": 16,
+  "train_clients": 10,
+  "sealed_clients": 2,
+  "examples_sha256": "72d4b3b14623e68ac1721c9eac84792f21b76127f45571cda5dba09fb17e0d5f",
+  "eval_sha256": "22f48560d839bec434e85684086698cf2f8b596ea2b9de870b9d79cb65063d12"
+}
