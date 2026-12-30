@@ -1675,7 +1675,12 @@ const AGGREGATE_VOCAB = new Set([
   // smallest client", "how many users does each city account
   // for?"): without these the ask fell out of the vocabulary
   // into a decision-record card or an accounting topic.
-  "difference", "gap", "account", "accounts"
+  "difference", "gap", "account", "accounts",
+  // Exact-match / largest-share asks ("clients with exactly 2
+  // users", "what share of devices does the largest client
+  // hold?"): without these the ask fell out of the vocabulary
+  // into a decision-record card.
+  "exactly", "hold", "holds"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1721,7 +1726,8 @@ const HINGLISH_TOKENS = new Map([
   ["har", "each"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   ["farak", "difference"], ["antar", "difference"],
-  ["pratishat", "percentage"],
+  ["pratishat", "percentage"], ["hissa", "share"],
+  ["bilkul", "exactly"],
   ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
   ["bina", "without"],
   ["namaste", "hello"], ["shukriya", "thanks"],
@@ -2396,8 +2402,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         ["fewest", "least", "smallest", "lowest"].includes(t));
       const wantsMostSum = meaningful.some((t) =>
         ["most", "biggest", "largest", "busiest", "highest"].includes(t));
+      // Ordinal group asks ("second largest city by total
+      // users?", Hinglish "dusra sabse bada sheher users ke
+      // hisaab se") want that rank in the group sums; before,
+      // the most-users headline answered a second-place ask.
+      const GROUP_ORDINALS = { second: 2, "2nd": 2, third: 3, "3rd": 3,
+        fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
+      const groupOrdinalWord = meaningful.find((t) => GROUP_ORDINALS[t]);
+      const groupOrdinal = groupOrdinalWord ? GROUP_ORDINALS[groupOrdinalWord] : null;
       let headline = "";
-      if (wantsMostSum || wantsFewestSum) {
+      if (groupOrdinal && groupOrdinal <= sums.length) {
+        const ranked = wantsFewestSum ? [...sums].reverse() : sums;
+        const pick = ranked[groupOrdinal - 1];
+        const word = groupOrdinalWord.replace(/^\d/, (d) =>
+          ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
+        headline = `${word[0].toUpperCase()}${word.slice(1)} ${wantsFewestSum ? "smallest" : "largest"} ${group.noun} by total ${metric}: ${pick.name} (${pick.sum} ${metric} total across ${pick.rows.length} client${pick.rows.length === 1 ? "" : "s"}, rank ${groupOrdinal} of ${sums.length} ${group.label.toLowerCase()}). `;
+      } else if (wantsMostSum || wantsFewestSum) {
         const edgeSum = wantsFewestSum ? sums[sums.length - 1].sum : sums[0].sum;
         const leaders = sums.filter((r) => r.sum === edgeSum);
         headline = `${wantsFewestSum ? "Fewest" : "Most"} ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeSum} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `;
@@ -2437,10 +2457,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // the combined leader (CL-007) was never named. Ratio and
   // metric-vs-metric forms name both metrics without plus/combined,
   // so they keep their own paths below.
-  const wantsCombinedFootprint = meaningful.includes("footprint") ||
+  const wantsCombinedFootprint = !meaningful.some((t) => ["ratio", "ratios"].includes(t)) &&
+    (meaningful.includes("footprint") ||
     (meaningful.some((t) => ["users", "user"].includes(t)) &&
       meaningful.some((t) => ["devices", "device"].includes(t)) &&
-      meaningful.some((t) => ["plus", "combined", "together", "total"].includes(t)));
+      meaningful.some((t) => ["plus", "combined", "together", "total"].includes(t))));
   const footprintMetric = wantsCombinedFootprint
     ? "users+devices"
     : meaningful.some((t) => ["devices", "device"].includes(t))
@@ -2617,10 +2638,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // Direction comes from the raw phrase; a manager/tech-lead
       // word keeps the role-sum path below.
       const ratioMatch = rawQ.match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+      // Overall ratio asks ("ratio of total devices to total
+      // users?", Hinglish "kul devices aur kul users ka ratio")
+      // name both metrics with the word ratio and no "per";
+      // before, the combined users+devices total answered.
+      // First metric named is the numerator.
+      const ratioMetricOrder = meaningful.filter((t) =>
+        ["users", "user", "devices", "device"].includes(t))
+        .map((t) => t.startsWith("device") ? "devices" : "users");
       const ratioPair = ratioMatch && ratioMatch[1][0] !== ratioMatch[2][0]
         ? { num: ratioMatch[1].startsWith("device") ? "devices" : "users",
             den: ratioMatch[2].startsWith("device") ? "devices" : "users" }
-        : null;
+        : meaningful.some((t) => ["ratio", "ratios"].includes(t)) &&
+            ratioMetricOrder.includes("devices") && ratioMetricOrder.includes("users")
+          ? { num: ratioMetricOrder[0],
+              den: ratioMetricOrder[0] === "devices" ? "users" : "devices" }
+          : null;
       const wantsRatio = ratioPair !== null &&
         !meaningful.some((t) => ["manager", "managers", "manages", "managed",
           "tech", "lead", "leads"].includes(t));
@@ -2639,7 +2672,36 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
               left: metricCompare[1].startsWith("device") ? "devices" : "users",
               right: metricCompare[2].startsWith("device") ? "devices" : "users" })
         : null;
-      if (comparePair && comparePair.left !== comparePair.right) {
+      // Exact-match asks ("how many clients have exactly 2
+      // users?", "which clients have exactly 62 devices?",
+      // Hinglish "bilkul 2 users wale clients") want the
+      // equality filter; before, a decision record answered.
+      const exactMatch = rawQ.match(/\b(?:exactly|bilkul)\s+(\d[\d,]*)\s*(users?|devices?)?/);
+      const exactValue = exactMatch ? Number(exactMatch[1].replace(/,/g, "")) : null;
+      // Largest/smallest share asks ("what share of devices
+      // does the largest client hold?", Hinglish "sabse bade
+      // client ke paas kul devices ka kitna hissa hai?") want
+      // that client's slice of the metric total; before, token
+      // noise or a people list answered.
+      const wantsEdgeShare = footprintMetric !== "users+devices" &&
+        meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) &&
+        meaningful.some((t) => ["largest", "biggest", "most", "highest",
+          "smallest", "fewest", "least", "lowest"].includes(t)) &&
+        !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+          "tech", "lead", "leads"].includes(t));
+      if (exactMatch && Number.isFinite(exactValue)) {
+        const rows = clientFootprintRanking
+          .filter((r) => r.count === exactValue)
+          .sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
+        parts.push(rows.length
+          ? `Clients with exactly ${exactValue} ${footprintMetric} (${rows.length} of ${clientCount}): ${rows.map((r) => `${r.label} ${r.count}`).join("; ")}.`
+          : `Clients with exactly ${exactValue} ${footprintMetric} (0 of ${clientCount}): none.`);
+      } else if (wantsEdgeShare) {
+        const edgeRows = clientFootprintRanking.filter((r) => r.count === edgeCount);
+        const sharePct = total > 0
+          ? Math.round((edgeCount / total) * 1000) / 10 : 0;
+        parts.push(`${wantsFewest ? "Smallest" : "Largest"} client by ${footprintMetric}: ${edgeRows.map((r) => r.label).join(" and ")} holds ${edgeCount} of ${total} ${footprintMetric} (${sharePct.toFixed(1)}% of all ${footprintMetric}${edgeRows.length > 1 ? " each" : ""}, across ${clientCount} clients).`);
+      } else if (comparePair && comparePair.left !== comparePair.right) {
         const rows = clientFootprintRanking
           .filter((r) => r.users !== null && r.devices !== null)
           .filter((r) => comparePair.dir === "more"

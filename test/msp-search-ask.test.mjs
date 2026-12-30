@@ -4559,3 +4559,61 @@ test('34) ask above/below average-median, largest-smallest difference and per-ci
   assert.match(ask('range of users across clients').answer, /Users range: 2 to 187 users \(spread 185\)/);
   assert.match(ask('which client has the most users?').answer, /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
 });
+
+test('35) ask exact-match, ordinal city, largest share and overall ratio answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-exact-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json footprints: exactly 2 users and
+  // exactly 4 devices are both CL-008 + CL-010; exactly 62
+  // devices is CL-004 + CL-006; exactly 40 users is CL-006 only.
+  const exactUsers = ask('how many clients have exactly 2 users?');
+  assert.equal(exactUsers.aggregate.exclusive, true);
+  assert.match(exactUsers.answer, /Clients with exactly 2 users \(2 of 10\): CL-008 · Juniper Machining 2; CL-010 · Johansson Property Management 2\./);
+  assert.match(ask('which clients have exactly 62 devices?').answer,
+    /Clients with exactly 62 devices \(2 of 10\): CL-004 · Birchfieldline Hotel 62; CL-006 · Westbrook Wellness Clinic 62\./);
+  assert.match(ask('clients with exactly 40 users').answer,
+    /Clients with exactly 40 users \(1 of 10\): CL-006 · Westbrook Wellness Clinic 40\./);
+  assert.match(ask('bilkul 4 devices wale clients kaun se hain?').answer,
+    /Clients with exactly 4 devices \(2 of 10\): CL-008 · Juniper Machining 4; CL-010 · Johansson Property Management 4\./);
+  assert.match(ask('how many clients have exactly 100 users?').answer,
+    /Clients with exactly 100 users \(0 of 10\): none\./);
+
+  // City totals: users Metro Vancouver 268, Calgary 207 (2nd),
+  // Fraser Valley 64, Seattle 21, Portland 5; devices Calgary
+  // 338 is also 2nd behind Metro Vancouver 396.
+  assert.match(ask('what is the second largest city by total users?').answer,
+    /Second largest location by total users: Calgary, AB \(207 users total across 2 clients, rank 2 of 5 locations\)/);
+  assert.match(ask('dusra sabse bada sheher users ke hisaab se kaun sa hai?').answer,
+    /Second largest location by total users: Calgary, AB \(207 users/);
+  assert.match(ask('second largest city by devices').answer,
+    /Second largest location by total devices: Calgary, AB \(338 devices total across 2 clients, rank 2 of 5 locations\)/);
+
+  // Largest by devices CL-002 276 of 863 = 32.0%; largest by
+  // users CL-007 187 of 565 = 33.1% (different clients).
+  assert.match(ask('what share of devices does the largest client hold?').answer,
+    /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0% of all devices, across 10 clients\)/);
+  assert.match(ask('sabse bade client ke paas kul devices ka kitna hissa hai?').answer,
+    /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0%/);
+  assert.match(ask('what percentage of all users does the biggest client hold?').answer,
+    /Largest client by users: CL-007 · Ahmed Medical Clinic holds 187 of 565 users \(33\.1% of all users, across 10 clients\)/);
+
+  // Overall ratio 863 devices / 565 users = 1.53, not the
+  // combined 1428 total.
+  const ratio = ask('what is the ratio of total devices to total users?');
+  assert.match(ratio.answer, /Average devices per user: 1\.53 \(863 devices \/ 565 users across 10 clients\)/);
+  assert.doesNotMatch(ratio.answer, /Total users and devices combined/);
+  assert.match(ask('kul devices aur kul users ka ratio kya hai?').answer,
+    /Average devices per user: 1\.53/);
+
+  // Guards: combined total, most-city and most-client unchanged.
+  assert.match(ask('total users and devices combined').answer,
+    /Total users and devices combined: 1428/);
+  assert.match(ask('which city has the most users?').answer,
+    /Most users by location: Metro Vancouver, BC \(268 users/);
+  assert.match(ask('which client has the most devices?').answer,
+    /Most devices: CL-002 · Alder Manufacturing \(276 devices\)/);
+});
