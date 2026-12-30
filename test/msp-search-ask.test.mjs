@@ -679,6 +679,123 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(biggestClient.answer, /CL-007 · Ahmed Medical Clinic[^\d]*187/);
   assert.doesNotMatch(biggestClient.answer, /Matched \d+ synthetic MSP record/);
 
+  // Named edge-target client filter: "clients in <place/industry>",
+  // "subject to <standard>", "run <stack>" answer exclusively from
+  // the graph edges into that target, with no token-search citations
+  // trailing; aggregate stays null on this path.
+  for (const q of ['which clients are in Seattle?', 'list clients in Seattle']) {
+    const seattle = ask(q);
+    assert.equal(seattle.aggregate, null, q);
+    assert.equal(seattle.matchedCount, 0, q);
+    assert.deepEqual(seattle.targetFilter, {
+      targetIds: ['place-seattle-wa'],
+      types: ['LOCATED_IN'],
+      clientIds: ['CL-001'],
+      state: null
+    }, q);
+    assert.match(seattle.answer,
+      /^Clients in Seattle, WA \(1\): CL-001 · Rossi Fabrication\.$/, q);
+    assert.doesNotMatch(seattle.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // State qualifier narrows the same edge set (test baseline is
+  // 0 fresh / 10 stale): stale keeps CL-001, fresh is an honest zero.
+  const staleSeattle = ask('show stale clients in Seattle');
+  assert.equal(staleSeattle.matchedCount, 0);
+  assert.deepEqual(staleSeattle.targetFilter, {
+    targetIds: ['place-seattle-wa'],
+    types: ['LOCATED_IN'],
+    clientIds: ['CL-001'],
+    state: 'stale'
+  });
+  assert.match(staleSeattle.answer,
+    /^Stale clients in Seattle, WA \(1 of 1\): CL-001 · Rossi Fabrication\.$/);
+  assert.doesNotMatch(staleSeattle.answer, /Matched \d+ synthetic MSP record/);
+
+  const freshSeattle = ask('fresh clients in Seattle');
+  assert.equal(freshSeattle.matchedCount, 0);
+  assert.deepEqual(freshSeattle.targetFilter, {
+    targetIds: ['place-seattle-wa'],
+    types: ['LOCATED_IN'],
+    clientIds: [],
+    state: 'fresh'
+  });
+  assert.match(freshSeattle.answer,
+    /^Fresh clients in Seattle, WA \(0 of 1\): none\.$/);
+  assert.doesNotMatch(freshSeattle.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Industry, compliance and stack targets filter on their own edge
+  // types, clients in ID order.
+  const healthcare = ask('which clients are in healthcare?');
+  assert.equal(healthcare.aggregate, null);
+  assert.equal(healthcare.matchedCount, 0);
+  assert.deepEqual(healthcare.targetFilter, {
+    targetIds: ['topic-ind-healthcare-and-dental'],
+    types: ['IN_INDUSTRY'],
+    clientIds: ['CL-006', 'CL-007'],
+    state: null
+  });
+  assert.match(healthcare.answer,
+    /^Clients in Healthcare and dental \(2\): CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic\.$/);
+  assert.doesNotMatch(healthcare.answer, /Matched \d+ synthetic MSP record/);
+
+  const pci = ask('which clients are subject to PCI DSS?');
+  assert.equal(pci.aggregate, null);
+  assert.equal(pci.matchedCount, 0);
+  assert.deepEqual(pci.targetFilter, {
+    targetIds: ['topic-comp-pci-dss-card-payments'],
+    types: ['SUBJECT_TO'],
+    clientIds: ['CL-004'],
+    state: null
+  });
+  assert.match(pci.answer,
+    /^Clients subject to PCI DSS card payments \(1\): CL-004 · Birchfieldline Hotel\.$/);
+  assert.doesNotMatch(pci.answer, /Matched \d+ synthetic MSP record/);
+
+  const arch08 = ask('which clients run ARCH-08?');
+  assert.equal(arch08.aggregate, null);
+  assert.equal(arch08.matchedCount, 0);
+  assert.deepEqual(arch08.targetFilter, {
+    targetIds: ['pattern-arch-08'],
+    types: ['RUNS_STACK'],
+    clientIds: ['CL-003', 'CL-009'],
+    state: null
+  });
+  assert.match(arch08.answer,
+    /^Clients running Decision Record DR-ARCH-08: Legacy Mixed \(2\): CL-003 · Rossi Foundation; CL-009 · Clearwaterline Chartered Accountants\.$/);
+  assert.doesNotMatch(arch08.answer, /Matched \d+ synthetic MSP record/);
+
+  // Negation answers the complement set: every client without a
+  // LOCATED_IN edge into Seattle, still exclusive.
+  const notSeattle = ask('which clients are not in Seattle?');
+  assert.equal(notSeattle.aggregate, null);
+  assert.equal(notSeattle.matchedCount, 0);
+  assert.deepEqual(notSeattle.targetFilter, {
+    targetIds: ['place-seattle-wa'],
+    types: ['LOCATED_IN'],
+    clientIds: ['CL-002', 'CL-003', 'CL-004', 'CL-005', 'CL-006',
+      'CL-007', 'CL-008', 'CL-009', 'CL-010'],
+    state: null
+  });
+  assert.match(notSeattle.answer, /^Clients not in Seattle, WA \(9\): CL-002/);
+  assert.match(notSeattle.answer, /CL-010 · Johansson Property Management\.$/);
+  assert.doesNotMatch(notSeattle.answer, /CL-001|Matched \d+ synthetic MSP record/);
+
+  // Guards unchanged: named-client relation, stale aggregate and
+  // location aggregate never take the target-filter path.
+  const rossiGuard = ask('who manages Rossi?');
+  assert.equal(rossiGuard.targetFilter, null);
+  assert.deepEqual(rossiGuard.clientRelation,
+    { clientIds: ['CL-001', 'CL-003'], types: ['MANAGED_BY'] });
+  const staleGuard = ask('which clients are stale?');
+  assert.equal(staleGuard.targetFilter, null);
+  assert.equal(staleGuard.aggregate.exclusive, true);
+  const locationsGuard = ask('list locations');
+  assert.equal(locationsGuard.targetFilter, null);
+  assert.equal(locationsGuard.aggregate.exclusive, true);
+
   // Named-entity guard: a specific place or client in the question
   // keeps it off the aggregate path, even with aggregate wording nearby.
   assert.equal(ask('which clients are in Seattle?').aggregate, null);

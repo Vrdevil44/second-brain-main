@@ -2227,6 +2227,95 @@ function buildPersonClientsAnswer(graph, cleanQ) {
   return { personId: person.id, text: parts.join(" ") };
 }
 
+// Named edge-target client filters ("which clients are in Seattle?",
+// "stale clients in Seattle", "clients subject to PCI DSS", "clients
+// running ARCH-08", "clients not in Seattle") answer from the client
+// edges themselves. Token search led with the target node's fact card
+// and trailed unrelated records ("show stale clients in Seattle"
+// matched 10 records), and a named compliance standard matched every
+// record whose facts mention compliance. Multiple named targets are an
+// AND filter; a stale/fresh/missing qualifier filters by evaluated
+// state; negation returns the complement. Exclusive like the other
+// direct answers: no token-search citations trail behind.
+function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = []) {
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  if (!has("clients", "client", "records", "record")) return null;
+  // Ranking / queue / changelog asks keep their own paths.
+  if (has("verification", "verify", "questions", "question", "attention",
+    "oldest", "newest", "most", "fewest", "least", "biggest", "largest",
+    "smallest", "total", "average", "median", "changed", "changelog")) return null;
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+  const REL_PHRASE = {
+    LOCATED_IN: "in",
+    IN_INDUSTRY: "in",
+    SUBJECT_TO: "subject to",
+    RUNS_STACK: "running"
+  };
+  const GENERIC = new Set([
+    "decision", "record", "standard", "privacy", "law", "card",
+    "payments", "security", "requirements", "and", "wa", "ab", "or", "bc"
+  ]);
+  const clientEdges = edges.filter((e) =>
+    REL_PHRASE[e?.type] && typeof e?.source === "string" && e.source.startsWith("client-"));
+  const targetIds = [...new Set(clientEdges.map((e) => e.target))];
+  const matchedTargets = [];
+  for (const targetId of targetIds) {
+    const label = labelById.get(targetId) || String(targetId);
+    const labelTokens = label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+      .flatMap((t) => (t.startsWith("dr-") ? [t, t.slice(3)] : [t]))
+      .filter((t) => t.length >= 3 && !GENERIC.has(t));
+    if (labelTokens.some((t) => tokens.includes(t))) {
+      const type = clientEdges.find((e) => e.target === targetId).type;
+      matchedTargets.push({ id: targetId, label, type });
+    }
+  }
+  if (!matchedTargets.length) return null;
+  const allClientIds = [...new Set(clientEdges.map((e) => e.source))];
+  let clientIds = allClientIds.filter((clientId) =>
+    matchedTargets.every((t) =>
+      clientEdges.some((e) => e.source === clientId && e.target === t.id)));
+  const negated = has("not", "no", "without", "outside", "except");
+  if (negated) clientIds = allClientIds.filter((id) => !clientIds.includes(id));
+  const state = has("stale") ? "stale"
+    : has("fresh") ? "fresh"
+    : has("missing", "incomplete") ? "missing-info"
+    : has("unverified") ? "unverified"
+    : null;
+  const totalForTargets = clientIds.length;
+  if (state) {
+    const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+    clientIds = clientIds.filter((id) => {
+      const ev = byId.get(id);
+      if (!ev) return false;
+      if (state === "stale") return ev.status === "stale";
+      if (state === "fresh") return ev.status === "fresh";
+      if (state === "unverified") return ev.ageDays === null;
+      return ev.reasons.some((r) => r.startsWith("missing_"));
+    });
+  }
+  const labels = clientIds
+    .map((id) => labelById.get(id) || id)
+    .sort();
+  const targetPhrase = matchedTargets
+    .map((t) => `${REL_PHRASE[t.type]} ${t.label}`)
+    .join(" and ");
+  const subject = `${state ? `${state[0].toUpperCase()}${state.slice(1)} clients` : "Clients"} ${negated ? "not " : ""}${targetPhrase}`;
+  const countPart = state ? `${labels.length} of ${totalForTargets}` : `${labels.length}`;
+  const text = labels.length
+    ? `${subject} (${countPart}): ${labels.join("; ")}.`
+    : `${subject} (${countPart}): none.`;
+  return {
+    targetIds: matchedTargets.map((t) => t.id),
+    types: [...new Set(matchedTargets.map((t) => t.type))],
+    clientIds: labels.map((l) => l.split(" ")[0]),
+    state,
+    text
+  };
+}
+
 export function askSyntheticRecords({
   graph,
   stateFile,
@@ -2365,6 +2454,18 @@ export function askSyntheticRecords({
       }
     }
   }
+  const evaluatedRecords = runStalenessCheck({
+    graph, stateFile, windowDays: search.windowDays, asOf: search.asOf
+  }).records;
+  // Named target filters are more specific than the aggregate roster:
+  // "list clients in Seattle" must not return every client.
+  const targetFilter = (!compare && !personClients && !clientRelation && !explicitId)
+    ? buildTargetClientsAnswer(graph, search.q, evaluatedRecords)
+    : null;
+  if (targetFilter) {
+    matches = [];
+    nodeMatches = nodeMatches.filter((n) => targetFilter.targetIds.includes(n.id));
+  }
   const staleSummary = {
     total: matches.length,
     fresh: matches.filter((m) => m.state === "fresh").length,
@@ -2397,7 +2498,7 @@ export function askSyntheticRecords({
     graph,
     getSyntheticSummary({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }),
     search.q,
-    runStalenessCheck({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }).records
+    evaluatedRecords
   );
 
   // Side-by-side compare text: state, age, open question, and the role
@@ -2431,6 +2532,8 @@ export function askSyntheticRecords({
     answer = personClients.text;
   } else if (clientRelation && !explicitId) {
     answer = clientRelation.text;
+  } else if (targetFilter) {
+    answer = targetFilter.text;
   } else if (aggregate?.exclusive) {
     answer = aggregate.text;
   } else if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
@@ -2453,7 +2556,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if (aggregate?.exclusive && !compare && !personClients && !clientRelation) {
+  if (aggregate?.exclusive && !compare && !personClients && !clientRelation && !targetFilter) {
     matches = [];
     nodeMatches = [];
   }
@@ -2476,6 +2579,14 @@ export function askSyntheticRecords({
     compare,
     clientRelation: clientRelation
       ? { clientIds: clientRelation.clientIds, types: clientRelation.types }
+      : null,
+    targetFilter: targetFilter
+      ? {
+        targetIds: targetFilter.targetIds,
+        types: targetFilter.types,
+        clientIds: targetFilter.clientIds,
+        state: targetFilter.state
+      }
       : null,
     matches,
     nodeMatches,
