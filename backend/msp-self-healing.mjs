@@ -1824,7 +1824,13 @@ const HINGLISH_TOKENS = new Map([
 ]);
 
 function normalizeAskTokens(cleanQ) {
-  return cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+  // "up to date" is the plain-English word for fresh ("which
+  // clients are up to date?"); collapse the phrase before token
+  // splitting so it lands on the fresh state instead of falling
+  // out of the aggregate vocabulary into a stray node card.
+  const phraseFixed = cleanQ.toLowerCase()
+    .replace(/\bup[-\s]to[-\s]date\b/g, "fresh");
+  return phraseFixed.split(/[^a-z0-9-]+/).filter(Boolean)
     // "devices-to-users ratio" is one hyphenated token; expand it
     // so the ratio intent sees both metrics like "devices per user".
     .flatMap((t) => {
@@ -1850,6 +1856,11 @@ function normalizeAskTokens(cleanQ) {
       // per client", "largest seat count"); the footprint facts
       // record users, so map the synonym onto that metric.
       if (t === "seat" || t === "seats") return ["users"];
+      // "outdated" is the plain-English word for stale ("how many
+      // clients are outdated?", "which clients are not outdated?");
+      // map it onto that state so negation and counts stay honest
+      // instead of a no-match / stray node card.
+      if (t === "outdated") return ["stale"];
       return [t];
     })
     .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
@@ -3904,6 +3915,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(inCombined.length
         ? `${heading} records (${inCombined.length}, oldest first): ${inCombined.map((r) => r.label).join("; ")}.`
         : `${heading} records: none.`);
+      // Share form ("what share of stale clients are complete?",
+      // "what share of complete clients are stale?"): the first
+      // named state is the denominator pool, so the two phrasings
+      // honestly differ (3 of 10 stale = 30%, 3 of 3 complete =
+      // 100%) instead of listing records with no share at all.
+      if (meaningful.includes("share")
+        && aggregateStates.includes("&")
+        && aggregateStateParts.length === 2) {
+        const pool = evaluatedRecords.filter((r) =>
+          clientInStateGroup(aggregateStateParts[0], r)).length;
+        const pct = pool
+          ? Math.round((inCombined.length / pool) * 1000) / 10 : 0;
+        parts.push(`Share: ${Number.isInteger(pct) ? pct : pct.toFixed(1)}% (${inCombined.length} of ${pool} ${stateGroupLabel(aggregateStateParts[0])} clients).`);
+      }
     }
     if (wantsStatusList) {
       // A negated state is its exact complement ("not stale" also

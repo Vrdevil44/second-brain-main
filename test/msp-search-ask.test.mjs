@@ -5816,3 +5816,28 @@ test('56) ask negated-state call/queue scope parity: not-complete, not-fresh, no
   assert.match(ask('which complete client should I call first?').answer,
     /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients/);
 });
+
+test('plain-English state synonyms: up to date = fresh, outdated = stale; share denominator is first named state', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline: 10 stale, 0 fresh, 3 complete (CL-004/006/007).
+  for (const q of ['which clients are up to date?', 'which clients are up-to-date?']) {
+    assert.match(ask(q).answer,
+      /No records are fresh: every record is flagged stale or incomplete\./);
+  }
+  assert.match(ask('how many clients are outdated?').answer,
+    /Stale records \(10, oldest first\): CL-001 · Rossi Fabrication/);
+  assert.match(ask('which clients are not outdated?').answer,
+    /Not stale records: none, every record is stale\./);
+
+  // Share denominator is the first named state pool, so the two
+  // phrasings honestly differ: 3 of 10 stale vs 3 of 3 complete.
+  assert.match(ask('what share of stale clients are complete?').answer,
+    /Share: 30% \(3 of 10 stale clients\)\./);
+  assert.match(ask('what share of complete clients are stale?').answer,
+    /Share: 100% \(3 of 3 complete clients\)\./);
+});
