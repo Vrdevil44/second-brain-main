@@ -12,6 +12,8 @@ export const DEFAULT_WINDOW_DAYS = 30;
 export const MAX_ANSWER_LEN = 2000;
 export const DEFAULT_CHANGELOG_LIMIT = 50;
 export const MAX_CHANGELOG_LIMIT = 200;
+export const DEFAULT_QUESTIONS_LIMIT = 50;
+export const MAX_QUESTIONS_LIMIT = 200;
 const DAY_MS = 86400 * 1000;
 
 function todayUtcDate(now = new Date()) {
@@ -118,9 +120,23 @@ export function runStalenessCheck({ graph, stateFile, windowDays = DEFAULT_WINDO
   };
 }
 
-export function generateMissingInfoQuestions({ graph, stateFile, windowDays = DEFAULT_WINDOW_DAYS, asOf = todayUtcDate() }) {
+function primaryFieldForReasons(reasons) {
+  if (reasons.includes("missing_verified_date") || reasons.some((r) => r.startsWith("stale_past_"))) return "lastVerified";
+  if (reasons.includes("missing_compliance_confirmation")) return "compliance_flags";
+  if (reasons.includes("legacy_arch08_migration_unconfirmed")) return "stack_archetype";
+  return "general";
+}
+
+export function generateMissingInfoQuestions({
+  graph,
+  stateFile,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate(),
+  limit = DEFAULT_QUESTIONS_LIMIT
+}) {
+  const cap = Math.min(MAX_QUESTIONS_LIMIT, Math.max(1, Number(limit) || DEFAULT_QUESTIONS_LIMIT));
   const report = runStalenessCheck({ graph, stateFile, windowDays, asOf });
-  const questions = [];
+  const allQuestions = [];
 
   for (const r of report.records) {
     if (!r.flagged) continue;
@@ -136,23 +152,76 @@ export function generateMissingInfoQuestions({ graph, stateFile, windowDays = DE
         prompts.push("Client is on legacy archetype ARCH-08. What is the target migration window to move off ARCH-08?");
       }
     }
-    questions.push({
+    allQuestions.push({
       questionId: `Q-${r.clientId}`,
       clientId: r.clientId,
       label: r.label,
+      field: primaryFieldForReasons(r.reasons),
       status: r.status,
       ageDays: r.ageDays,
+      lastVerified: r.lastVerified,
       reasons: r.reasons,
       question: `${r.label}: ${prompts.join(" ")}`
     });
   }
 
+  // Oldest first: missing/null lastVerified first, then highest ageDays, then deterministic clientId.
+  allQuestions.sort((a, b) => {
+    const aAge = a.ageDays === null ? Number.MAX_SAFE_INTEGER : a.ageDays;
+    const bAge = b.ageDays === null ? Number.MAX_SAFE_INTEGER : b.ageDays;
+    if (bAge !== aAge) return bAge - aAge;
+    return a.clientId.localeCompare(b.clientId);
+  });
+
+  const questions = allQuestions.slice(0, cap);
   return {
     source: "synthetic-msp-copy",
     windowDays,
     asOf,
-    questionCount: questions.length,
+    total: allQuestions.length,
+    count: questions.length,
+    questionCount: allQuestions.length,
+    limit: cap,
     questions
+  };
+}
+
+export function getSyntheticSummary({
+  graph,
+  stateFile,
+  changelogFile,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const report = runStalenessCheck({ graph, stateFile, windowDays, asOf });
+  const changelog = readChangelog({ changelogFile, limit: 1 });
+  let fresh = 0;
+  let stale = 0;
+  let missingInfo = 0;
+  for (const r of report.records) {
+    if (!r.flagged) {
+      fresh++;
+      continue;
+    }
+    if (r.ageDays === null || r.ageDays > windowDays) stale++;
+    if (
+      r.reasons.includes("missing_verified_date") ||
+      r.reasons.includes("missing_compliance_confirmation") ||
+      r.reasons.includes("legacy_arch08_migration_unconfirmed")
+    ) {
+      missingInfo++;
+    }
+  }
+  return {
+    source: "synthetic-msp-copy",
+    windowDays,
+    asOf,
+    totalRecords: report.totalRecords,
+    fresh,
+    stale,
+    missingInfo,
+    openQuestions: report.flaggedCount,
+    changelogTotal: changelog.total
   };
 }
 

@@ -10,7 +10,8 @@ import {
   runStalenessCheck,
   generateMissingInfoQuestions,
   applyConversationalUpdate,
-  readChangelog
+  readChangelog,
+  getSyntheticSummary
 } from '../backend/msp-self-healing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -169,4 +170,80 @@ test('5) readChangelog returns audit entries newest first, capped by limit, with
   assert.equal(capped.limit, 2);
   assert.equal(capped.entries[0].clientId, 'client-cl-003');
   assert.equal(capped.entries[1].clientId, 'client-cl-002');
+});
+
+test('6) questions endpoint returns oldest-first, capped, excludes answered, and handles empty state', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-heal-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const changelogFile = path.join(tmp, 'changelog.jsonl');
+  const graph = loadSyntheticGraph();
+
+  // Seed custom ages on a synthetic clone: CL-005 oldest (2026-10-01), CL-002 newer (2026-11-24)
+  const customGraph = structuredClone(graph);
+  const cl5 = customGraph.nodes.find((n) => n.id === 'client-cl-005');
+  cl5.date = '2026-10-01';
+
+  const capped = generateMissingInfoQuestions({
+    graph: customGraph,
+    stateFile,
+    windowDays: 30,
+    asOf: '2026-12-29',
+    limit: 2
+  });
+  assert.equal(capped.total, 10);
+  assert.equal(capped.count, 2);
+  assert.equal(capped.limit, 2);
+  assert.equal(capped.questions[0].clientId, 'client-cl-005'); // oldest first (89 days)
+  assert.equal(capped.questions[0].ageDays, 89);
+  assert.equal(capped.questions[0].field, 'lastVerified');
+  assert.ok(capped.questions[0].question.length > 10);
+
+  // Answer CL-005 -> excluded from open questions
+  applyConversationalUpdate({
+    graph: customGraph, stateFile, changelogFile, clientId: 'client-cl-005', answer: 'Verified.', asOf: '2026-12-29'
+  });
+  const afterOne = generateMissingInfoQuestions({
+    graph: customGraph, stateFile, windowDays: 30, asOf: '2026-12-29', limit: 50
+  });
+  assert.equal(afterOne.total, 9);
+  assert.equal(afterOne.questions.some((q) => q.clientId === 'client-cl-005'), false);
+
+  // Answer remaining 9 -> empty questions list
+  for (const q of afterOne.questions) {
+    applyConversationalUpdate({
+      graph: customGraph, stateFile, changelogFile, clientId: q.clientId, answer: 'Verified.', asOf: '2026-12-29'
+    });
+  }
+  const emptyQ = generateMissingInfoQuestions({
+    graph: customGraph, stateFile, windowDays: 30, asOf: '2026-12-29'
+  });
+  assert.equal(emptyQ.total, 0);
+  assert.equal(emptyQ.count, 0);
+  assert.deepEqual(emptyQ.questions, []);
+});
+
+test('7) getSyntheticSummary returns fresh, stale, missingInfo, and changelogTotal counts', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-heal-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const changelogFile = path.join(tmp, 'changelog.jsonl');
+  const graph = loadSyntheticGraph();
+
+  const before = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(before.source, 'synthetic-msp-copy');
+  assert.equal(before.totalRecords, 10);
+  assert.equal(before.fresh, 0);
+  assert.equal(before.stale, 10);
+  assert.ok(before.missingInfo > 0);
+  assert.equal(before.changelogTotal, 0);
+
+  applyConversationalUpdate({
+    graph, stateFile, changelogFile, clientId: 'client-cl-001', answer: 'Verified CL-001.', asOf: '2026-12-29'
+  });
+  const after = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(after.fresh, 1);
+  assert.equal(after.stale, 9);
+  assert.equal(after.openQuestions, 9);
+  assert.equal(after.changelogTotal, 1);
 });
