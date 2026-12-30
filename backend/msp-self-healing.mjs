@@ -4328,9 +4328,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // "Not missing-info" / "not incomplete" name the complete
       // pool by negation; before, the list said complete but
       // the call pick stayed unscoped CL-001 (missing-info).
+      // Hinglish "verified nahi aur complete hai" tokenizes to
+      // verified/no/complete once "aur" drops, so the "no" that
+      // negates verified sits directly before complete and
+      // inverted the completeness scope to missing-info.
+      const completeAfterVerifiedNo = meaningful.some((t, i) =>
+        t === "complete" && meaningful[i - 1] === "no" &&
+        meaningful[i - 2] === "verified");
       const completeScopedCall = (meaningful.includes("complete") &&
           !meaningful.includes("incomplete") &&
-          !stateWordNegated(meaningful, ["complete"])) ||
+          (!stateWordNegated(meaningful, ["complete"]) ||
+            completeAfterVerifiedNo)) ||
         (meaningful.includes("missing") &&
           stateWordNegated(meaningful, ["missing"])) ||
         (meaningful.includes("incomplete") &&
@@ -4378,7 +4386,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
                   queue: flagged.filter(insideWindow) };
           })()
         : null;
+      // Window + completeness is an intersection, never the
+      // window alone: "complete clients not verified in 30
+      // days, call first?" named CL-001 (missing-info) and the
+      // missing-info form's next list walked into complete
+      // CL-004. The pick and next list stay inside both scopes.
+      const windowCompletenessCall = windowScopedCall &&
+          (completeScopedCall || missingScopedCall)
+        ? { label: `${completeScopedCall ? "complete" : "missing-info"} and ${windowScopedCall.label}`,
+            queue: windowScopedCall.queue.filter((r) =>
+              completeScopedCall
+                ? !hasMissingInfoReasons(r.reasons)
+                : hasMissingInfoReasons(r.reasons)) }
+        : null;
       const scopedCall = freshScopedCall ? null
+        : windowCompletenessCall ? windowCompletenessCall
         : windowScopedCall ? windowScopedCall
         : unverifiedScopedCall
           ? { label: "unverified",
@@ -4417,7 +4439,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
           const nextScoped = scopedCall.queue.slice(scopedIndex + 1,
             scopedIndex + 4);
-          parts.push(`Call ${scopedWord} among ${scopedCall.label} clients: ${scopedPick.label}, ${ordinalOf(scopedIndex + 1)} of ${scopedCall.queue.length} ${scopedCall.label} clients in the flagged queue (${ordinalOf(overall)} of ${flagged.length} overall${scopedCall.label === "complete" ? "; complete means no missing information, but the record is still stale and flagged" : ""}).${nextScoped.length ? ` Next ${scopedCall.label} in queue: ${nextScoped.map((r) => r.label).join("; ")}.` : ""}`);
+          parts.push(`Call ${scopedWord} among ${scopedCall.label} clients: ${scopedPick.label}, ${ordinalOf(scopedIndex + 1)} of ${scopedCall.queue.length} ${scopedCall.label} clients in the flagged queue (${ordinalOf(overall)} of ${flagged.length} overall${scopedCall.label.startsWith("complete") ? "; complete means no missing information, but the record is still stale and flagged" : ""}).${nextScoped.length ? ` Next ${scopedCall.label} in queue: ${nextScoped.map((r) => r.label).join("; ")}.` : ""}`);
         }
       } else if (freshScopedCall) {
         const freshRecords = oldestFirst.filter((r) => !r.flagged);
@@ -4468,7 +4490,28 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // "CL-004 not-complete queue mein" is a missing-info
       // position ask, "not missing-info queue" the complete
       // pool, "not fresh queue" the flagged queue itself.
-      const queueScope = (meaningful.includes("unverified") &&
+      // A verification window scopes the position to that
+      // window pool ahead of plain verified/unverified:
+      // "Rossi not verified in 30 days queue mein kis number
+      // par hai?" was answered as an unverified-scope ask
+      // ("none of them is an unverified client") even though
+      // both Rossis sit in the not-verified-in-window pool,
+      // and the verified-in-window form gave flagged places
+      // with no not-in-scope honesty.
+      const queueScope = verifiedWindowMatch
+        ? (() => {
+            const days = Number(verifiedWindowMatch[1]);
+            const insideWindow = (r) =>
+              r.ageDays !== null && r.ageDays <= days;
+            return verifiedWindowOutside
+              ? { label: `not verified in the last ${days} days`,
+                  article: `a not-verified-in-the-last-${days}-days`,
+                  queue: flagged.filter((r) => !insideWindow(r)) }
+              : { label: `verified in the last ${days} days`,
+                  article: `a verified-in-the-last-${days}-days`,
+                  queue: flagged.filter(insideWindow) };
+          })()
+        : (meaningful.includes("unverified") &&
               !stateWordNegated(meaningful, ["unverified"])) ||
             (meaningful.includes("verified") &&
               stateWordNegated(meaningful, ["verified"]))
@@ -4520,9 +4563,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const named = queuePartialTokens.join(" ");
         const places = queuePartialMatches.map((r) => {
           const i = flagged.findIndex((f) => f.clientId === r.clientId);
-          return i === -1
-            ? `${r.label} (not in the flagged queue)`
-            : `${r.label} is ${ordinalOf(i + 1)} of ${flagged.length}`;
+          if (i === -1) return `${r.label} (not in the flagged queue)`;
+          const scopedI = queueScope
+            ? queueScope.queue.findIndex((s) =>
+                s.clientId === r.clientId)
+            : -1;
+          return scopedI === -1
+            ? `${r.label} is ${ordinalOf(i + 1)} of ${flagged.length}`
+            : `${r.label} is ${ordinalOf(scopedI + 1)} of ${queueScope.queue.length} among ${queueScope.label} clients (${ordinalOf(i + 1)} of ${flagged.length} overall)`;
         });
         const scopeNote = queueScope &&
             !queuePartialMatches.some((r) => inScope(r))

@@ -5986,3 +5986,45 @@ test('59) ask verified-scope completeness intersection and scoped recency tie ho
   assert.match(ask('what percentage of records are stale?').answer,
     /Stale: 100% \(10 of 10 records\)\./);
 });
+
+test('60) ask window+completeness call intersection and window-scoped queue position', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline: all 10 dated 2026-11-24 (36d ago), complete
+  // CL-004/CL-006/CL-007, missing-info the other 7. Before,
+  // the window scope swallowed completeness: complete +
+  // not-verified-in-30-days named CL-001 (missing-info) and
+  // the missing-info next list walked into complete CL-004.
+  for (const q of ['complete clients not verified in 30 days, who should I call first?',
+    '30 din se verified nahi aur complete hai, pehle kise call karun?']) {
+    assert.match(ask(q).answer,
+      /Call first among complete and not verified in the last 30 days clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete and not verified in the last 30 days clients in the flagged queue \(4th of 10 overall; complete means no missing information, but the record is still stale and flagged\)\. Next complete and not verified in the last 30 days in queue: CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic\./);
+  }
+  assert.match(ask('missing info clients not verified in 30 days, call first?').answer,
+    /Call first among missing-info and not verified in the last 30 days clients: CL-001 · Rossi Fabrication, 1st of 7 missing-info and not verified in the last 30 days clients in the flagged queue \(1st of 10 overall\)\. Next missing-info and not verified in the last 30 days in queue: CL-002 · Alder Manufacturing; CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering\./);
+  // Inside the window the intersection is empty: nobody,
+  // never a complete record named as the pick.
+  const inside = ask('complete clients verified in the last 30 days, who should I call first?').answer;
+  assert.match(inside,
+    /Call first among complete and verified in the last 30 days clients: nobody, there are 0 complete and verified in the last 30 days clients in the flagged queue \(10 flagged\)/);
+  assert.doesNotMatch(inside, /Call first among complete and verified in the last 30 days clients: CL-/);
+
+  // Window-scoped queue position: outside form names the
+  // window pool (before it said "none of them is an
+  // unverified client"); inside form states nobody holds a
+  // position in the empty verified-in-window pool.
+  assert.match(ask('Rossi not verified in 30 days queue mein kis number par hai?').answer,
+    /"rossi" matches 2 clients, so there is no single queue position: CL-001 · Rossi Fabrication is 1st of 10 among not verified in the last 30 days clients \(1st of 10 overall\); CL-003 · Rossi Foundation is 3rd of 10 among not verified in the last 30 days clients \(3rd of 10 overall\)/);
+  assert.match(ask('what position is Rossi in the queue among clients verified in the last 30 days?').answer,
+    /None of them is a verified-in-the-last-30-days client \(0 verified in the last 30 days clients\), so none holds a position among verified in the last 30 days clients; the places below are in the flagged queue\./);
+
+  // Guards: bare window call and bare complete call unchanged.
+  assert.match(ask('clients not verified in 30 days, who should I call first?').answer,
+    /Call first among not verified in the last 30 days clients: CL-001 · Rossi Fabrication, 1st of 10/);
+  assert.match(ask('which complete client should I call first?').answer,
+    /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients/);
+});
