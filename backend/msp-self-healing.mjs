@@ -1680,7 +1680,12 @@ const AGGREGATE_VOCAB = new Set([
   // users", "what share of devices does the largest client
   // hold?"): without these the ask fell out of the vocabulary
   // into a decision-record card.
-  "exactly", "hold", "holds"
+  "exactly", "hold", "holds",
+  // Factor-compare / closest-to-benchmark asks ("more than twice
+  // as many devices as users", "devices closest to the average"):
+  // without these the ask fell out of the vocabulary into a place
+  // node card or a generic match list.
+  "twice", "double", "closest", "nearest", "as"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1727,7 +1732,8 @@ const HINGLISH_TOKENS = new Map([
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   ["farak", "difference"], ["antar", "difference"],
   ["pratishat", "percentage"], ["hissa", "share"],
-  ["bilkul", "exactly"],
+  ["bilkul", "exactly"], ["dugne", "twice"], ["dugna", "twice"],
+  ["kareeb", "closest"], ["qareeb", "closest"],
   ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
   ["bina", "without"],
   ["namaste", "hello"], ["shukriya", "thanks"],
@@ -2622,6 +2628,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const wantsBenchmark = benchmarkDir !== null &&
         !meaningful.some((t) => ["manager", "managers", "manages", "managed",
           "tech", "lead", "leads"].includes(t));
+      // Closest-to-benchmark asks ("which client has devices
+      // closest to the average?", Hinglish "average ke sabse
+      // kareeb devices wala client") want the nearest client to
+      // the average/median; before, a generic match list answered.
+      const wantsClosest = benchmarkWord !== null &&
+        /\b(closest|nearest|kareeb|qareeb)\b/.test(rawQ) &&
+        !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+          "tech", "lead", "leads"].includes(t));
       const ascending = [...clientFootprintRanking]
         .sort((a, b) => (a.count - b.count)
           || String(a.clientId).localeCompare(String(b.clientId)));
@@ -2661,9 +2675,18 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // than users?", Hinglish "devices users se zyada wale
       // clients") compare the two footprint counts per client;
       // before, the raw device ranking answered instead.
+      // Factor compares ("more than twice as many devices as
+      // users", "devices users ke dugne se zyada") scale the
+      // right side; before, a place node card answered.
+      const factorCompare = rawQ.match(/\bmore than (?:twice|double) as many (devices?|users?) as (devices?|users?)\b/)
+        || rawQ.match(/\b(devices?|users?)\s+(devices?|users?)\s+ke\s+dugne\s+se\s+(zyada|jyada)\b/);
       const metricCompare = rawQ.match(/\b(more|fewer|less)\s+(devices?|users?)\s+than\s+(devices?|users?)\b/)
         || rawQ.match(/\b(devices?|users?)\s+(devices?|users?)\s+se\s+(zyada|jyada|kam)\b/);
-      const comparePair = metricCompare && !wantsRoleFootprintRanking
+      const comparePair = factorCompare && !wantsRoleFootprintRanking
+        ? { dir: "more", factor: 2,
+            left: factorCompare[1].startsWith("device") ? "devices" : "users",
+            right: factorCompare[2].startsWith("device") ? "devices" : "users" }
+        : metricCompare && !wantsRoleFootprintRanking
         ? (metricCompare[1] === "more" || metricCompare[1] === "fewer" || metricCompare[1] === "less"
           ? { dir: metricCompare[1] === "more" ? "more" : "fewer",
               left: metricCompare[2].startsWith("device") ? "devices" : "users",
@@ -2684,6 +2707,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // that client's slice of the metric total; before, token
       // noise or a people list answered.
       const wantsEdgeShare = footprintMetric !== "users+devices" &&
+        !(sliceN && sliceN > 1) &&
         meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) &&
         meaningful.some((t) => ["largest", "biggest", "most", "highest",
           "smallest", "fewest", "least", "lowest"].includes(t)) &&
@@ -2705,12 +2729,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const rows = clientFootprintRanking
           .filter((r) => r.users !== null && r.devices !== null)
           .filter((r) => comparePair.dir === "more"
-            ? r[comparePair.left] > r[comparePair.right]
+            ? r[comparePair.left] > (comparePair.factor || 1) * r[comparePair.right]
             : r[comparePair.left] < r[comparePair.right])
           .sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
+        const compareLabel = comparePair.factor
+          ? `more than twice as many ${comparePair.left} as ${comparePair.right}`
+          : `${comparePair.dir} ${comparePair.left} than ${comparePair.right}`;
         parts.push(rows.length
-          ? `Clients with ${comparePair.dir} ${comparePair.left} than ${comparePair.right} (${rows.length} of ${clientCount}): ${rows.map((r) => `${r.label} ${r.devices} devices, ${r.users} users`).join("; ")}.`
-          : `Clients with ${comparePair.dir} ${comparePair.left} than ${comparePair.right} (0 of ${clientCount}): none.`);
+          ? `Clients with ${compareLabel} (${rows.length} of ${clientCount}): ${rows.map((r) => `${r.label} ${r.devices} devices, ${r.users} users`).join("; ")}.`
+          : `Clients with ${compareLabel} (0 of ${clientCount}): none.`);
       } else if (wantsRatio) {
         const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
         const rows = clientFootprintRanking
@@ -2771,6 +2798,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             : `${lead.sum} ${footprintMetric} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}`;
           parts.push(`${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}). ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
         }
+      } else if (wantsClosest) {
+        const benchmarkValue = benchmarkWord === "median"
+          ? median : total / clientCount;
+        const benchmarkShown = benchmarkWord === "median" ? median : average;
+        const nearest = Math.min(...clientFootprintRanking
+          .map((r) => Math.abs(r.count - benchmarkValue)));
+        const rows = clientFootprintRanking
+          .filter((r) => Math.abs(Math.abs(r.count - benchmarkValue) - nearest) < 1e-9)
+          .sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
+        const diffShown = Math.round(nearest * 10) / 10;
+        parts.push(`Closest to the ${benchmarkWord} in ${footprintMetric} (${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): ${rows.map((r) => `${r.label} ${r.count}`).join("; ")} (${diffShown} ${nearest === 0 ? "exactly at" : rows[0].count > benchmarkValue ? "above" : "below"} the ${benchmarkWord}, across ${clientCount} clients).`);
       } else if (wantsBenchmark) {
         const benchmarkValue = benchmarkWord === "median"
           ? median : total / clientCount;
@@ -2803,7 +2841,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const label = ranked === ascending
           ? `Smallest ${sliceN} clients by ${footprintMetric}`
           : `Top ${sliceN} clients by ${footprintMetric}`;
-        parts.push(`${label}${tieNote}: ${shown.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+        const sliceSum = shown.reduce((acc, r) => acc + r.count, 0);
+        const slicePct = total > 0
+          ? Math.round((sliceSum / total) * 1000) / 10 : 0;
+        parts.push(`${label}${tieNote}: ${shown.map((r) => `${r.label} ${r.count}`).join("; ")}. Combined: ${sliceSum} of ${total} ${footprintMetric} (${slicePct.toFixed(1)}% of all ${footprintMetric}).`);
       } else if (thresholdMatch && Number.isFinite(thresholdValue)) {
         const inThreshold = clientFootprintRanking.filter((r) =>
           thresholdMatch.op === "gt" ? r.count > thresholdValue
@@ -3583,6 +3624,12 @@ function targetPhraseFor(matchedTargets, negIds, joiner = " and ") {
 // ("in Seattle, or stale ones") belongs to the state qualifier.
 function targetsJoinedByOr(matchedTargets, tokens) {
   if (matchedTargets.length < 2) return false;
+  // Combined-place asks ("combined users of clients in Calgary
+  // and Seattle") union the places; bare "in Seattle and
+  // Portland" keeps the intersection convention (empty).
+  if (matchedTargets.every((t) => t.type === "LOCATED_IN")
+    && tokens.some((t) => ["combined", "together", "milakar",
+      "milake"].includes(t))) return true;
   const GENERIC = new Set([
     "decision", "record", "standard", "privacy", "law", "card",
     "payments", "security", "requirements", "and", "wa", "ab", "or", "bc"

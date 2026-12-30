@@ -4617,3 +4617,47 @@ test('35) ask exact-match, ordinal city, largest share and overall ratio answer 
   assert.match(ask('which client has the most devices?').answer,
     /Most devices: CL-002 · Alder Manufacturing \(276 devices\)/);
 });
+
+test('36) ask top-N combined share, twice-compare, closest-to-average and combined places answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-slice-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived: top 3 by users CL-007 187 + CL-002 164 + CL-005
+  // 62 = 413 of 565 = 73.1%; smallest 3 = 2 + 2 + 5 = 9 = 1.6%.
+  assert.match(ask('what share of total users do the top 3 clients hold together?').answer,
+    /Top 3 clients by users: CL-007 · Ahmed Medical Clinic 187; CL-002 · Alder Manufacturing 164; CL-005 · MacLeod & Lindgren Engineering 62\. Combined: 413 of 565 users \(73\.1% of all users\)\./);
+  assert.match(ask('sabse bade 3 clients ke paas kul users ka kitna hissa hai?').answer,
+    /Combined: 413 of 565 users \(73\.1%/);
+  assert.match(ask('how many users do the smallest 3 clients have together?').answer,
+    /Smallest 3 clients by users: CL-008 · Juniper Machining 2; CL-010 · Johansson Property Management 2; CL-003 · Rossi Foundation 5\. Combined: 9 of 565 users \(1\.6% of all users\)\./);
+
+  // No client has devices over 2x users; CL-008/CL-010 sit
+  // exactly at 2x (2 users, 4 devices), not over.
+  assert.match(ask('which clients have more than twice as many devices as users?').answer,
+    /Clients with more than twice as many devices as users \(0 of 10\): none\./);
+  assert.match(ask('kin clients ke devices users ke dugne se zyada hain?').answer,
+    /more than twice as many devices as users \(0 of 10\): none\./);
+
+  // Average devices 86.3; closest CL-005 at 82, 4.3 below.
+  assert.match(ask('which client has devices closest to the average?').answer,
+    /Closest to the average in devices \(average 86\.3 devices per client\): CL-005 · MacLeod & Lindgren Engineering 82 \(4\.3 below the average, across 10 clients\)\./);
+  assert.match(ask('average ke sabse kareeb devices wala client kaun sa hai?').answer,
+    /Closest to the average in devices \(average 86\.3/);
+
+  // Combined places union: Calgary CL-002 164 + CL-004 43 and
+  // Seattle CL-001 21 = 3 clients, 228 users. Bare "and" keeps
+  // the intersection convention.
+  assert.match(ask('what is the combined users of clients in Calgary and Seattle?').answer,
+    /Clients in Seattle, WA or in Calgary, AB \(3\): CL-001 · Rossi Fabrication; CL-002 · Alder Manufacturing; CL-004 · Birchfieldline Hotel\. Total users across those 3 clients: 228/);
+  assert.match(ask('which clients are in Seattle and Portland?').answer,
+    /Clients in Seattle, WA and in Portland, OR \(0\): none\./);
+
+  // Guards: largest-share and most-client unchanged.
+  assert.match(ask('what share of devices does the largest client hold?').answer,
+    /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0%/);
+  assert.match(ask('which client has the most users?').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
+});
