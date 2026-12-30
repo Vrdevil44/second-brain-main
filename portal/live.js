@@ -31,6 +31,22 @@
     es.onopen = alive;
     es.onerror = () => { try { es.close(); } catch { /* already closed */ } es = null; open = false; failures++; paint(); retry(); };
   }
+  // The v2 event store: every appended event refreshes the documentation world, the needs-you line and pulses the core.
+  let v2T = null; let v2es = null;
+  function connectV2() {
+    if (v2es || typeof EventSource !== 'function') return;
+    try { v2es = new EventSource(base + '/api/v2/stream'); } catch { return; }
+    v2es.addEventListener('event', () => {
+      lastAt = Date.now(); open = true; failures = 0; paint();
+      clearTimeout(v2T); v2T = setTimeout(() => {
+        if (typeof window.__refreshDocWorld === 'function') window.__refreshDocWorld();
+        if (typeof window.__refreshNeedsYou === 'function') window.__refreshNeedsYou();
+        try { if (window.BrainUniverse && window.BrainUniverse.syncSweep) window.BrainUniverse.syncSweep(); } catch { /* scene not ready */ }
+        chip.dataset.pulse = '1'; setTimeout(() => { delete chip.dataset.pulse; }, 1500);
+      }, 700);
+    });
+    v2es.onerror = () => { try { v2es.close(); } catch { /* closed */ } v2es = null; setTimeout(connectV2, 15000); };
+  }
   function retry() { setTimeout(connect, LADDER[Math.min(failures, LADDER.length) - 1] || LADDER[0]); }
 
   async function watch() {
@@ -47,5 +63,5 @@
     } catch { /* offline is shown by the stream chip */ }
     finally { watchBusy = false; }
   }
-  connect(); watch(); setInterval(watch, 8000); setInterval(paint, 5000);
+  connect(); connectV2(); watch(); setInterval(watch, 8000); setInterval(paint, 5000);
 })();
