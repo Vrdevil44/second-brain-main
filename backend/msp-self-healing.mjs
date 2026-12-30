@@ -1712,7 +1712,15 @@ const AGGREGATE_VOCAB = new Set([
   // half by devices"): without these the asks fell out of the
   // vocabulary into node cards or generic matched lists.
   "max", "min", "minus", "among", "half", "assigned",
-  "unassigned", "mode", "upper", "lower"
+  "unassigned", "mode", "upper", "lower",
+  // Distribution-statistics asks ("standard deviation of users",
+  // "90th percentile of users", "interquartile range of
+  // devices", "variance of users"): without these the asks fell
+  // out of the vocabulary into a decision-record card (the word
+  // "standard" alone matched a stack record) or a generic
+  // matched-record list that never stated the statistic.
+  "deviation", "variance", "percentile", "percentiles",
+  "quartile", "quartiles", "interquartile", "iqr"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1795,7 +1803,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const tokens = normalizeAskTokens(cleanQ);
   const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
   if (!meaningful.length
-    || !meaningful.every((t) => AGGREGATE_VOCAB.has(t) || /^\d+$/.test(t))) return null;
+    || !meaningful.every((t) => AGGREGATE_VOCAB.has(t)
+      || /^\d+(st|nd|rd|th)?$/.test(t))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const factCount = nodes.reduce((sum, n) => sum + (Array.isArray(n?.facts) ? n.facts.length : 0), 0);
@@ -2464,6 +2473,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   ];
   const wantsEdgeGroups = EDGE_GROUPS.filter((g) =>
     g.words.some((w) => meaningful.includes(w)) &&
+    // "standard deviation of users" is a statistics ask, not a
+    // stack-standard ask: the word "standard" alone must not pull
+    // the RUNS_STACK group (and its group-footprint sums) into a
+    // deviation question that names no stack word of its own.
+    !(meaningful.includes("deviation") && g.type === "RUNS_STACK" &&
+      !meaningful.some((t) => ["stack", "stacks", "archetype",
+        "archetypes", "pattern", "patterns"].includes(t))) &&
     !meaningful.some((t) => ["manager", "managers", "manages", "managed",
       "tech", "lead", "leads", "fresh", "stale", "missing", "questions",
       "question", "attention", "oldest", "newest", "changed", "changes",
@@ -2536,6 +2552,55 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         return { name, rows,
           sum: rows.reduce((acc, r) => acc + r.count, 0) };
       }).sort((a, b) => (b.sum - a.sum) || a.name.localeCompare(b.name));
+      // Group ratio asks ("which city has the highest devices
+      // per user ratio?", "lowest users per device by stack")
+      // divide each group's summed footprint; before, naming
+      // both metrics read as the combined users+devices sum and
+      // the ratio asked for never appeared. First metric named
+      // is the numerator, same as the per-client ratio path.
+      const groupRatioMatch = cleanQ.toLowerCase()
+        .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+      const groupMetricOrder = meaningful.filter((t) =>
+        ["users", "user", "devices", "device"].includes(t))
+        .map((t) => t.startsWith("device") ? "devices" : "users");
+      const groupRatioPair = groupRatioMatch
+          && groupRatioMatch[1][0] !== groupRatioMatch[2][0]
+        ? { num: groupRatioMatch[1].startsWith("device") ? "devices" : "users",
+            den: groupRatioMatch[2].startsWith("device") ? "devices" : "users" }
+        : meaningful.some((t) => ["ratio", "ratios"].includes(t)) &&
+            groupMetricOrder.includes("devices") &&
+            groupMetricOrder.includes("users")
+          ? { num: groupMetricOrder[0],
+              den: groupMetricOrder[0] === "devices" ? "users" : "devices" }
+          : null;
+      if (groupRatioPair) {
+        const fmtRatio = (v) => (Math.round(v * 100) / 100).toFixed(2);
+        const ratioRows = [...byTarget.entries()].map(([name, clients]) => {
+          const rows = clients.map((label) => {
+            const id = nodes.find((n) =>
+              String(n.label || n.id) === label)?.id;
+            return clientFootprintById.get(id) || { users: 0, devices: 0 };
+          });
+          const numTotal = rows.reduce((acc, r) =>
+            acc + (r[groupRatioPair.num] || 0), 0);
+          const denTotal = rows.reduce((acc, r) =>
+            acc + (r[groupRatioPair.den] || 0), 0);
+          return { name, clients: clients.length, numTotal, denTotal,
+            ratio: denTotal > 0 ? numTotal / denTotal : null };
+        }).filter((r) => r.ratio !== null)
+          .sort((a, b) => (b.ratio - a.ratio)
+            || a.name.localeCompare(b.name));
+        if (ratioRows.length) {
+          const wantsLowestRatio = meaningful.some((t) =>
+            ["fewest", "least", "smallest", "lowest"].includes(t));
+          const ordered = wantsLowestRatio
+            ? [...ratioRows].reverse() : ratioRows;
+          const lead = ordered[0];
+          const unit = `${groupRatioPair.num} per ${groupRatioPair.den === "users" ? "user" : "device"}`;
+          parts.push(`${wantsLowestRatio ? "Lowest" : "Highest"} ${unit} ratio by ${group.noun}: ${lead.name} (${fmtRatio(lead.ratio)} ${unit}, ${lead.numTotal} ${groupRatioPair.num} / ${lead.denTotal} ${groupRatioPair.den} across ${lead.clients} client${lead.clients === 1 ? "" : "s"}). ${group.label} by ${unit} ratio: ${ordered.map((r) => `${r.name} ${fmtRatio(r.ratio)} (${r.numTotal} ${groupRatioPair.num}, ${r.denTotal} ${groupRatioPair.den}, ${r.clients} client${r.clients === 1 ? "" : "s"})`).join("; ")}.`);
+          continue;
+        }
+      }
       const wantsFewestSum = meaningful.some((t) =>
         ["fewest", "least", "smallest", "lowest"].includes(t));
       const wantsMostSum = meaningful.some((t) =>
@@ -2580,7 +2645,30 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
     const wantsMost = meaningful.some((t) => ["most", "common", "popular", "busiest"].includes(t));
     let headline = "";
-    if (wantsMost || wantsFewest) {
+    // Ordinal mode asks ("second most common city?", Hinglish
+    // "dusra sabse aam sheher") want that frequency level, ties
+    // named together; before, the ordinal was ignored and the
+    // most-common headline answered a second-place ask. Levels
+    // are distinct client counts, so a tie at second place does
+    // not invent a third-place group out of the same count.
+    const MODE_ORDINALS = { second: 2, "2nd": 2, third: 3, "3rd": 3,
+      fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
+    const modeOrdinalWord = meaningful.find((t) => MODE_ORDINALS[t]);
+    const modeOrdinal = modeOrdinalWord ? MODE_ORDINALS[modeOrdinalWord] : null;
+    if (modeOrdinal && (wantsMost || wantsFewest)) {
+      const levels = [...new Set(ranking.map((r) => r.count))]
+        .sort((a, b) => wantsFewest ? a - b : b - a);
+      const word = modeOrdinalWord.replace(/^\d/, (d) =>
+        ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
+      if (modeOrdinal <= levels.length) {
+        const levelCount = levels[modeOrdinal - 1];
+        const leaders = ranking.filter((r) => r.count === levelCount)
+          .map((r) => r.name);
+        headline = `${word[0].toUpperCase()}${word.slice(1)} ${wantsFewest ? "least" : "most"} common ${group.noun}: ${leaders.join(" and ")} (${levelCount} client${levelCount === 1 ? "" : "s"}${leaders.length > 1 ? " each" : ""}). `;
+      } else {
+        headline = `There is no ${word} ${wantsFewest ? "least" : "most"} common ${group.noun}: only ${levels.length} distinct client count${levels.length === 1 ? "" : "s"} across ${ranking.length} ${group.label.toLowerCase()}. `;
+      }
+    } else if (wantsMost || wantsFewest) {
       const edgeCount = wantsFewest ? ranking[ranking.length - 1].count : ranking[0].count;
       const leaders = ranking.filter((r) => r.count === edgeCount).map((r) => r.name);
       headline = wantsFewest
@@ -2891,7 +2979,83 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           "smallest", "fewest", "least", "lowest"].includes(t)) &&
         !meaningful.some((t) => ["manager", "managers", "manages", "managed",
           "tech", "lead", "leads"].includes(t));
-      if (halfQuadrant) {
+      // Distribution-statistics asks ("standard deviation of
+      // users", "variance of devices", "90th percentile of
+      // users", "interquartile range of devices", Hinglish
+      // "users ka standard deviation kitna hai") want the
+      // statistic itself over the per-client counts; before,
+      // "deviation"/"percentile" fell out of the vocabulary into
+      // a decision-record card or a generic matched list.
+      // Population figures lead (these clients are the whole
+      // recorded set, not a sample), sample SD named beside it;
+      // percentiles use linear interpolation between closest
+      // ranks (the spreadsheet PERCENTILE.INC method).
+      const percentileMatch = rawQ.match(
+        /\b(\d{1,3})(?:st|nd|rd|th)?\s*(?:percentile|percentiles)\b/);
+      const statsAsk = {
+        deviation: meaningful.includes("deviation"),
+        variance: meaningful.includes("variance"),
+        percentile: percentileMatch
+          ? Math.min(100, Number(percentileMatch[1])) : null,
+        quartiles: meaningful.some((t) =>
+          ["quartile", "quartiles", "interquartile", "iqr"].includes(t)),
+        mode: meaningful.includes("mode")
+      };
+      const wantsStats = statsAsk.deviation || statsAsk.variance
+        || statsAsk.percentile !== null || statsAsk.quartiles
+        || statsAsk.mode;
+      if (wantsStats) {
+        const fmt1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+        const mean = total / clientCount;
+        const variance = sortedCounts.reduce((acc, c) =>
+          acc + (c - mean) ** 2, 0) / clientCount;
+        const sd = Math.sqrt(variance);
+        const sampleSd = clientCount > 1
+          ? Math.sqrt(variance * clientCount / (clientCount - 1)) : sd;
+        const percentileOf = (p) => {
+          if (clientCount === 1) return sortedCounts[0];
+          const rank = (p / 100) * (clientCount - 1);
+          const lo = Math.floor(rank);
+          const hi = Math.ceil(rank);
+          return sortedCounts[lo]
+            + (sortedCounts[hi] - sortedCounts[lo]) * (rank - lo);
+        };
+        const metricLabel = footprintMetric === "users+devices"
+          ? "users+devices" : footprintMetric;
+        const sentences = [];
+        if (statsAsk.deviation) {
+          sentences.push(`Standard deviation of ${metricLabel} across clients: ${fmt1(sd)} ${metricLabel} (population, mean ${fmt1(mean)}, variance ${fmt1(variance)}, across ${clientCount} clients; sample standard deviation ${fmt1(sampleSd)}).`);
+        }
+        if (statsAsk.variance) {
+          sentences.push(`Variance of ${metricLabel} across clients: ${fmt1(variance)} (population, mean ${fmt1(mean)}, standard deviation ${fmt1(sd)} ${metricLabel}, across ${clientCount} clients).`);
+        }
+        if (statsAsk.percentile !== null) {
+          const p = statsAsk.percentile;
+          const suffix = p % 100 >= 11 && p % 100 <= 13 ? "th"
+            : p % 10 === 1 ? "st" : p % 10 === 2 ? "nd"
+            : p % 10 === 3 ? "rd" : "th";
+          sentences.push(`${p}${suffix} percentile of ${metricLabel}: ${fmt1(percentileOf(p))} ${metricLabel} (linear interpolation across ${clientCount} clients, median ${median}, range ${sortedCounts[0]} to ${sortedCounts[clientCount - 1]}).`);
+        }
+        if (statsAsk.quartiles) {
+          const q1 = percentileOf(25);
+          const q3 = percentileOf(75);
+          sentences.push(`${metricLabel[0].toUpperCase()}${metricLabel.slice(1)} quartiles: Q1 ${fmt1(q1)}, median ${fmt1(median)}, Q3 ${fmt1(q3)}, interquartile range ${fmt1(q3 - q1)} ${metricLabel} (across ${clientCount} clients).`);
+        }
+        if (statsAsk.mode) {
+          const freq = new Map();
+          for (const c of sortedCounts) {
+            freq.set(c, (freq.get(c) || 0) + 1);
+          }
+          const topFreq = Math.max(...freq.values());
+          const modes = [...freq.entries()]
+            .filter(([, n]) => n === topFreq)
+            .map(([value]) => value).sort((a, b) => a - b);
+          sentences.push(topFreq > 1
+            ? `Mode of ${metricLabel}: ${modes.join(" and ")} ${metricLabel} (${topFreq} clients each, across ${clientCount} clients).`
+            : `Mode of ${metricLabel}: none (every client has a distinct ${metricLabel} count, across ${clientCount} clients).`);
+        }
+        parts.push(sentences.join(" "));
+      } else if (halfQuadrant) {
         const medianOf = (metric) => {
           const sorted = clientFootprintRanking.map((r) => r[metric])
             .filter((v) => v !== null && v !== undefined)

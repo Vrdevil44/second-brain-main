@@ -4998,3 +4998,78 @@ test('41) ask range max-minus-min, most-common city, Hinglish verified month, no
   assert.match(ask('which client has the most users?').answer,
     /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
 });
+
+test('42) ask distribution stats, ordinal most-common city and city ratio answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-stats-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json: users sorted [2,2,5,21,39,40,43,
+  // 62,164,187] mean 56.5, population SD 62.6, sample SD 66.0,
+  // variance 3923.1; devices mean 86.3, SD 97.4. Before,
+  // "deviation" fell out of the vocabulary and a stack
+  // decision-record card answered a statistics question.
+  assert.match(ask('what is the standard deviation of users across clients?').answer,
+    /Standard deviation of users across clients: 62\.6 users \(population, mean 56\.5, variance 3923\.1, across 10 clients; sample standard deviation 66\.0\)\./);
+  assert.match(ask('users ka standard deviation kitna hai?').answer,
+    /Standard deviation of users across clients: 62\.6 users/);
+  assert.match(ask('standard deviation of devices?').answer,
+    /Standard deviation of devices across clients: 97\.4 devices \(population, mean 86\.3, variance 9483\.6, across 10 clients; sample standard deviation 102\.7\)\./);
+  assert.match(ask('variance of users?').answer,
+    /Variance of users across clients: 3923\.1 \(population, mean 56\.5, standard deviation 62\.6 users, across 10 clients\)\./);
+
+  // Percentiles (linear interpolation): 90th users 166.3, 25th
+  // users 9.0, 75th devices 77.0. Before, a generic matched list.
+  assert.match(ask('what is the 90th percentile of users?').answer,
+    /90th percentile of users: 166\.3 users \(linear interpolation across 10 clients, median 39\.5, range 2 to 187\)\./);
+  assert.match(ask('25th percentile of users?').answer,
+    /25th percentile of users: 9\.0 users/);
+  assert.match(ask('75th percentile of devices?').answer,
+    /75th percentile of devices: 77\.0 devices/);
+
+  // Quartiles/IQR: users Q1 9.0 Q3 57.3 IQR 48.3; devices Q1
+  // 14.3 Q3 77.0 IQR 62.8. Mode: users 2 (2 clients).
+  assert.match(ask('what is the interquartile range of devices?').answer,
+    /Devices quartiles: Q1 14\.3, median 60\.0, Q3 77\.0, interquartile range 62\.8 devices \(across 10 clients\)\./);
+  assert.match(ask('quartiles of users?').answer,
+    /Users quartiles: Q1 9\.0, median 39\.5, Q3 57\.3, interquartile range 48\.3 users/);
+  assert.match(ask('what is the mode of users?').answer,
+    /Mode of users: 2 users \(2 clients each, across 10 clients\)\./);
+
+  // Ordinal most-common city: second place is a tie (Calgary and
+  // Fraser Valley, 2 each), third is Portland/Seattle (1 each).
+  // Before, the ordinal was ignored and Metro Vancouver answered.
+  assert.match(ask('second most common city kaun sa hai?').answer,
+    /Second most common location: Calgary, AB and Fraser Valley, BC \(2 clients each\)\./);
+  assert.match(ask('dusra sabse aam sheher kaun sa hai?').answer,
+    /Second most common location: Calgary, AB and Fraser Valley, BC \(2 clients each\)\./);
+  assert.match(ask('third most common city?').answer,
+    /Third most common location: Portland, OR and Seattle, WA \(1 client each\)\./);
+
+  // City ratio: Seattle 36/21 = 1.71 highest, Fraser Valley
+  // 86/64 = 1.34 lowest, Calgary 338/207 = 1.63. Before, both
+  // metrics read as the combined users+devices sum.
+  assert.match(ask('which city has the highest devices per user ratio?').answer,
+    /Highest devices per user ratio by location: Seattle, WA \(1\.71 devices per user, 36 devices \/ 21 users across 1 client\)\. Locations by devices per user ratio: Seattle, WA 1\.71 .*Calgary, AB 1\.63 .*Metro Vancouver, BC 1\.48 .*Portland, OR 1\.40 .*Fraser Valley, BC 1\.34/);
+  assert.match(ask('which city has the lowest devices per user ratio?').answer,
+    /Lowest devices per user ratio by location: Fraser Valley, BC \(1\.34 devices per user, 86 devices \/ 64 users across 2 clients\)\./);
+  assert.match(ask('which city has the highest users per device ratio?').answer,
+    /Highest users per device ratio by location: Fraser Valley, BC \(0\.74 users per device, 64 users \/ 86 devices across 2 clients\)\./);
+
+  // Guards: stack standards, most-common, per-client ratio,
+  // group footprint sums and range unchanged.
+  assert.match(ask('list standards').answer, /Stacks \(5\):/);
+  assert.match(ask('which stack is most common?').answer,
+    /Most common stack archetype:/);
+  assert.match(ask('which city is most common among clients?').answer,
+    /Most common location: Metro Vancouver, BC \(4 clients\)\./);
+  assert.match(ask('which client has the most devices per user?').answer,
+    /Highest devices per user: CL-008/);
+  assert.match(ask('which city has the most users?').answer,
+    /Most users by location: Metro Vancouver, BC \(268 users total across 4 clients\)\./);
+  assert.match(ask('second largest city by total users?').answer,
+    /Second largest location by total users: Calgary, AB \(207 users total across 2 clients, rank 2 of 5 locations\)\./);
+  assert.match(ask('range of users').answer, /Users range: 2 to 187 users/);
+});
