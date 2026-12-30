@@ -3250,6 +3250,9 @@ function matchScore(text, query) {
         return { x: rect.left + p0.x, y: rect.top + p0.y, r };
       } catch { return null; }
     },
+    // Export per view: exactly what is on screen right now (isolation and filters applied), nothing from outside it.
+    isolate: (id) => isolate(id),
+    visibleSubgraph: () => { try { const v = computeVisible(); const iso = S.isolated ? (S.data.byId.get ? S.data.byId.get(S.isolated) : S.data.byId[S.isolated]) : null; return { isolatedId: S.isolated || null, isolatedLabel: iso ? (iso.label || iso.name || iso.id) : null, nodes: v.vNodes, edges: v.vEdges }; } catch { return null; } },
     pulseNode: (id) => pulseNodeRelations(id, 4),
     // Core patrol: light the node and send packets along its relations and out of the core.
     visit: (id) => { if (!S || !S.graph) return false; markFresh([id]); pulseNodeRelations(id, 3, 400); pulseNodeRelations('core', 1, 400); return true; },

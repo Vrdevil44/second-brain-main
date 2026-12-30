@@ -2962,7 +2962,33 @@ function expandQueryVariants(q, groups) {
       toast('Exported ' + snap.recordCount + ' records to ' + a.download);
     } catch { toast('Export failed: the backend is not answering.', 'err'); }
   }
-  { const b = $('#open-export'); if (b) b.addEventListener('click', localExport); }
+  // Export is per view: the whole brain, or exactly what is on screen (an isolated client, a sub-client, a filtered view).
+  function exportView() {
+    const sub = window.BrainUniverse && BrainUniverse.visibleSubgraph ? BrainUniverse.visibleSubgraph() : null; if (!sub) { toast('Open the 3D view to export a view.', 'err'); return; }
+    const clean = (n) => { const o = {}; for (const k of ['id', 'label', 'name', 'kind', 'type', 'status', 'summary', 'orgId', 'domain']) if (n[k] != null) o[k] = n[k]; return o; };
+    const ids = new Set(sub.nodes.map((n) => n.id));
+    const snap = { scope: sub.isolatedId ? 'view: ' + (sub.isolatedLabel || sub.isolatedId) : 'view: everything on screen', exportedAt: new Date().toISOString(), nodes: sub.nodes.map(clean), edges: sub.edges.filter((e) => ids.has(e.source) && ids.has(e.target)).map((e) => ({ source: e.source, target: e.target, type: e.type })) };
+    const slug = String(sub.isolatedLabel || 'view').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'view';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' }));
+    a.download = 'brain-' + slug + '-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('Exported ' + snap.nodes.length + ' things and ' + snap.edges.length + ' links (' + snap.scope + ')');
+  }
+  function openExportMenu(anchor) {
+    const old = document.querySelector('.export-menu'); if (old) { old.remove(); return; }
+    const sub = window.BrainUniverse && BrainUniverse.visibleSubgraph ? BrainUniverse.visibleSubgraph() : null;
+    const m = document.createElement('div'); m.className = 'export-menu'; m.setAttribute('role', 'menu');
+    const add = (title, note, fn) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); const t = document.createElement('b'); t.textContent = title; const n = document.createElement('span'); n.textContent = note; b.append(t, n); b.addEventListener('click', () => { m.remove(); fn(); }); m.append(b); };
+    if (sub) add(sub.isolatedId ? 'This view: ' + (sub.isolatedLabel || sub.isolatedId) : 'This view', sub.nodes.length + ' things, ' + sub.edges.length + ' links. Holds nothing from outside what you see.', exportView);
+    add('Everything', 'The full brain snapshot with records and history.', localExport);
+    document.body.append(m);
+    const r = anchor.getBoundingClientRect(); m.style.top = (r.bottom + 8) + 'px'; m.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+    const off = (ev) => { if (!m.contains(ev.target) && ev.target !== anchor && !anchor.contains(ev.target)) { m.remove(); document.removeEventListener('mousedown', off, true); } };
+    setTimeout(() => document.addEventListener('mousedown', off, true), 0);
+    m.querySelector('button').focus();
+    m.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { m.remove(); anchor.focus(); } });
+  }
+  { const b = $('#open-export'); if (b) b.addEventListener('click', () => openExportMenu(b)); }
   { const b = $('#open-replay'); if (b) b.addEventListener('click', () => {
     if (!window.BrainUniverse || !BrainUniverse.replayGrowth) { toast('Replay needs the 3D view.', 'err'); return; }
     BrainUniverse.onReplay((n, total, done) => { b.textContent = done ? 'Replay' : n + '/' + total; b.disabled = !done; });
