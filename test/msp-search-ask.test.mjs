@@ -561,6 +561,97 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
       /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
   }
 
+  // Named-client relation asks answer direct from the graph edges for
+  // every client the name matches (Rossi = CL-001 + CL-003), with no
+  // token-search "Matched N synthetic MSP record" trail behind them.
+  const rossiManager = ask('who manages Rossi?');
+  assert.equal(rossiManager.aggregate, null);
+  assert.match(rossiManager.answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\./);
+  assert.match(rossiManager.answer,
+    /CL-003 · Rossi Foundation is managed by Lucia Fernandez\./);
+  assert.doesNotMatch(rossiManager.answer, /Matched \d+ synthetic MSP record/);
+
+  const rossiLead = ask('who is the tech lead for Rossi?');
+  assert.equal(rossiLead.aggregate, null);
+  assert.match(rossiLead.answer,
+    /^CL-001 · Rossi Fabrication tech lead is Yuki Tanabe\./);
+  assert.match(rossiLead.answer,
+    /CL-003 · Rossi Foundation tech lead is Emily Sorensen\./);
+  assert.doesNotMatch(rossiLead.answer, /Matched \d+ synthetic MSP record/);
+
+  const rossiWhere = ask('where is Rossi located?');
+  assert.equal(rossiWhere.aggregate, null);
+  assert.match(rossiWhere.answer,
+    /^CL-001 · Rossi Fabrication is located in Seattle, WA\./);
+  assert.match(rossiWhere.answer,
+    /CL-003 · Rossi Foundation is located in Portland, OR\./);
+  assert.doesNotMatch(rossiWhere.answer, /Matched \d+ synthetic MSP record/);
+
+  const rossiStack = ask('what stacks does Rossi use?');
+  assert.equal(rossiStack.aggregate, null);
+  assert.match(rossiStack.answer,
+    /^CL-001 · Rossi Fabrication runs stack Decision Record DR-ARCH-02: Appliance Continuity\./);
+  assert.match(rossiStack.answer,
+    /CL-003 · Rossi Foundation runs stack Decision Record DR-ARCH-08: Legacy Mixed\./);
+  assert.doesNotMatch(rossiStack.answer, /Matched \d+ synthetic MSP record/);
+
+  const rossiIndustry = ask('what industry is Rossi in?');
+  assert.equal(rossiIndustry.aggregate, null);
+  assert.match(rossiIndustry.answer,
+    /^CL-001 · Rossi Fabrication is in industry Manufacturing and distribution\./);
+  assert.match(rossiIndustry.answer,
+    /CL-003 · Rossi Foundation is in industry Nonprofit\./);
+  assert.doesNotMatch(rossiIndustry.answer, /Matched \d+ synthetic MSP record/);
+
+  const rossiProvider = ask('who is the provider for Rossi?');
+  assert.equal(rossiProvider.aggregate, null);
+  assert.match(rossiProvider.answer,
+    /^CL-001 · Rossi Fabrication is served by Aldercrest Technology Group\./);
+  assert.match(rossiProvider.answer,
+    /CL-003 · Rossi Foundation is served by Aldercrest Technology Group\./);
+  assert.doesNotMatch(rossiProvider.answer, /Matched \d+ synthetic MSP record/);
+
+  // Hinglish named-client form takes the same direct path, leading
+  // with the manager answer instead of a stray person node.
+  const rossiHinglish = ask('Rossi ka manager kaun hai?');
+  assert.equal(rossiHinglish.aggregate, null);
+  assert.match(rossiHinglish.answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\./);
+  assert.match(rossiHinglish.answer,
+    /CL-003 · Rossi Foundation is managed by Lucia Fernandez\./);
+  assert.doesNotMatch(rossiHinglish.answer, /Matched \d+ synthetic MSP record/);
+
+  // Compliance (SUBJECT_TO) answers direct too: a named client lists
+  // every standard recorded; clients with no SUBJECT_TO edge get an
+  // honest no-record answer per client, not a guessed standard.
+  const birchCompliance = ask('what compliance standard is Birchfieldline subject to?');
+  assert.equal(birchCompliance.aggregate, null);
+  assert.match(birchCompliance.answer, /CL-004 · Birchfieldline Hotel/);
+  assert.match(birchCompliance.answer, /PCI DSS card payments/);
+  assert.match(birchCompliance.answer, /PIPEDA privacy/);
+  assert.doesNotMatch(birchCompliance.answer, /Matched \d+ synthetic MSP record/);
+
+  const rossiCompliance = ask('what compliance standard is Rossi subject to?');
+  assert.equal(rossiCompliance.aggregate, null);
+  assert.match(rossiCompliance.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(rossiCompliance.answer, /CL-003 · Rossi Foundation/);
+  assert.equal(
+    (rossiCompliance.answer.match(/no compliance standard recorded/gi) || []).length, 2);
+  assert.doesNotMatch(rossiCompliance.answer, /Matched \d+ synthetic MSP record/);
+
+  // Explicit-ID compliance: CL-004 lists both recorded standards;
+  // CL-001 has no SUBJECT_TO edge, so the honest answer is no record.
+  const cl004Compliance = ask('what compliance standard is CL-004 subject to?');
+  assert.match(cl004Compliance.answer, /CL-004 · Birchfieldline Hotel/);
+  assert.match(cl004Compliance.answer, /PCI DSS card payments/);
+  assert.match(cl004Compliance.answer, /PIPEDA privacy/);
+  const cl001Compliance = ask('what compliance standard is CL-001 subject to?');
+  assert.match(cl001Compliance.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(cl001Compliance.answer, /no compliance standard recorded/i);
+  assert.doesNotMatch(cl001Compliance.answer,
+    /PCI DSS|PIPEDA|BC PIPA|Provincial health privacy|Cyber insurance/);
+
   // Named-entity guard: a specific place or client in the question
   // keeps it off the aggregate path, even with aggregate wording nearby.
   assert.equal(ask('which clients are in Seattle?').aggregate, null);

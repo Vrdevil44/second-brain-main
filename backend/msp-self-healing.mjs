@@ -2257,6 +2257,85 @@ export function askSyntheticRecords({
     matches = [];
     nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
   }
+  // A relation question scoped to a client ("who manages CL-001?",
+  // "where is Rossi located?", "Rossi ka manager kaun hai?", "what
+  // compliance standard is Birchfieldline subject to?") wants the
+  // relation target itself from the graph edges. Only the explicit-ID
+  // form answered direct before; the named form fell into token noise
+  // ("where is Rossi located?" matched 10 records and never named a
+  // place), and compliance (SUBJECT_TO) had no direct intent at all.
+  // A shared name answers for every client it matches (Rossi = CL-001
+  // + CL-003); a client with no edge of the asked type gets an honest
+  // no-record line instead of silence. Named form is exclusive: the
+  // token-search trail must not follow the direct answer.
+  let clientRelation = null;
+  if (!compare && !personClients) {
+    const qTokens = normalizeAskTokens(search.q);
+    const has = (...words) => words.some((w) => qTokens.includes(w));
+    const intents = [
+      { type: "MANAGED_BY", noun: "manager", when: has("manages", "manage", "managed", "manager"), phrase: "is managed by" },
+      { type: "TECH_LEAD", noun: "tech lead", when: has("tech", "lead", "leads", "tech-lead"), phrase: "tech lead is" },
+      { type: "LOCATED_IN", noun: "location", when: has("located", "location", "where"), phrase: "is located in" },
+      { type: "RUNS_STACK", noun: "stack", when: has("stack", "stacks", "runs", "run"), phrase: "runs stack" },
+      { type: "IN_INDUSTRY", noun: "industry", when: has("industry", "industries"), phrase: "is in industry" },
+      { type: "SERVED_BY", noun: "provider", when: has("served", "serves", "provider"), phrase: "is served by" },
+      { type: "SUBJECT_TO", noun: "compliance standard", when: has("compliance", "standard", "standards", "framework", "frameworks", "subject", "governed"), phrase: null }
+    ].filter((i) => i.when);
+    if (intents.length) {
+      const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+      const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+      const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+      let clients = [];
+      if (explicitId && matches.length === 1) {
+        clients = [{ id: matches[0].clientId, label: matches[0].label }];
+      } else if (!explicitId) {
+        const generic = new Set([
+          "management", "engineering", "clinic", "hotel", "foundation",
+          "manufacturing", "property", "medical", "wellness", "chartered",
+          "accountants", "machining", "group"
+        ]);
+        clients = nodes
+          .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+          .filter((n) => String(n.label || "").toLowerCase()
+            .split(/[^a-z0-9-]+/).filter(Boolean)
+            .some((t) => t.length >= 4 && !generic.has(t) && !/^cl-\d+$/.test(t) && qTokens.includes(t)))
+          .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
+          .sort((a, b) => a.label.localeCompare(b.label));
+        if (clients.length > 3) clients = [];
+      }
+      if (clients.length) {
+        const targetIds = [];
+        const sentences = [];
+        for (const client of clients) {
+          for (const intent of intents) {
+            const targets = edges
+              .filter((e) => e?.type === intent.type && e?.source === client.id)
+              .map((e) => {
+                targetIds.push(e.target);
+                return labelById.get(e.target) || String(e.target);
+              });
+            if (!targets.length) {
+              sentences.push(`${client.label} has no ${intent.noun} recorded.`);
+            } else if (intent.type === "SUBJECT_TO") {
+              sentences.push(`${client.label} is subject to compliance standard${targets.length === 1 ? "" : "s"} ${targets.join("; ")}.`);
+            } else {
+              sentences.push(`${client.label} ${intent.phrase} ${targets.join("; ")}.`);
+            }
+          }
+        }
+        clientRelation = {
+          clientIds: clients.map((c) => String(c.label).split(" ")[0]),
+          types: intents.map((i) => i.type),
+          text: sentences.join(" ")
+        };
+        if (!explicitId) {
+          const clientIds = new Set(clients.map((c) => c.id));
+          matches = matches.filter((m) => clientIds.has(m.clientId));
+          nodeMatches = nodeMatches.filter((n) => targetIds.includes(n.id));
+        }
+      }
+    }
+  }
   const staleSummary = {
     total: matches.length,
     fresh: matches.filter((m) => m.state === "fresh").length,
@@ -2281,32 +2360,9 @@ export function askSyntheticRecords({
     return `${n.label} (${n.domain || n.kind || "node"}):${factPart}${relPart}`;
   }).join(" ");
 
-  // A relation question scoped to one client ("who manages CL-001?",
-  // "tech lead for CL-002?", "where is CL-001 located?") wants the named
-  // relation target itself, not only the generic matched-record line.
-  let directRelation = "";
-  if (explicitId && matches.length === 1) {
-    const qTokens = search.q.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
-    const has = (...words) => words.some((w) => qTokens.includes(w));
-    const intents = [
-      { type: "MANAGED_BY", when: has("manages", "manager", "managed"), phrase: "is managed by" },
-      { type: "TECH_LEAD", when: has("tech", "lead", "tech-lead"), phrase: "tech lead is" },
-      { type: "LOCATED_IN", when: has("located", "location", "where"), phrase: "is located in" },
-      { type: "RUNS_STACK", when: has("stack", "runs", "run"), phrase: "runs stack" },
-      { type: "IN_INDUSTRY", when: has("industry"), phrase: "is in industry" },
-      { type: "SERVED_BY", when: has("served", "serves", "provider"), phrase: "is served by" }
-    ];
-    const intent = intents.find((i) => i.when);
-    if (intent) {
-      const labelById = new Map((graph?.nodes || []).map((n) => [n.id, String(n.label || n.id)]));
-      const edge = (graph?.edges || []).find(
-        (e) => e?.type === intent.type && e?.source === matches[0].clientId
-      );
-      if (edge) {
-        directRelation = `${matches[0].label} ${intent.phrase} ${labelById.get(edge.target) || edge.target}. `;
-      }
-    }
-  }
+  // Explicit-ID relation asks keep the matched-record line after the
+  // direct answer; named-client relation asks answer exclusive above.
+  const directRelation = explicitId && clientRelation ? `${clientRelation.text} ` : "";
 
   const aggregate = buildAggregateAnswer(
     graph,
@@ -2344,6 +2400,8 @@ export function askSyntheticRecords({
     answer = compareAnswer;
   } else if (personClients) {
     answer = personClients.text;
+  } else if (clientRelation && !explicitId) {
+    answer = clientRelation.text;
   } else if (aggregate?.exclusive) {
     answer = aggregate.text;
   } else if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
@@ -2379,6 +2437,9 @@ export function askSyntheticRecords({
     openQuestions,
     aggregate,
     compare,
+    clientRelation: clientRelation
+      ? { clientIds: clientRelation.clientIds, types: clientRelation.types }
+      : null,
     matches,
     nodeMatches,
     answer
