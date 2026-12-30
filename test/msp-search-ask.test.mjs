@@ -4345,3 +4345,58 @@ test('30) ask stack distribution, devices-vs-users, role count, both-roles and t
   const statePct = ask('what percentage of clients in Seattle are stale?');
   assert.match(statePct.answer, /100%, 1 of 1/);
 });
+
+test('31) ask combined footprint, single-client footprint and manager-under-them answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-combined-footprint-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json: combined leader is CL-007 (187+272),
+  // not CL-002 (most devices alone, 164+276); smallest is a 6 tie.
+  const largest = ask('which client has the largest total footprint users plus devices?');
+  assert.match(largest.answer, /Most users\+devices: CL-007 · Ahmed Medical Clinic \(459 users\+devices\)/);
+  assert.match(largest.answer, /CL-002 · Alder Manufacturing 440 \(164 users \+ 276 devices\)/);
+  assert.doesNotMatch(largest.answer, /Decision Record DR-ARCH-01: Harbour Standard \(patterns\)/);
+  const biggest = ask('which client has the biggest footprint?');
+  assert.match(biggest.answer, /Most users\+devices: CL-007 · Ahmed Medical Clinic \(459/);
+  const smallest = ask('smallest footprint client');
+  assert.match(smallest.answer, /Fewest users\+devices: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(6 users\+devices each\)/);
+
+  // Combined total states both halves, with or without "combined".
+  for (const q of ['what is the total number of users and devices combined?', 'total users and devices']) {
+    const total = ask(q);
+    assert.match(total.answer, /Total users and devices combined: 1428 \(565 users \+ 863 devices across 10 clients/, q);
+  }
+
+  // Single-client footprint: count, ratio and share answer direct.
+  const count = ask('how many users does CL-001 have?');
+  assert.match(count.answer, /^CL-001 · Rossi Fabrication: 21 users, 36 devices \(57 combined\)\./);
+  const ratio = ask('devices per user for CL-001');
+  assert.match(ratio.answer, /^CL-001 · Rossi Fabrication: 1\.71 devices per user \(36 devices, 21 users\)\./);
+  assert.deepEqual(ratio.matches, []);
+  const share = ask('what percentage of all devices does CL-001 have?');
+  assert.match(share.answer, /36 devices, which is 4\.2% of all devices \(36 of 863 devices across 10 clients\)/);
+  assert.doesNotMatch(share.answer, /Matched \d+ synthetic MSP record/);
+
+  // Role footprint: "under them" no longer drops the aggregate;
+  // devices leader (Kevin) differs from combined leader (Tom).
+  const under = ask('which manager has the most devices under them?');
+  assert.match(under.answer, /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)/);
+  const managerFootprint = ask('which manager has the largest footprint?');
+  assert.match(managerFootprint.answer, /Most users\+devices by manager: Tom Becker \(459 users\+devices total across 1 client\)/);
+  const leadFootprint = ask('which tech lead has the biggest footprint?');
+  assert.match(leadFootprint.answer, /Most users\+devices by tech lead: Emily Sorensen \(615 users\+devices total across 3 clients\)/);
+
+  // Guards: ratio, metric-compare, manager-count and relation asks
+  // keep their existing direct answers.
+  const avgRatio = ask('average devices per user');
+  assert.match(avgRatio.answer, /Average devices per user: 1\.53 \(863 devices \/ 565 users/);
+  const more = ask('which clients have more devices than users?');
+  assert.match(more.answer, /Clients with more devices than users \(10 of 10\)/);
+  const ranking = ask('who manages the most clients?');
+  assert.match(ranking.answer, /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  const manager = ask('who manages CL-001?');
+  assert.match(manager.answer, /CL-001 · Rossi Fabrication is managed by Lucia Fernandez/);
+});

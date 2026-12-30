@@ -1655,7 +1655,12 @@ const AGGREGATE_VOCAB = new Set([
   // Stack-distribution asks ("how many clients use each stack
   // pattern?", "clients per pattern"): without pattern/use the ask
   // fell out of the vocabulary into a single decision-record card.
-  "pattern", "patterns", "use", "uses", "using", "run", "runs"
+  "pattern", "patterns", "use", "uses", "using", "run", "runs",
+  // Combined-footprint asks ("largest total footprint users plus
+  // devices", "biggest footprint", "most devices under them"):
+  // without these the ask fell out of the vocabulary into a
+  // decision-record card or token noise.
+  "footprint", "plus", "them"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -2277,9 +2282,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // is biggest/smallest?", "how many devices in total?") rank clients
   // by the user/device counts in their footprint facts; token search
   // matched a decision record or every record. Exclusive.
-  const footprintMetric = meaningful.some((t) => ["devices", "device"].includes(t))
-    ? "devices"
-    : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users" : null;
+  // Combined footprint ("largest total footprint users plus
+  // devices", "biggest footprint", "total users and devices
+  // combined") ranks by users+devices; before, the device ranking
+  // answered (CL-002 most devices) or a decision record did, and
+  // the combined leader (CL-007) was never named. Ratio and
+  // metric-vs-metric forms name both metrics without plus/combined,
+  // so they keep their own paths below.
+  const wantsCombinedFootprint = meaningful.includes("footprint") ||
+    (meaningful.some((t) => ["users", "user"].includes(t)) &&
+      meaningful.some((t) => ["devices", "device"].includes(t)) &&
+      meaningful.some((t) => ["plus", "combined", "together", "total"].includes(t)));
+  const footprintMetric = wantsCombinedFootprint
+    ? "users+devices"
+    : meaningful.some((t) => ["devices", "device"].includes(t))
+      ? "devices"
+      : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users" : null;
   const wantsFootprintRanking = footprintMetric !== null &&
     !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
       "question", "attention", "oldest", "newest"].includes(t));
@@ -2298,7 +2316,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           break;
         }
       }
-      return { clientId: r.clientId, label: r.label, users, devices, count: footprintMetric === "devices" ? devices : users };
+      return { clientId: r.clientId, label: r.label, users, devices,
+        count: footprintMetric === "devices" ? devices
+          : footprintMetric === "users" ? users
+            : (users !== null && devices !== null ? users + devices : null) };
     }).filter((r) => r.count !== null)
       .sort((a, b) => (b.count - a.count) || String(a.clientId).localeCompare(String(b.clientId)));
     if (clientFootprintRanking.length) {
@@ -2332,7 +2353,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       } else if (wantsFootprintAverage && !wantsMost && !wantsFewest) {
         headline = `Average ${footprintMetric} per client: ${average} (${total} ${footprintMetric} total across ${clientCount} clients, median ${median}).`;
       } else if (wantsFootprintTotal && !wantsMost && !wantsFewest) {
-        headline = `Total ${footprintMetric}: ${total} ${footprintMetric} total across ${clientCount} clients (average ${average} per client, median ${median}).`;
+        headline = footprintMetric === "users+devices"
+          ? `Total users and devices combined: ${total} (${clientFootprintRanking.reduce((sum, r) => sum + (r.users || 0), 0)} users + ${clientFootprintRanking.reduce((sum, r) => sum + (r.devices || 0), 0)} devices across ${clientCount} clients, average ${average} combined per client).`
+          : `Total ${footprintMetric}: ${total} ${footprintMetric} total across ${clientCount} clients (average ${average} per client, median ${median}).`;
       } else {
         headline = wantsFewest
           ? `Fewest ${footprintMetric}: ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
@@ -2537,7 +2560,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? `Clients with ${thresholdMatch.phrase} ${thresholdValue} ${footprintMetric} (${inThreshold.length} of ${clientCount}): ${inThreshold.map((r) => `${r.label} ${r.count}`).join("; ")}.`
           : `Clients with ${thresholdMatch.phrase} ${thresholdValue} ${footprintMetric} (0 of ${clientCount}): none.`);
       } else {
-        parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+        parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => footprintMetric === "users+devices" ? `${r.label} ${r.count} (${r.users} users + ${r.devices} devices)` : `${r.label} ${r.count}`).join("; ")}.`);
       }
     } else {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
@@ -5362,6 +5385,67 @@ export function askSyntheticRecords({
     evaluatedRecords
   );
 
+  // Single-client footprint asks ("how many users does CL-001
+  // have?", "devices per user for CL-001", "what percentage of all
+  // devices does CL-001 have?") answer direct from the footprint
+  // fact; before, only the matched-record line came back and the
+  // number asked for was never stated. Relation/state words keep
+  // their own paths above.
+  let clientFootprintDirect = null;
+  if (!compare && explicitId && explicitIds.length === 1 && !personClients
+    && !siblingClients && !rosterExclusion && !connections && !clientRelation) {
+    const rawLower = search.q.toLowerCase();
+    const ratioAsk = rawLower.match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+    const shareAsk = /\b(percentage|percent|share|pratishat)\b/.test(rawLower);
+    const countAsk = /\b(users?|devices?|footprint)\b/.test(rawLower);
+    const otherIntent = /\b(manager|manages|tech|lead|location|located|city|stack|industry|stale|fresh|missing|question|attention|changed|connections?|relations?|facts?)\b/.test(rawLower);
+    if ((ratioAsk || shareAsk || countAsk) && !otherIntent) {
+      const rows = (graph?.nodes || [])
+        .filter((n) => String(n?.id || "").startsWith("client-"))
+        .map((n) => {
+          let users = null;
+          let devices = null;
+          for (const f of Array.isArray(n.facts) ? n.facts : []) {
+            const m = String(f?.text || "").match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+            if (m) {
+              users = Number(m[1].replace(/,/g, ""));
+              devices = Number(m[2].replace(/,/g, ""));
+              break;
+            }
+          }
+          return { label: String(n.label || n.id), users, devices };
+        })
+        .filter((r) => r.users !== null && r.devices !== null);
+      const row = rows.find((r) => r.label.toUpperCase().startsWith(explicitId));
+      if (row) {
+        const totalUsers = rows.reduce((sum, r) => sum + r.users, 0);
+        const totalDevices = rows.reduce((sum, r) => sum + r.devices, 0);
+        const pct = (part, whole) => (Math.round((part / whole) * 1000) / 10).toFixed(1);
+        if (ratioAsk && ratioAsk[1][0] !== ratioAsk[2][0]) {
+          const num = ratioAsk[1].startsWith("device") ? "devices" : "users";
+          const den = ratioAsk[2].startsWith("device") ? "devices" : "users";
+          const unit = `${num} per ${den === "users" ? "user" : "device"}`;
+          clientFootprintDirect = row[den] > 0
+            ? `${row.label}: ${(Math.round((row[num] / row[den]) * 100) / 100).toFixed(2)} ${unit} (${row.devices} devices, ${row.users} users).`
+            : `${row.label}: no ${unit} ratio can be computed (${row.devices} devices, ${row.users} users).`;
+        } else if (shareAsk) {
+          const wantsDevices = /\bdevices?\b/.test(rawLower);
+          const wantsUsers = /\busers?\b/.test(rawLower);
+          const pieces = [];
+          if (wantsDevices || !wantsUsers) {
+            pieces.push(`${row.devices} devices, which is ${pct(row.devices, totalDevices)}% of all devices (${row.devices} of ${totalDevices} devices across ${rows.length} clients)`);
+          }
+          if (wantsUsers) {
+            pieces.push(`${row.users} users, which is ${pct(row.users, totalUsers)}% of all users (${row.users} of ${totalUsers} users across ${rows.length} clients)`);
+          }
+          clientFootprintDirect = `${row.label} has ${pieces.join("; ")}.`;
+        } else {
+          clientFootprintDirect = `${row.label}: ${row.users} users, ${row.devices} devices (${row.users + row.devices} combined).`;
+        }
+      }
+    }
+  }
+
   // Side-by-side compare text: state, age, open question, and the role
   // relations (manager / tech lead / location / stack) for each named
   // client, straight from the graph edges.
@@ -5486,6 +5570,8 @@ export function askSyntheticRecords({
     answer = targetFilter.text;
   } else if (termFilter) {
     answer = termFilter.text;
+  } else if (clientFootprintDirect) {
+    answer = clientFootprintDirect;
   } else if (aggregate?.exclusive) {
     answer = aggregate.text;
   } else if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
@@ -5508,7 +5594,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if (aggregate?.exclusive && !compare && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
+  if ((aggregate?.exclusive || clientFootprintDirect) && !compare && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
     matches = [];
     nodeMatches = [];
   }
