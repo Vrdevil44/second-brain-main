@@ -1987,7 +1987,7 @@ const server = http.createServer((req, res) => {
     const parts = path.slice("/api/doc/".length).split("/").map((p) => decodeURIComponent(p));
 
     if (parts[0] === "templates" && parts.length === 1) {
-      if (req.method === "GET") return sendJson(listTemplates({ storeFile: DOC_STORE_FILE, level: sp.get("level") || undefined, condition: sp.get("condition") || undefined }));
+      if (req.method === "GET") return sendJson(listTemplates({ storeFile: DOC_STORE_FILE, level: sp.get("level") || undefined, condition: sp.get("condition") || undefined, category: sp.get("category") || undefined }));
       if (req.method === "POST") return withWriteGuard((body) => createTemplate({ storeFile: DOC_STORE_FILE, body }));
       return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
     }

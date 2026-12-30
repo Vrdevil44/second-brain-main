@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { scanPrivacy } from "./ask-stub.mjs";
+import { TEMPLATE_CATEGORIES, TEMPLATE_CATEGORY_IDS, ITDOCK_TEMPLATES } from "./msp-doc-templates.mjs";
 
 export const DOC_SCHEMA_VERSION = "msp-doc-core.v1";
 export const DOC_LEVELS = new Set(["guide", "client-profile", "user-profile"]);
@@ -64,89 +65,8 @@ const EXPECTED_CLIENT_DOMAINS = [
   { id: "mfa", label: "MFA & Conditional Access" }
 ];
 
-// Structural blueprints only — explicitly awaiting owner's knock-knock MSP standard guide content.
-const SEED_TEMPLATES = [
-  {
-    templateId: "tpl-guide-user-creation",
-    title: "User Creation & Onboarding Guide",
-    level: "guide",
-    domain: "operations",
-    conditions: ["cloud", "hybrid", "on-prem"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["Prerequisites", "Identity Provisioning (Cloud / Hybrid / On-Prem)", "Licensing & Groups", "MFA Enrollment", "Verification & Handoff"],
-    bodyTemplate: "Structural placeholder awaiting standard MSP guide content. Conditions: {{identityModel}}."
-  },
-  {
-    templateId: "tpl-guide-user-offboarding",
-    title: "User Offboarding & Access Revocation Guide",
-    level: "guide",
-    domain: "security",
-    conditions: ["cloud", "hybrid", "on-prem"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["Immediate Session Revoke", "Mailbox & Data Retention", "Device Recovery", "License Reclamation"],
-    bodyTemplate: "Structural placeholder awaiting standard MSP guide content. Conditions: {{identityModel}}."
-  },
-  {
-    templateId: "tpl-client-overview",
-    title: "Client Environment Overview",
-    level: "client-profile",
-    domain: "documents",
-    conditions: ["cloud", "hybrid", "on-prem"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["Organization Profile", "Sites & Locations", "Identity Model", "Key Contacts & Escalation"],
-    bodyTemplate: "Client profile for {{orgName}} (Identity: {{identityModel}}, Users: {{userCount}}, Sites: {{sites}}). Review and complete all sections."
-  },
-  {
-    templateId: "tpl-client-m365",
-    title: "Microsoft 365 Tenant Configuration",
-    level: "client-profile",
-    domain: "microsoft-365",
-    conditions: ["cloud", "hybrid"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["Tenant ID & Verified Domains", "Licensing Baseline", "Exchange & SharePoint Policies", "Admin Roles & Break-Glass"],
-    bodyTemplate: "Microsoft 365 profile for {{orgName}} ({{identityModel}}). Confirm tenant domains, licensing, and break-glass vault pointer."
-  },
-  {
-    templateId: "tpl-client-mfa",
-    title: "MFA & Conditional Access Baseline",
-    level: "client-profile",
-    domain: "mfa",
-    conditions: ["cloud", "hybrid", "on-prem"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["MFA Provider", "Enforced Scope", "Break-Glass Exclusions", "Recovery Process"],
-    bodyTemplate: "MFA policy for {{orgName}} (Provider: {{mfaProvider}}). Confirm enforcement scope and break-glass exclusions."
-  },
-  {
-    templateId: "tpl-client-security",
-    title: "Security & Backup Posture",
-    level: "client-profile",
-    domain: "security",
-    conditions: ["cloud", "hybrid", "on-prem"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["EDR / AV Coverage", "Firewall & Network Segmentation", "Backup Platform & Restore Cadence", "Compliance Obligations"],
-    bodyTemplate: "Security & backup posture for {{orgName}} (Backup: {{backupPlatform}}). Verify last restore test and compliance scope."
-  },
-  {
-    templateId: "tpl-client-hybrid-sync",
-    title: "Hybrid Identity & AD Connect Sync Runbook",
-    level: "client-profile",
-    domain: "microsoft-365",
-    conditions: ["hybrid"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["AD Connect Host", "Sync Schedule & OUs", "Password Hash Sync / Seamless SSO", "Troubleshooting"],
-    bodyTemplate: "Hybrid identity sync profile for {{orgName}}. Confirm AD Connect host, synced OUs, and sync health."
-  },
-  {
-    templateId: "tpl-user-profile-standard",
-    title: "Standard User Profile & Role Matrix",
-    level: "user-profile",
-    domain: "documents",
-    conditions: ["cloud", "hybrid", "on-prem"],
-    contentSource: "structural-placeholder-awaiting-standard",
-    sections: ["Standard Role Groups", "Required Applications", "Shared Mailboxes / Drives", "Device & Access Baseline"],
-    bodyTemplate: "User-profile baseline for {{orgName}} ({{identityModel}}). Define standard role groups, apps, and access matrix."
-  }
-];
+// Full 56-template ITDock-aligned MSP standard catalog (10 categories, adaptive to cloud/hybrid/on-prem).
+const SEED_TEMPLATES = ITDOCK_TEMPLATES;
 
 export const ONBOARDING_QUESTIONS = [
   { id: "name", question: "What is the client / organization name?", required: true, type: "string" },
@@ -227,8 +147,12 @@ export function loadDocStore(storeFile) {
   try {
     const parsed = JSON.parse(fs.readFileSync(storeFile, "utf8"));
     if (parsed && Array.isArray(parsed.organizations)) {
-      if (!Array.isArray(parsed.templates) || parsed.templates.length === 0) {
-        parsed.templates = SEED_TEMPLATES.map((t) => ({ ...t }));
+      if (!Array.isArray(parsed.templates) || parsed.templates.length < SEED_TEMPLATES.length) {
+        const existingIds = new Set((parsed.templates || []).map((t) => t.templateId));
+        parsed.templates = [
+          ...SEED_TEMPLATES.map((t) => ({ ...t })),
+          ...(parsed.templates || []).filter((t) => t && !existingIds.has(t.templateId) && t.contentSource === "custom")
+        ];
       }
       if (!Array.isArray(parsed.documents)) parsed.documents = [];
       if (!Array.isArray(parsed.revisions)) parsed.revisions = [];
@@ -300,7 +224,7 @@ function summarizeOrg(store, org) {
 }
 
 // ---------- Templates ----------
-export function listTemplates({ storeFile, level, condition } = {}) {
+export function listTemplates({ storeFile, level, condition, category } = {}) {
   const store = loadDocStore(storeFile);
   let items = store.templates.slice();
   if (level) {
@@ -313,11 +237,24 @@ export function listTemplates({ storeFile, level, condition } = {}) {
     if (!IDENTITY_MODELS.has(c)) return { ok: false, status: 400, error: "invalid_condition", allowed: Array.from(IDENTITY_MODELS) };
     items = items.filter((t) => Array.isArray(t.conditions) && t.conditions.includes(c));
   }
+  if (category) {
+    const cat = String(category).trim().toLowerCase();
+    if (!TEMPLATE_CATEGORY_IDS.has(cat)) return { ok: false, status: 400, error: "invalid_category", allowed: Array.from(TEMPLATE_CATEGORY_IDS) };
+    items = items.filter((t) => t.category === cat);
+  }
+  const categories = TEMPLATE_CATEGORIES.map((c) => ({
+    id: c.id,
+    label: c.label,
+    count: store.templates.filter((t) => t.category === c.id).length
+  }));
   return {
     ok: true,
     status: 200,
     source: "msp-doc-core",
-    standardContentStatus: "awaiting-knock-knock-msp-guides",
+    standardContentStatus: "itdock-standard-populated",
+    templateStandardUrl: "https://itdock.io/resources/it-documentation-templates/",
+    categoryCount: categories.length,
+    categories,
     count: items.length,
     templates: items
   };
@@ -932,13 +869,17 @@ export function onboardClient({ storeFile, body } = {}) {
     sites: org.sites.join(", ")
   };
 
-  // 1) Instantiate conditional documents from templates matching identityModel & m365Enabled
+  // 1) Instantiate adaptive core documents from templates matching identityModel, m365Enabled, and multi-site footprint.
+  // Optional templates (`defaultOnboard: false`) stay available in /api/doc/templates so every client isn't bloated uniformly.
+  const isMultiSite = Array.isArray(org.sites) && org.sites.length > 1;
   const createdDocs = [];
   const createdRevisions = [];
   const docIds = new Set(store.documents.map((d) => d.docId));
   for (const tpl of store.templates) {
     if (!Array.isArray(tpl.conditions) || !tpl.conditions.includes(org.identityModel)) continue;
     if (!org.m365Enabled && tpl.domain === "microsoft-365") continue;
+    const include = Boolean(tpl.defaultOnboard) || (isMultiSite && tpl.templateId === "tpl-gov-multisite");
+    if (!include) continue;
 
     const docId = uniqueId("doc", `${slug}-${slugify(tpl.title)}`, docIds);
     docIds.add(docId);

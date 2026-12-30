@@ -170,7 +170,13 @@ test("dev-all watchdog automatically restarts crashed backend, logs recovery, re
       changelogTotal: s.changelogTotal
     });
 
-    const logText = fs.readFileSync(logFile, "utf8");
+    let logText = "";
+    const logDeadline = Date.now() + 3000;
+    while (Date.now() < logDeadline) {
+      logText = fs.readFileSync(logFile, "utf8");
+      if (/\[watchdog\] backend recovered/.test(logText)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
     assert.match(logText, /\[watchdog\] backend exited unexpectedly/);
     assert.match(logText, /\[watchdog\] backend recovered/);
   } finally {

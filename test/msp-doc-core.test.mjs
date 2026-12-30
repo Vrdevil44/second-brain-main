@@ -56,14 +56,24 @@ test("MSP Doc Core + Adaptive Onboarding: hybrid vs cloud structure, immutable r
   try {
     await waitForHealth(base);
 
-    // 1) Templates expose 3 levels + honest awaiting-standard status
+    // 1) Templates expose full ITDock 56-template catalog across all 10 categories + 3 levels
     const tplRes = await fetch(`${base}/api/doc/templates`);
     assert.equal(tplRes.status, 200);
     const tplBody = await tplRes.json();
-    assert.equal(tplBody.standardContentStatus, "awaiting-knock-knock-msp-guides");
+    assert.equal(tplBody.standardContentStatus, "itdock-standard-populated");
+    assert.equal(tplBody.categoryCount, 10);
+    assert.ok(tplBody.count >= 50, `expected >= 50 ITDock templates, got ${tplBody.count}`);
     assert.ok(tplBody.templates.some((t) => t.level === "guide"));
     assert.ok(tplBody.templates.some((t) => t.level === "client-profile"));
     assert.ok(tplBody.templates.some((t) => t.level === "user-profile"));
+
+    // Category filter works cleanly
+    const netTplRes = await fetch(`${base}/api/doc/templates?category=network`);
+    assert.equal(netTplRes.status, 200);
+    const netTplBody = await netTplRes.json();
+    assert.equal(netTplBody.count, 5);
+    const badCat = await fetch(`${base}/api/doc/templates?category=nonexistent`);
+    assert.equal(badCat.status, 400);
 
     // 2) Onboarding questions endpoint
     const qRes = await fetch(`${base}/api/doc/onboard/questions`);
