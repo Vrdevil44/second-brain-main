@@ -1,0 +1,75 @@
+# Local Synthetic MSP Demo Runbook
+
+Run everything locally on loopback (`127.0.0.1`) using **synthetic MSP data only** (Aldercrest Technology Group, 10 fictional clients). Original dataset files (`portal/graph.json`, `demo/clients/master/clients.csv`) are never mutated; conversational updates write only to gitignored `.brain/synthetic-msp-state.json` and `.brain/synthetic-msp-changelog.jsonl`.
+
+> **Privacy rule:** `portal/knowledge-base.json` is never loaded or served by the backend (`HTTP 404`).
+
+---
+
+## 1. Start Locally (Two Terminals)
+
+Requires **Node.js 24+** from `c:\Users\vrdik\Desktop\Max\second-brain-main`:
+
+```powershell
+# Terminal 1 — Local synthetic MSP backend (127.0.0.1:3000)
+npm.cmd run dev:backend
+
+# Terminal 2 — Local 3D portal UI (127.0.0.1:4173)
+npm.cmd run dev
+```
+
+Open **`http://127.0.0.1:4173`** in your browser for the 3D knowledge-graph portal.
+
+---
+
+## 2. Five `curl` Checks to Eyeball (Starting from Clean Reset State)
+
+Run in PowerShell against `http://127.0.0.1:3000` (`windowDays=30&asOf=2026-12-29`):
+
+```powershell
+# 1) Staleness check (before): expect HTTP 200 | totalRecords=10, flaggedCount=10, freshCount=0
+curl.exe -s "http://127.0.0.1:3000/api/msp/staleness?windowDays=30&asOf=2026-12-29"
+
+# 2) Oldest open questions (capped): expect HTTP 200 | total=10, count=2, first=client-cl-001 (ageDays=35)
+curl.exe -s "http://127.0.0.1:3000/api/msp/questions?windowDays=30&asOf=2026-12-29&limit=2"
+
+# 3) Submit conversational answer for CL-001: expect HTTP 200 | before=stale(35d) -> after=fresh(0d), remainingQuestions=9
+'{"clientId":"client-cl-001","answer":"Verified 21 users, 36 devices, ARCH-02 healthy, no compliance obligations apply.","windowDays":30,"asOf":"2026-12-29"}' | `
+  curl.exe -s -X POST -H "Content-Type: application/json" --data-binary "@-" "http://127.0.0.1:3000/api/msp/answer"
+
+# 4) Summary & Orb Graph bridge (after): expect HTTP 200 | fresh=1, stale=9, openQuestions=9, changelogTotal=1 (graph & summary match 1:1)
+curl.exe -s "http://127.0.0.1:3000/api/msp/summary?windowDays=30&asOf=2026-12-29"
+curl.exe -s "http://127.0.0.1:3000/api/msp/graph?windowDays=30&asOf=2026-12-29"
+
+# 5) Changelog (newest first) + privacy guard: expect HTTP 200 (total=1, newest=client-cl-001) and HTTP 404 for knowledge-base.json
+curl.exe -s "http://127.0.0.1:3000/api/msp/changelog?limit=1"
+curl.exe -s -o NUL -w "knowledge-base.json -> HTTP %{http_code}`n" "http://127.0.0.1:3000/api/knowledge-base.json"
+```
+
+---
+
+## 3. Run Verification Tests
+
+```powershell
+npm.cmd test          # Full synthetic-safe core suite (~7s, 0 failures)
+npm.cmd run test:msp  # Synthetic MSP portal payload smoke (2/2)
+```
+
+---
+
+## 4. Stop & Reset to Clean Synthetic State
+
+1. Press **`Ctrl+C`** in both terminals to stop `backend/server.mjs` and `scripts/serve-portal.mjs`.
+2. Delete the gitignored working copy & changelog so the next request re-seeds cleanly from `portal/graph.json`:
+
+```powershell
+Remove-Item -Force -ErrorAction SilentlyContinue `
+  ".brain\synthetic-msp-state.json", `
+  ".brain\synthetic-msp-changelog.jsonl"
+```
+
+3. *(Optional)* Regenerate `portal/graph.json` and portal JSONs from `demo/clients/master/clients.csv`:
+
+```powershell
+npm.cmd run build:demo
+```
