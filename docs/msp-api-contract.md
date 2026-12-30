@@ -125,3 +125,17 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
 - Secret refused (`422`): `{ "ok": false, "status": 422, "error": "privacy_refused", "field": "notes", "patterns": ["github-pat"] }`
 
 CORS on `/api/msp/*` allows `GET, POST, PATCH, OPTIONS` for local orb origins only (`http://127.0.0.1:4173`, `http://localhost:4173`, or `PORTAL_ORIGINS`).
+
+---
+
+## 4. Durable Local State, Reset & Corrupt Fallback
+
+- **Default paths (gitignored under `.brain/`):**
+  - Working state: `.brain/synthetic-msp-state.json` (overridable via `BRAIN_SYNTHETIC_STATE_FILE`)
+  - Audit changelog: `.brain/synthetic-msp-changelog.jsonl` (overridable via `BRAIN_SYNTHETIC_CHANGELOG_FILE`)
+- **Durability:** Answers (`POST /api/msp/answer`) and edits (`PATCH /api/msp/records/:id`) are written atomically (`tmp` + rename) to the working copy and appended to the changelog. Restarting `backend/server.mjs` preserves all `fresh` states and changelog history.
+- **Immutability:** Original synthetic dataset files (`portal/graph.json`, `demo/clients/master/clients.csv`) are **never** mutated.
+- **Reset:** `npm run dev:reset` (or `node scripts/dev-all.mjs --reset-only`) removes the gitignored state & changelog files so the next request re-seeds cleanly back to the initial flagged synthetic state.
+- **Corrupt / missing fallback:** If the state file is missing or contains invalid JSON, the backend logs a `[msp-self-healing] corrupt state file ... falling back to synthetic seed` warning and re-seeds cleanly from `portal/graph.json` without crashing.
+
+> **FOR-CLAUDE:** State is now durable across backend restarts on `127.0.0.1:3000`. The orb UI does **not** need its own `localStorage` cache for record states—simply fetch `GET /api/msp/graph` and `GET /api/msp/summary` on mount and after any `POST /api/msp/answer` or `PATCH /api/msp/records/:id` mutation, and the UI will always stay in sync across reloads, restarts, and `dev:reset`.

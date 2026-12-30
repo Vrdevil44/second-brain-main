@@ -60,13 +60,40 @@ function extractSyntheticClients(graph) {
     });
 }
 
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
+  fs.renameSync(tmp, filePath);
+}
+
+export function resetSyntheticState({ stateFile, changelogFile } = {}) {
+  const cleared = [];
+  for (const f of [stateFile, changelogFile]) {
+    if (!f) continue;
+    try {
+      if (fs.existsSync(f)) {
+        fs.rmSync(f, { force: true });
+        cleared.push(f);
+      }
+    } catch (e) {
+      console.warn(`[msp-self-healing] failed to remove ${f}: ${e.message}`);
+    }
+  }
+  return { ok: true, cleared };
+}
+
 // Loads or initializes the local synthetic working copy (never mutates portal/graph.json).
+// Missing or corrupt state files fall back to the synthetic seed cleanly with a log line.
 export function loadSyntheticState({ graph, stateFile }) {
   if (stateFile && fs.existsSync(stateFile)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
       if (parsed && Array.isArray(parsed.records)) return parsed;
-    } catch (e) { /* re-seed below if corrupt */ }
+      console.warn(`[msp-self-healing] corrupt state file (${stateFile}): missing records array — falling back to synthetic seed`);
+    } catch (e) {
+      console.warn(`[msp-self-healing] corrupt state file (${stateFile}): ${e.message} — falling back to synthetic seed`);
+    }
   }
   const seeded = {
     version: 1,
@@ -75,8 +102,7 @@ export function loadSyntheticState({ graph, stateFile }) {
     records: extractSyntheticClients(graph)
   };
   if (stateFile) {
-    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify(seeded, null, 2) + "\n", "utf8");
+    writeJsonAtomic(stateFile, seeded);
   }
   return seeded;
 }
@@ -387,8 +413,7 @@ export function applyConversationalUpdate({
   rec.factCount = (rec.factCount || 0) + 1;
 
   if (stateFile) {
-    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + "\n", "utf8");
+    writeJsonAtomic(stateFile, state);
   }
 
   const after = evaluateRecordStaleness(rec, { windowDays, asOf });
@@ -593,8 +618,7 @@ export function patchSyntheticRecord({
   rec.updates.push({ at, asOf: d, action: "patch", fields: cleanPatch });
 
   if (stateFile) {
-    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + "\n", "utf8");
+    writeJsonAtomic(stateFile, state);
   }
 
   const after = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });

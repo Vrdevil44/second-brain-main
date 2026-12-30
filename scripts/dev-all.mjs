@@ -10,9 +10,9 @@
 //   node scripts/dev-all.mjs --reset-only
 //   node scripts/dev-all.mjs --check   (boots both, runs health check, exits 0)
 import { spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resetSyntheticState } from '../backend/msp-self-healing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
@@ -26,10 +26,8 @@ const STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || path.join(ROOT, '.b
 const CHANGELOG_FILE = process.env.BRAIN_SYNTHETIC_CHANGELOG_FILE || path.join(ROOT, '.brain', 'synthetic-msp-changelog.jsonl');
 
 if (DO_RESET) {
-  for (const f of [STATE_FILE, CHANGELOG_FILE]) {
-    try { rmSync(f, { force: true }); } catch {}
-  }
-  console.log('Reset synthetic working copy (.brain/synthetic-msp-state.json & changelog).');
+  const res = resetSyntheticState({ stateFile: STATE_FILE, changelogFile: CHANGELOG_FILE });
+  console.log(`Reset synthetic working copy (cleared ${res.cleared.length} file(s)).`);
   if (RESET_ONLY) process.exit(0);
 }
 

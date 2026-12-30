@@ -59,15 +59,19 @@ npm.cmd run test:msp  # Synthetic MSP portal payload smoke (2/2)
 
 ---
 
-## 4. Stop & Reset to Clean Synthetic State
+## 4. Durable State, Stop & Reset
 
-1. Press **`Ctrl+C`** in both terminals to stop `backend/server.mjs` and `scripts/serve-portal.mjs`.
-2. Delete the gitignored working copy & changelog so the next request re-seeds cleanly from `portal/graph.json`:
+- Answers (`POST /api/msp/answer`) and edits (`PATCH /api/msp/records/:id`) persist across backend restarts in gitignored `.brain/synthetic-msp-state.json` and `.brain/synthetic-msp-changelog.jsonl` (override paths with `BRAIN_SYNTHETIC_STATE_FILE` / `BRAIN_SYNTHETIC_CHANGELOG_FILE`).
+- Original dataset files (`portal/graph.json`, `demo/clients/master/clients.csv`) are never modified.
+- If the local state file is missing or corrupted, the backend logs a `[msp-self-healing]` warning and cleanly re-seeds from `portal/graph.json` without crashing.
+
+To stop and reset back to the clean flagged seed:
+
+1. Press **`Ctrl+C`** in the terminal running `npm.cmd run dev:all`.
+2. Reset state without starting servers (or use `npm.cmd run dev:reset` to reset and immediately restart):
 
 ```powershell
-Remove-Item -Force -ErrorAction SilentlyContinue `
-  ".brain\synthetic-msp-state.json", `
-  ".brain\synthetic-msp-changelog.jsonl"
+node scripts/dev-all.mjs --reset-only
 ```
 
 3. *(Optional)* Regenerate `portal/graph.json` and portal JSONs from `demo/clients/master/clients.csv`:
