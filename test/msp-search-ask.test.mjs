@@ -717,7 +717,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
       targetIds: ['place-seattle-wa'],
       types: ['LOCATED_IN'],
       clientIds: ['CL-001'],
-      state: null
+      state: null,
+      excludedIds: [],
+      excludedPersonId: null,
+      unknownIds: [],
+      notInTargetIds: []
     }, q);
     assert.match(seattle.answer,
       /^Clients in Seattle, WA \(1\): CL-001 · Rossi Fabrication\.$/, q);
@@ -733,7 +737,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['place-seattle-wa'],
     types: ['LOCATED_IN'],
     clientIds: ['CL-001'],
-    state: 'stale'
+    state: 'stale',
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   assert.match(staleSeattle.answer,
     /^Stale clients in Seattle, WA \(1 of 1\): CL-001 · Rossi Fabrication\.$/);
@@ -745,7 +753,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['place-seattle-wa'],
     types: ['LOCATED_IN'],
     clientIds: [],
-    state: 'fresh'
+    state: 'fresh',
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   assert.match(freshSeattle.answer,
     /^Fresh clients in Seattle, WA \(0 of 1\): none\.$/);
@@ -761,7 +773,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['topic-ind-healthcare-and-dental'],
     types: ['IN_INDUSTRY'],
     clientIds: ['CL-006', 'CL-007'],
-    state: null
+    state: null,
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   assert.match(healthcare.answer,
     /^Clients in Healthcare and dental \(2\): CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic\.$/);
@@ -774,7 +790,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['topic-comp-pci-dss-card-payments'],
     types: ['SUBJECT_TO'],
     clientIds: ['CL-004'],
-    state: null
+    state: null,
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   assert.match(pci.answer,
     /^Clients subject to PCI DSS card payments \(1\): CL-004 · Birchfieldline Hotel\.$/);
@@ -787,7 +807,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['pattern-arch-08'],
     types: ['RUNS_STACK'],
     clientIds: ['CL-003', 'CL-009'],
-    state: null
+    state: null,
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   assert.match(arch08.answer,
     /^Clients running Decision Record DR-ARCH-08: Legacy Mixed \(2\): CL-003 · Rossi Foundation; CL-009 · Clearwaterline Chartered Accountants\.$/);
@@ -803,7 +827,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     types: ['LOCATED_IN'],
     clientIds: ['CL-002', 'CL-003', 'CL-004', 'CL-005', 'CL-006',
       'CL-007', 'CL-008', 'CL-009', 'CL-010'],
-    state: null
+    state: null,
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   assert.match(notSeattle.answer, /^Clients not in Seattle, WA \(9\): CL-002/);
   assert.match(notSeattle.answer, /CL-010 · Johansson Property Management\.$/);
@@ -887,7 +915,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['place-seattle-wa'],
     types: ['LOCATED_IN'],
     clientIds: ['CL-001'],
-    state: null
+    state: null,
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   const connGuardAggregate = ask('how many clients are there?');
   assert.equal(connGuardAggregate.connections, null);
@@ -1065,7 +1097,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['topic-comp-pci-dss-card-payments'],
     types: ['SUBJECT_TO'],
     clientIds: ['CL-004'],
-    state: null
+    state: null,
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
   assert.match(pciGuard.answer,
     /^Clients subject to PCI DSS card payments \(1\): CL-004 \u00b7 Birchfieldline Hotel\.$/);
@@ -1091,37 +1127,46 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   for (const [q, siblingClients, answer] of [
     ['clients sharing a manager with CL-001',
       { anchorIds: ['CL-001'], types: ['MANAGED_BY'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/],
     ['CL-001 ke manager ke aur clients kaun se hain?',
       { anchorIds: ['CL-001'], types: ['MANAGED_BY'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/],
     ['which clients share a tech lead with CL-001?',
       { anchorIds: ['CL-001'], types: ['TECH_LEAD'],
-        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null },
+        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^Clients sharing a tech lead with CL-001 · Rossi Fabrication \(Yuki Tanabe\) \(3\): CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic; CL-008 · Juniper Machining\.$/],
     ['clients in the same city as CL-001',
-      { anchorIds: ['CL-001'], types: ['LOCATED_IN'], clientIds: [], state: null },
+      { anchorIds: ['CL-001'], types: ['LOCATED_IN'], clientIds: [], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^No other clients share a city with CL-001 · Rossi Fabrication \(Seattle, WA\)\.$/],
     ['which clients use the same stack as CL-001?',
       { anchorIds: ['CL-001'], types: ['RUNS_STACK'],
-        clientIds: ['CL-002', 'CL-006'], state: null },
+        clientIds: ['CL-002', 'CL-006'], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^Clients sharing a stack with CL-001 · Rossi Fabrication \(Decision Record DR-ARCH-02: Appliance Continuity\) \(2\): CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic\.$/],
     ['which clients use the same stack as Rossi?',
       { anchorIds: ['CL-001', 'CL-003'], types: ['RUNS_STACK'],
-        clientIds: ['CL-002', 'CL-006', 'CL-009'], state: null },
+        clientIds: ['CL-002', 'CL-006', 'CL-009'], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^Clients sharing a stack with CL-001 · Rossi Fabrication \(Decision Record DR-ARCH-02: Appliance Continuity\) \(2\): CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic\. Clients sharing a stack with CL-003 · Rossi Foundation \(Decision Record DR-ARCH-08: Legacy Mixed\) \(1\): CL-009 · Clearwaterline Chartered Accountants\.$/],
     ['same industry as CL-001',
       { anchorIds: ['CL-001'], types: ['IN_INDUSTRY'],
-        clientIds: ['CL-002', 'CL-008'], state: null },
+        clientIds: ['CL-002', 'CL-008'], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^Clients sharing an industry with CL-001 · Rossi Fabrication \(Manufacturing and distribution\) \(2\): CL-002 · Alder Manufacturing; CL-008 · Juniper Machining\.$/],
     ['clients subject to the same compliance as CL-006',
       { anchorIds: ['CL-006'], types: ['SUBJECT_TO'],
-        clientIds: ['CL-007', 'CL-009'], state: null },
+        clientIds: ['CL-007', 'CL-009'], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^Clients sharing a compliance standard with CL-006 · Westbrook Wellness Clinic \(Provincial health privacy law\) \(1\): CL-007 · Ahmed Medical Clinic\. Clients sharing a compliance standard with CL-006 · Westbrook Wellness Clinic \(BC PIPA privacy\) \(1\): CL-009 · Clearwaterline Chartered Accountants\.$/],
     ['same compliance as CL-001',
-      { anchorIds: ['CL-001'], types: ['SUBJECT_TO'], clientIds: [], state: null },
+      { anchorIds: ['CL-001'], types: ['SUBJECT_TO'], clientIds: [], state: null, excludedIds: [], unknownIds: [],
+        notSiblingIds: [] },
       /^CL-001 · Rossi Fabrication has no compliance standard recorded, so no clients share one with it\.$/]
   ]) {
     const sibling = ask(q);
@@ -1173,7 +1218,10 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     anchorIds: ['CL-001', 'CL-003'],
     types: ['MANAGED_BY'],
     clientIds: ['CL-005', 'CL-006'],
-    state: null
+    state: null,
+    excludedIds: [],
+    unknownIds: [],
+    notSiblingIds: []
   });
   assert.match(rossiSiblings.answer,
     /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(2\): CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\. Clients sharing a manager with CL-003 · Rossi Foundation \(Lucia Fernandez\) \(2\): CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
@@ -1185,7 +1233,11 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     targetIds: ['place-seattle-wa'],
     types: ['LOCATED_IN'],
     clientIds: ['CL-001'],
-    state: null
+    state: null,
+    excludedIds: [],
+    excludedPersonId: null,
+    unknownIds: [],
+    notInTargetIds: []
   });
 });
 
@@ -1293,7 +1345,10 @@ test('6) ask person + exclusion lists the person\'s remaining clients exclusive,
     anchorIds: ['CL-001'],
     types: ['MANAGED_BY'],
     clientIds: ['CL-003', 'CL-005', 'CL-006'],
-    state: null
+    state: null,
+    excludedIds: [],
+    unknownIds: [],
+    notSiblingIds: []
   });
   assert.match(siblingGuard.answer,
     /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
@@ -1354,7 +1409,8 @@ test('7) ask roster/unknown/not-held exclusions list the remaining clients exclu
       excludedIds: ['CL-001'],
       clientIds: nineIds,
       state: null,
-      unknownIds: []
+      unknownIds: [],
+      excludedPersonId: null
     }, q);
     assert.match(rosterExcl.answer, /\b9\b/, q);
     assertLabels(rosterExcl.answer, nineIds, q);
@@ -1471,4 +1527,279 @@ test('7) ask roster/unknown/not-held exclusions list the remaining clients exclu
     /^Lucia Fernandez manages 3 other clients besides CL-001 · Rossi Fabrication: CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
   assert.doesNotMatch(luciaMinus001.answer,
     /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+});
+
+test('8) ask target/sibling/roster-person exclusions list the remaining set exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-combo-excl-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Verified from portal/graph.json edges: Seattle LOCATED_IN is
+  // CL-001 alone; healthcare IN_INDUSTRY is CL-006 + CL-007; PCI DSS
+  // SUBJECT_TO is CL-004 alone; Lucia Fernandez MANAGED_BY is
+  // CL-001, CL-003, CL-005, CL-006, so CL-001's manager-siblings are
+  // CL-003, CL-005, CL-006 and the non-Lucia roster is the other 6.
+  const allIds = ['CL-001', 'CL-002', 'CL-003', 'CL-004', 'CL-005',
+    'CL-006', 'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+  const nineIds = allIds.slice(1);
+  const luciaIds = ['CL-001', 'CL-003', 'CL-005', 'CL-006'];
+  const nonLuciaIds = ['CL-002', 'CL-004', 'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const assertLabels = (answer, ids, q) => {
+    for (const id of ids) assert.ok(answer.includes(labels[id]), `${q}: missing ${labels[id]}`);
+  };
+
+  // Target filter + client exclusion: the target set minus the
+  // excluded client answers via targetFilter, exclusive, in English
+  // or Hinglish; Seattle's only client excluded leaves an honest none.
+  for (const q of ['clients in Seattle except CL-001',
+    'Seattle ke clients CL-001 ke alawa']) {
+    const seattleExcl = ask(q);
+    assert.equal(seattleExcl.aggregate, null, q);
+    assert.equal(seattleExcl.matchedCount, 0, q);
+    assert.deepEqual(seattleExcl.matches, [], q);
+    assert.equal(seattleExcl.compare, null, q);
+    assert.equal(seattleExcl.personClients, null, q);
+    assert.equal(seattleExcl.siblingClients, null, q);
+    assert.equal(seattleExcl.rosterExclusion, null, q);
+    assert.deepEqual(seattleExcl.targetFilter.targetIds, ['place-seattle-wa'], q);
+    assert.deepEqual(seattleExcl.targetFilter.types, ['LOCATED_IN'], q);
+    assert.deepEqual(seattleExcl.targetFilter.clientIds, [], q);
+    assert.deepEqual(seattleExcl.targetFilter.excludedIds, ['CL-001'], q);
+    assert.deepEqual(seattleExcl.targetFilter.unknownIds, [], q);
+    assert.deepEqual(seattleExcl.targetFilter.notInTargetIds, [], q);
+    assert.match(seattleExcl.answer,
+      /Clients in Seattle, WA besides CL-001[^.]*\bnone\b/i, q);
+    assert.doesNotMatch(seattleExcl.answer,
+      /CL-00[2-9]|CL-010|Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  const healthcareExcl = ask('clients in healthcare except CL-006');
+  assert.equal(healthcareExcl.aggregate, null);
+  assert.equal(healthcareExcl.matchedCount, 0);
+  assert.deepEqual(healthcareExcl.matches, []);
+  assert.equal(healthcareExcl.rosterExclusion, null);
+  assert.deepEqual(healthcareExcl.targetFilter.targetIds,
+    ['topic-ind-healthcare-and-dental']);
+  assert.deepEqual(healthcareExcl.targetFilter.types, ['IN_INDUSTRY']);
+  assert.deepEqual(healthcareExcl.targetFilter.clientIds, ['CL-007']);
+  assert.deepEqual(healthcareExcl.targetFilter.excludedIds, ['CL-006']);
+  assert.deepEqual(healthcareExcl.targetFilter.unknownIds, []);
+  assert.deepEqual(healthcareExcl.targetFilter.notInTargetIds, []);
+  assert.match(healthcareExcl.answer, /CL-006/);
+  assertLabels(healthcareExcl.answer, ['CL-007'], 'healthcare except CL-006');
+  assert.doesNotMatch(healthcareExcl.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  const pciExcl = ask('clients subject to PCI DSS except CL-004');
+  assert.equal(pciExcl.aggregate, null);
+  assert.equal(pciExcl.matchedCount, 0);
+  assert.deepEqual(pciExcl.matches, []);
+  assert.equal(pciExcl.rosterExclusion, null);
+  assert.deepEqual(pciExcl.targetFilter.targetIds,
+    ['topic-comp-pci-dss-card-payments']);
+  assert.deepEqual(pciExcl.targetFilter.types, ['SUBJECT_TO']);
+  assert.deepEqual(pciExcl.targetFilter.clientIds, []);
+  assert.deepEqual(pciExcl.targetFilter.excludedIds, ['CL-004']);
+  assert.deepEqual(pciExcl.targetFilter.unknownIds, []);
+  assert.deepEqual(pciExcl.targetFilter.notInTargetIds, []);
+  assert.match(pciExcl.answer, /PCI DSS/);
+  assert.match(pciExcl.answer, /CL-004/);
+  assert.match(pciExcl.answer, /\bnone\b/i);
+  assert.doesNotMatch(pciExcl.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Unknown exclusion inside a target filter: CL-999 is not recorded,
+  // nothing is excluded, and Seattle's CL-001 still answers.
+  const seattleUnknown = ask('clients in Seattle except CL-999');
+  assert.equal(seattleUnknown.aggregate, null);
+  assert.equal(seattleUnknown.matchedCount, 0);
+  assert.deepEqual(seattleUnknown.matches, []);
+  assert.equal(seattleUnknown.rosterExclusion, null);
+  assert.deepEqual(seattleUnknown.targetFilter.clientIds, ['CL-001']);
+  assert.deepEqual(seattleUnknown.targetFilter.excludedIds, []);
+  assert.deepEqual(seattleUnknown.targetFilter.unknownIds, ['CL-999']);
+  assert.deepEqual(seattleUnknown.targetFilter.notInTargetIds, []);
+  assert.match(seattleUnknown.answer, /CL-999/);
+  assert.match(seattleUnknown.answer,
+    /no client CL-999 is recorded|CL-999 is not recorded|not recorded/i);
+  assert.match(seattleUnknown.answer, /nothing (?:was )?excluded/i);
+  assertLabels(seattleUnknown.answer, ['CL-001'], 'Seattle except CL-999');
+  assert.doesNotMatch(seattleUnknown.answer,
+    /besides CL-999|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Excluded client outside the target set: CL-002 is in Calgary, not
+  // Seattle, so nothing is excluded from Seattle's set and the answer
+  // must not claim a 9-client "besides CL-002" list.
+  const seattleNotInTarget = ask('clients in Seattle except CL-002');
+  assert.equal(seattleNotInTarget.aggregate, null);
+  assert.equal(seattleNotInTarget.matchedCount, 0);
+  assert.deepEqual(seattleNotInTarget.matches, []);
+  assert.equal(seattleNotInTarget.rosterExclusion, null);
+  assert.deepEqual(seattleNotInTarget.targetFilter.clientIds, ['CL-001']);
+  assert.deepEqual(seattleNotInTarget.targetFilter.excludedIds, []);
+  assert.deepEqual(seattleNotInTarget.targetFilter.unknownIds, []);
+  assert.deepEqual(seattleNotInTarget.targetFilter.notInTargetIds, ['CL-002']);
+  assert.match(seattleNotInTarget.answer, /CL-002/);
+  assert.match(seattleNotInTarget.answer,
+    /not (?:among|in|one of)[^.]*Seattle|nothing (?:was )?excluded/i);
+  assertLabels(seattleNotInTarget.answer, ['CL-001'], 'Seattle except CL-002');
+  assert.doesNotMatch(seattleNotInTarget.answer,
+    /besides CL-002|\(9\)|\b9 clients\b|CL-00[3-9]|CL-010|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Sibling + exclusion: CL-001's manager-siblings minus CL-005
+  // answer via siblingClients, never as a two-ID compare.
+  const siblingExcl = ask('which clients share a manager with CL-001 except CL-005');
+  assert.equal(siblingExcl.aggregate, null);
+  assert.equal(siblingExcl.matchedCount, 0);
+  assert.deepEqual(siblingExcl.matches, []);
+  assert.equal(siblingExcl.compare, null);
+  assert.equal(siblingExcl.personClients, null);
+  assert.equal(siblingExcl.targetFilter, null);
+  assert.equal(siblingExcl.rosterExclusion, null);
+  assert.deepEqual(siblingExcl.siblingClients.anchorIds, ['CL-001']);
+  assert.deepEqual(siblingExcl.siblingClients.types, ['MANAGED_BY']);
+  assert.deepEqual(siblingExcl.siblingClients.clientIds, ['CL-003', 'CL-006']);
+  assert.deepEqual(siblingExcl.siblingClients.excludedIds, ['CL-005']);
+  assert.deepEqual(siblingExcl.siblingClients.unknownIds, []);
+  assert.match(siblingExcl.answer, /Lucia Fernandez/);
+  assertLabels(siblingExcl.answer, ['CL-003', 'CL-006'],
+    'share a manager with CL-001 except CL-005');
+  assert.doesNotMatch(siblingExcl.answer,
+    /Comparing|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Unknown exclusion inside a sibling ask: nothing excluded, all
+  // three manager-siblings still list, honestly noted.
+  const siblingUnknown = ask('which clients share a manager with CL-001 except CL-999');
+  assert.equal(siblingUnknown.aggregate, null);
+  assert.equal(siblingUnknown.matchedCount, 0);
+  assert.deepEqual(siblingUnknown.matches, []);
+  assert.equal(siblingUnknown.compare, null);
+  assert.deepEqual(siblingUnknown.siblingClients.anchorIds, ['CL-001']);
+  assert.deepEqual(siblingUnknown.siblingClients.clientIds,
+    ['CL-003', 'CL-005', 'CL-006']);
+  assert.deepEqual(siblingUnknown.siblingClients.excludedIds, []);
+  assert.deepEqual(siblingUnknown.siblingClients.unknownIds, ['CL-999']);
+  assert.match(siblingUnknown.answer, /Lucia Fernandez/);
+  assert.match(siblingUnknown.answer, /CL-999/);
+  assert.match(siblingUnknown.answer,
+    /no client CL-999 is recorded|CL-999 is not recorded|not recorded|nothing (?:was )?excluded/i);
+  assertLabels(siblingUnknown.answer, ['CL-003', 'CL-005', 'CL-006'],
+    'share a manager with CL-001 except CL-999');
+  assert.doesNotMatch(siblingUnknown.answer,
+    /Comparing|besides CL-999|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Roster exclusion by person name: every client NOT managed by
+  // Lucia answers, in English or Hinglish; her 4 are the excluded set.
+  for (const q of ['list all clients except Lucia',
+    'sab clients Lucia ke alawa dikhao']) {
+    const rosterPersonExcl = ask(q);
+    assert.equal(rosterPersonExcl.aggregate, null, q);
+    assert.equal(rosterPersonExcl.matchedCount, 0, q);
+    assert.deepEqual(rosterPersonExcl.matches, [], q);
+    assert.equal(rosterPersonExcl.compare, null, q);
+    assert.equal(rosterPersonExcl.personClients, null, q);
+    assert.equal(rosterPersonExcl.siblingClients, null, q);
+    assert.equal(rosterPersonExcl.targetFilter, null, q);
+    assert.deepEqual(rosterPersonExcl.rosterExclusion.clientIds, nonLuciaIds, q);
+    assert.deepEqual(rosterPersonExcl.rosterExclusion.excludedIds, luciaIds, q);
+    assert.equal(rosterPersonExcl.rosterExclusion.excludedPersonId,
+      'person-lucia-fernandez', q);
+    assert.deepEqual(rosterPersonExcl.rosterExclusion.unknownIds, [], q);
+    assert.match(rosterPersonExcl.answer,
+      /not managed by Lucia Fernandez/i, q);
+    assert.match(rosterPersonExcl.answer, /\b6\b/, q);
+    assertLabels(rosterPersonExcl.answer, nonLuciaIds, q);
+    assert.doesNotMatch(rosterPersonExcl.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Guards unchanged: plain target filter carries no exclusion, the
+  // except-<place> complement and except-<client> roster still answer
+  // their 9, the held person exclusion still leaves Lucia's other 3,
+  // the plain sibling ask keeps all 3, and a real compare compares.
+  const seattlePlain = ask('clients in Seattle');
+  assert.equal(seattlePlain.aggregate, null);
+  assert.equal(seattlePlain.matchedCount, 0);
+  assert.equal(seattlePlain.rosterExclusion, null);
+  assert.deepEqual(seattlePlain.targetFilter.clientIds, ['CL-001']);
+  assert.deepEqual(seattlePlain.targetFilter.excludedIds, []);
+  assert.deepEqual(seattlePlain.targetFilter.unknownIds, []);
+  assert.deepEqual(seattlePlain.targetFilter.notInTargetIds, []);
+  assert.match(seattlePlain.answer,
+    /^Clients in Seattle, WA \(1\): CL-001 · Rossi Fabrication\.$/);
+
+  const exceptSeattle = ask('list all clients except Seattle');
+  assert.equal(exceptSeattle.aggregate, null);
+  assert.equal(exceptSeattle.matchedCount, 0);
+  assert.deepEqual(exceptSeattle.matches, []);
+  assert.equal(exceptSeattle.rosterExclusion, null);
+  assert.deepEqual(exceptSeattle.targetFilter.clientIds, nineIds);
+  assert.deepEqual(exceptSeattle.targetFilter.excludedIds, []);
+  assert.match(exceptSeattle.answer, /\b9\b/);
+  assertLabels(exceptSeattle.answer, nineIds, 'all except Seattle');
+  assert.doesNotMatch(exceptSeattle.answer,
+    /CL-001 · Rossi Fabrication|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  const rosterExcl = ask('list all clients except CL-001');
+  assert.equal(rosterExcl.matchedCount, 0);
+  assert.deepEqual(rosterExcl.matches, []);
+  assert.equal(rosterExcl.personClients, null);
+  assert.equal(rosterExcl.targetFilter, null);
+  assert.deepEqual(rosterExcl.rosterExclusion.excludedIds, ['CL-001']);
+  assert.deepEqual(rosterExcl.rosterExclusion.clientIds, nineIds);
+  assert.deepEqual(rosterExcl.rosterExclusion.unknownIds, []);
+  assert.match(rosterExcl.answer, /\b9\b/);
+  assertLabels(rosterExcl.answer, nineIds, 'all except CL-001');
+
+  const luciaMinus001 = ask("show Lucia's clients except CL-001");
+  assert.equal(luciaMinus001.aggregate, null);
+  assert.equal(luciaMinus001.matchedCount, 0);
+  assert.deepEqual(luciaMinus001.matches, []);
+  assert.equal(luciaMinus001.rosterExclusion, null);
+  assert.deepEqual(luciaMinus001.personClients, {
+    personId: 'person-lucia-fernandez',
+    excludedIds: ['CL-001'],
+    clientIds: ['CL-003', 'CL-005', 'CL-006'],
+    state: null,
+    unknownIds: [],
+    notHeldIds: []
+  });
+  assert.match(luciaMinus001.answer,
+    /^Lucia Fernandez manages 3 other clients besides CL-001 · Rossi Fabrication: CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+
+  const siblingPlain = ask('which clients share a manager with CL-001');
+  assert.equal(siblingPlain.aggregate, null);
+  assert.equal(siblingPlain.matchedCount, 0);
+  assert.deepEqual(siblingPlain.matches, []);
+  assert.equal(siblingPlain.compare, null);
+  assert.deepEqual(siblingPlain.siblingClients.anchorIds, ['CL-001']);
+  assert.deepEqual(siblingPlain.siblingClients.clientIds,
+    ['CL-003', 'CL-005', 'CL-006']);
+  assert.deepEqual(siblingPlain.siblingClients.excludedIds, []);
+  assert.match(siblingPlain.answer, /Lucia Fernandez/);
+  assertLabels(siblingPlain.answer, ['CL-003', 'CL-005', 'CL-006'],
+    'share a manager with CL-001');
+
+  const compareGuard = ask('compare CL-001 vs CL-005');
+  assert.equal(compareGuard.matchedCount, 2);
+  assert.equal(compareGuard.personClients, null);
+  assert.equal(compareGuard.siblingClients, null);
+  assert.deepEqual(compareGuard.compare, { clientIds: ['CL-001', 'CL-005'] });
+  assert.match(compareGuard.answer, /^Comparing CL-001 vs CL-005:/);
+  assertLabels(compareGuard.answer, ['CL-001', 'CL-005'], 'compare CL-001 vs CL-005');
+  assert.doesNotMatch(compareGuard.answer, /CL-00[2-4]|CL-00[6-9]|CL-010/);
 });
