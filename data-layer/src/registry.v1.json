@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "tenant": "demo-aldercrest",
+  "note": "Synthetic MSP default registry. Types, relations and lenses are data, not code.",
+  "entity_types": [
+    {"id":"Core","label":"Core","color":"#f1f4fa","lens":null,"singleton":true,"fields":[],"headings":["Overview"]},
+    {"id":"Company","label":"Company","color":"#9fd3ff","lens":"Company","fields":[{"key":"legal_name","type":"text"},{"key":"timezone","type":"text"}],"headings":["Overview","Staff","Services"]},
+    {"id":"Client","label":"Client","color":"#f3ad66","lens":"Clients","fields":[{"key":"tier","type":"enum","values":["1","2","3"],"fresh_days":90},{"key":"users","type":"number","fresh_days":60},{"key":"devices","type":"number","fresh_days":60},{"key":"contract_end","type":"date","fresh_days":120},{"key":"industry","type":"text","fresh_days":365}],"headings":["Overview","Network","Backup","Contacts","Contracts","Compliance"]},
+    {"id":"Site","label":"Site","color":"#c2c564","lens":"Clients","fields":[{"key":"address","type":"text","fresh_days":365},{"key":"isp","type":"text","fresh_days":120},{"key":"circuit_id","type":"text","fresh_days":120}],"headings":["Location","Connectivity"]},
+    {"id":"Person","label":"Person","color":"#43d5dc","lens":"People","fields":[{"key":"title","type":"text","fresh_days":180},{"key":"email","type":"text","fresh_days":180},{"key":"phone","type":"text","fresh_days":180}],"headings":["Profile","Roles"]},
+    {"id":"Vendor","label":"Vendor","color":"#eea0dc","lens":"Vendors","fields":[{"key":"service","type":"text","fresh_days":365},{"key":"support_line","type":"text","fresh_days":180}],"headings":["Overview","Contracts","Escalation"]},
+    {"id":"Contract","label":"Contract","color":"#bdb0ff","lens":"Vendors","fields":[{"key":"number","type":"text"},{"key":"start","type":"date"},{"key":"renewal","type":"date","fresh_days":60},{"key":"sla","type":"text","fresh_days":180}],"headings":["Terms","Renewal"]},
+    {"id":"Asset","label":"Asset","color":"#78c6ff","lens":"Assets","fields":[{"key":"model","type":"text"},{"key":"serial","type":"text"},{"key":"warranty_end","type":"date","fresh_days":90}],"headings":["Hardware","Lifecycle"]},
+    {"id":"Service","label":"Service","color":"#a3e635","lens":"Assets","fields":[{"key":"owner_team","type":"text","fresh_days":180},{"key":"state","type":"enum","values":["up","degraded","down"],"fresh_days":30}],"headings":["Overview","Runbook"]},
+    {"id":"Standard","label":"Standard","color":"#7ad59c","lens":"Compliance","fields":[{"key":"framework","type":"text"},{"key":"scope","type":"text","fresh_days":365}],"headings":["Requirements","Evidence"]},
+    {"id":"Procedure","label":"Procedure","color":"#8fa3b8","lens":"Playbooks","fields":[{"key":"owner","type":"text","fresh_days":180},{"key":"last_run","type":"date","fresh_days":90}],"headings":["Steps","History"]},
+    {"id":"Incident","label":"Incident","color":"#ff7a8a","lens":"Playbooks","fields":[{"key":"severity","type":"enum","values":["low","medium","high"]},{"key":"resolved","type":"date"}],"headings":["Summary","Timeline","Follow-ups"]},
+    {"id":"Decision","label":"Decision record","color":"#78c6ff","lens":"Playbooks","fields":[{"key":"status","type":"enum","values":["proposed","accepted","superseded"]}],"headings":["Context","Decision","Consequences"]}
+  ],
+  "relation_types": [
+    {"verb":"CORE_LINK","inverse":"ROOT_OF","group":"System","from":["Core"],"to":["*"],"fields":[],"hidden_in_counts":true},
+    {"verb":"OWNS_COMPANY","inverse":"OWNED_BY","group":"Ownership","from":["Core"],"to":["Company"],"fields":[]},
+    {"verb":"HAS_CLIENT","inverse":"CLIENT_OF","group":"Service","from":["Company"],"to":["Client"],"fields":["since"]},
+    {"verb":"EMPLOYS","inverse":"WORKS_FOR","group":"People","from":["Company","Client","Vendor"],"to":["Person"],"fields":["role","active"]},
+    {"verb":"MANAGED_BY","inverse":"MANAGES","group":"Ownership","from":["Client"],"to":["Person"],"fields":["role"]},
+    {"verb":"LOCATED_AT","inverse":"HOSTS","group":"Service","from":["Client"],"to":["Site"],"fields":[]},
+    {"verb":"PART_OF","inverse":"HAS_PART","group":"Ownership","from":["Client"],"to":["Client"],"fields":["since","reason"]},
+    {"verb":"SUPPLIES","inverse":"SUPPLIED_BY","group":"Money","from":["Vendor"],"to":["Contract"],"fields":[]},
+    {"verb":"UNDER_CONTRACT","inverse":"COVERS","group":"Money","from":["Contract"],"to":["Client","Site"],"fields":["renewal","sla"]},
+    {"verb":"RUNS","inverse":"RUN_AT","group":"Service","from":["Site"],"to":["Asset"],"fields":[]},
+    {"verb":"PROVIDES","inverse":"PROVIDED_TO","group":"Service","from":["Company"],"to":["Service"],"fields":[]},
+    {"verb":"CONSUMES","inverse":"CONSUMED_BY","group":"Service","from":["Client"],"to":["Service"],"fields":[]},
+    {"verb":"SUBJECT_TO","inverse":"APPLIES_TO","group":"Compliance","from":["Client"],"to":["Standard"],"fields":["evidence_due"]},
+    {"verb":"FOLLOWS","inverse":"FOLLOWED_BY","group":"Compliance","from":["Client","Service"],"to":["Procedure"],"fields":[]},
+    {"verb":"AFFECTED","inverse":"AFFECTED_BY","group":"Service","from":["Incident"],"to":["Client","Asset","Service"],"fields":[]},
+    {"verb":"RESOLVED_BY","inverse":"RESOLVED","group":"People","from":["Incident"],"to":["Person"],"fields":[]},
+    {"verb":"DECIDES","inverse":"DECIDED_BY","group":"Compliance","from":["Decision"],"to":["Client","Service"],"fields":[]},
+    {"verb":"SAME_AS","inverse":"SAME_AS","group":"System","from":["*"],"to":["*"],"fields":["confidence"],"healing":true}
+  ],
+  "lenses": [
+    {"id":"Clients","types":["Client","Site"]},
+    {"id":"People","types":["Person"]},
+    {"id":"Vendors","types":["Vendor","Contract"]},
+    {"id":"Assets","types":["Asset","Service"]},
+    {"id":"Compliance","types":["Standard"]},
+    {"id":"Playbooks","types":["Procedure","Incident","Decision"]},
+    {"id":"Company","types":["Company"]}
+  ],
+  "classification_rules": [
+    {"order":1,"name":"explicit-mapping","note":"import column or caller supplies type"},
+    {"order":2,"name":"pattern","patterns":{"Contract":"\\b[A-Z]{2,4}-\\d{2,5}\\b","Incident":"\\bINC-\\d{3,6}\\b","Asset":"\\b(?:SN|S/N)[:# ]?\\w{6,}\\b"}},
+    {"order":3,"name":"relation-signature","note":"links to a Client and has renewal date => Contract; links to Vendor and Client => Contract"},
+    {"order":4,"name":"similarity","note":"token overlap with existing entity names within a type, threshold 0.8"},
+    {"order":5,"name":"ask-human","note":"create one question card, write nothing"}
+  ],
+  "healing_rules": [
+    {"id":"duplicate-entity","detect":"normalized name or alias equal across entities","action":"propose merge"},
+    {"id":"synonym-type","detect":"two types, same relation signature, combined uses below 10","action":"propose type merge"},
+    {"id":"unowned-client","detect":"client with no active MANAGED_BY person","action":"propose reassignment"},
+    {"id":"stale-field","detect":"field verified_at older than fresh_days","action":"raise question card"},
+    {"id":"unregistered-relation","detect":"relation verb not in registry","action":"propose register"},
+    {"id":"count-drift","detect":"any surface count differs from canonical fold","action":"alert"}
+  ]
+}

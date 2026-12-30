@@ -1,0 +1,476 @@
+[
+ {
+  "id": "svc-firewall-management",
+  "name": "Firewall management",
+  "field": "state",
+  "age_days": 179
+ },
+ {
+  "id": "proc-new-user-onboarding",
+  "name": "New user onboarding",
+  "field": "last_run",
+  "age_days": 179
+ },
+ {
+  "id": "proc-firewall-change-review",
+  "name": "Firewall change review",
+  "field": "last_run",
+  "age_days": 179
+ },
+ {
+  "id": "client-cl-006",
+  "name": "Clearwater Chartered Accountants",
+  "field": "tier",
+  "age_days": 176
+ },
+ {
+  "id": "client-cl-006",
+  "name": "Clearwater Chartered Accountants",
+  "field": "users",
+  "age_days": 176
+ },
+ {
+  "id": "client-cl-006",
+  "name": "Clearwater Chartered Accountants",
+  "field": "contract_end",
+  "age_days": 175
+ },
+ {
+  "id": "client-cl-006-site-1",
+  "name": "Clearwater Chartered Accountants site 1 (Victoria, BC)",
+  "field": "isp",
+  "age_days": 175
+ },
+ {
+  "id": "client-cl-002-site-1",
+  "name": "Alder Manufacturing site 1 (Kelowna, BC)",
+  "field": "isp",
+  "age_days": 174
+ },
+ {
+  "id": "contract-alder-manufacturing-services",
+  "name": "Alder Manufacturing services HL-86",
+  "field": "renewal",
+  "age_days": 174
+ },
+ {
+  "id": "client-cl-006-site-1-asset-1",
+  "name": "Firewall 1 at Clearwater Chartered Accountants",
+  "field": "warranty_end",
+  "age_days": 174
+ },
+ {
+  "id": "client-cl-004",
+  "name": "Juniper Machining",
+  "field": "tier",
+  "age_days": 173
+ },
+ {
+  "id": "client-cl-004-site-1",
+  "name": "Juniper Machining site 1 (Spokane, WA)",
+  "field": "circuit_id",
+  "age_days": 172
+ },
+ {
+  "id": "client-cl-004-site-2",
+  "name": "Juniper Machining site 2 (Seattle, WA)",
+  "field": "isp",
+  "age_days": 172
+ },
+ {
+  "id": "client-cl-004-site-2-asset-1",
+  "name": "NAS 1 at Juniper Machining",
+  "field": "warranty_end",
+  "age_days": 171
+ },
+ {
+  "id": "client-cl-004-site-2-asset-2",
+  "name": "NAS 2 at Juniper Machining",
+  "field": "warranty_end",
+  "age_days": 171
+ },
+ {
+  "id": "client-cl-001",
+  "name": "Rossi Fabrication",
+  "field": "devices",
+  "age_days": 170
+ },
+ {
+  "id": "client-cl-001-site-1",
+  "name": "Rossi Fabrication site 1 (Kelowna, BC)",
+  "field": "isp",
+  "age_days": 169
+ },
+ {
+  "id": "client-cl-001-site-2",
+  "name": "Rossi Fabrication site 2 (Spokane, WA)",
+  "field": "circuit_id",
+  "age_days": 169
+ },
+ {
+  "id": "contract-rossi-fabrication-services",
+  "name": "Rossi Fabrication services SC-88",
+  "field": "renewal",
+  "age_days": 169
+ },
+ {
+  "id": "client-cl-003",
+  "name": "Westbrook Wellness Clinic",
+  "field": "tier",
+  "age_days": 169
+ },
+ {
+  "id": "contract-westbrook-wellness-clinic-services",
+  "name": "Westbrook Wellness Clinic services CF-94",
+  "field": "renewal",
+  "age_days": 169
+ },
+ {
+  "id": "client-cl-010",
+  "name": "Kestrel Logistics",
+  "field": "devices",
+  "age_days": 161
+ },
+ {
+  "id": "client-cl-010",
+  "name": "Kestrel Logistics",
+  "field": "contract_end",
+  "age_days": 160
+ },
+ {
+  "id": "contract-kestrel-logistics-services",
+  "name": "Kestrel Logistics services CF-60",
+  "field": "renewal",
+  "age_days": 160
+ },
+ {
+  "id": "client-cl-013",
+  "name": "Ostrander Foods",
+  "field": "devices",
+  "age_days": 142
+ },
+ {
+  "id": "client-cl-013",
+  "name": "Ostrander Foods",
+  "field": "contract_end",
+  "age_days": 141
+ },
+ {
+  "id": "contract-ostrander-foods-services",
+  "name": "Ostrander Foods services HL-65",
+  "field": "renewal",
+  "age_days": 141
+ },
+ {
+  "id": "client-cl-014",
+  "name": "Delmar Architects",
+  "field": "contract_end",
+  "age_days": 136
+ },
+ {
+  "id": "client-cl-014-site-1",
+  "name": "Delmar Architects site 1 (Fraser Valley, BC)",
+  "field": "circuit_id",
+  "age_days": 136
+ },
+ {
+  "id": "client-cl-014-site-1-asset-1",
+  "name": "Access point 1 at Delmar Architects",
+  "field": "warranty_end",
+  "age_days": 136
+ },
+ {
+  "id": "client-cl-011",
+  "name": "Harrow Legal LLP",
+  "field": "users",
+  "age_days": 135
+ },
+ {
+  "id": "client-cl-011",
+  "name": "Harrow Legal LLP",
+  "field": "contract_end",
+  "age_days": 134
+ },
+ {
+  "id": "client-cl-011-site-2",
+  "name": "Harrow Legal LLP site 2 (Kelowna, BC)",
+  "field": "isp",
+  "age_days": 134
+ },
+ {
+  "id": "client-cl-011-site-1-asset-1",
+  "name": "Hypervisor host 1 at Harrow Legal LLP",
+  "field": "warranty_end",
+  "age_days": 134
+ },
+ {
+  "id": "client-cl-011-site-1-asset-3",
+  "name": "Firewall 3 at Harrow Legal LLP",
+  "field": "warranty_end",
+  "age_days": 133
+ },
+ {
+  "id": "client-cl-011-site-2-asset-3",
+  "name": "Hypervisor host 3 at Harrow Legal LLP",
+  "field": "warranty_end",
+  "age_days": 133
+ },
+ {
+  "id": "client-cl-012",
+  "name": "Pinecrest Dental",
+  "field": "devices",
+  "age_days": 131
+ },
+ {
+  "id": "client-cl-012",
+  "name": "Pinecrest Dental",
+  "field": "contract_end",
+  "age_days": 130
+ },
+ {
+  "id": "client-cl-012-site-1",
+  "name": "Pinecrest Dental site 1 (Fraser Valley, BC)",
+  "field": "isp",
+  "age_days": 130
+ },
+ {
+  "id": "client-cl-012-site-1",
+  "name": "Pinecrest Dental site 1 (Fraser Valley, BC)",
+  "field": "circuit_id",
+  "age_days": 130
+ },
+ {
+  "id": "client-cl-012-site-2",
+  "name": "Pinecrest Dental site 2 (Spokane, WA)",
+  "field": "isp",
+  "age_days": 130
+ },
+ {
+  "id": "client-cl-012-site-1-asset-2",
+  "name": "Access point 2 at Pinecrest Dental",
+  "field": "warranty_end",
+  "age_days": 129
+ },
+ {
+  "id": "client-cl-012-site-2-asset-3",
+  "name": "Switch 24p 3 at Pinecrest Dental",
+  "field": "warranty_end",
+  "age_days": 129
+ },
+ {
+  "id": "client-cl-007",
+  "name": "Birchfield Hotel",
+  "field": "users",
+  "age_days": 124
+ },
+ {
+  "id": "client-cl-007",
+  "name": "Birchfield Hotel",
+  "field": "contract_end",
+  "age_days": 123
+ },
+ {
+  "id": "client-cl-007-site-1",
+  "name": "Birchfield Hotel site 1 (Metro Vancouver, BC)",
+  "field": "isp",
+  "age_days": 123
+ },
+ {
+  "id": "client-cl-007-site-1",
+  "name": "Birchfield Hotel site 1 (Metro Vancouver, BC)",
+  "field": "circuit_id",
+  "age_days": 123
+ },
+ {
+  "id": "client-cl-007-site-2",
+  "name": "Birchfield Hotel site 2 (Calgary, AB)",
+  "field": "isp",
+  "age_days": 123
+ },
+ {
+  "id": "client-cl-007-site-2",
+  "name": "Birchfield Hotel site 2 (Calgary, AB)",
+  "field": "circuit_id",
+  "age_days": 123
+ },
+ {
+  "id": "client-cl-007-site-1-asset-1",
+  "name": "Switch 24p 1 at Birchfield Hotel",
+  "field": "warranty_end",
+  "age_days": 123
+ },
+ {
+  "id": "client-cl-008-site-2-asset-2",
+  "name": "Firewall 2 at MacLeod Engineering",
+  "field": "warranty_end",
+  "age_days": 117
+ },
+ {
+  "id": "client-cl-009",
+  "name": "Ahmed Medical Clinic",
+  "field": "tier",
+  "age_days": 115
+ },
+ {
+  "id": "client-cl-005",
+  "name": "Johansson Property Management",
+  "field": "users",
+  "age_days": 114
+ },
+ {
+  "id": "client-cl-009-site-1-asset-1",
+  "name": "Switch 24p 1 at Ahmed Medical Clinic",
+  "field": "warranty_end",
+  "age_days": 114
+ },
+ {
+  "id": "client-cl-009-site-1-asset-2",
+  "name": "Switch 24p 2 at Ahmed Medical Clinic",
+  "field": "warranty_end",
+  "age_days": 113
+ },
+ {
+  "id": "client-cl-017-site-1-asset-1",
+  "name": "Access point 1 at Northgate Realty",
+  "field": "warranty_end",
+  "age_days": 107
+ },
+ {
+  "id": "client-cl-017-site-1-asset-2",
+  "name": "NAS 2 at Northgate Realty",
+  "field": "warranty_end",
+  "age_days": 106
+ },
+ {
+  "id": "client-cl-017-site-1-asset-4",
+  "name": "Hypervisor host 4 at Northgate Realty",
+  "field": "warranty_end",
+  "age_days": 106
+ },
+ {
+  "id": "proc-restore-drill",
+  "name": "Restore drill",
+  "field": "last_run",
+  "age_days": 95
+ },
+ {
+  "id": "proc-backup-verification",
+  "name": "Backup verification",
+  "field": "last_run",
+  "age_days": 94
+ },
+ {
+  "id": "client-cl-024",
+  "name": "Fenwick Law Office",
+  "field": "tier",
+  "age_days": 92
+ },
+ {
+  "id": "proc-offboarding",
+  "name": "Offboarding",
+  "field": "last_run",
+  "age_days": 91
+ },
+ {
+  "id": "client-cl-005",
+  "name": "Johansson Property Management",
+  "field": "devices",
+  "age_days": 91
+ },
+ {
+  "id": "contract-fenwick-law-office-services",
+  "name": "Fenwick Law Office services NW-88",
+  "field": "renewal",
+  "age_days": 91
+ },
+ {
+  "id": "client-cl-016",
+  "name": "Tamarack Outfitters",
+  "field": "devices",
+  "age_days": 83
+ },
+ {
+  "id": "client-cl-003",
+  "name": "Westbrook Wellness Clinic",
+  "field": "users",
+  "age_days": 82
+ },
+ {
+  "id": "contract-tamarack-outfitters-services",
+  "name": "Tamarack Outfitters services MX-42",
+  "field": "renewal",
+  "age_days": 82
+ },
+ {
+  "id": "client-cl-004",
+  "name": "Juniper Machining",
+  "field": "devices",
+  "age_days": 81
+ },
+ {
+  "id": "client-cl-022",
+  "name": "Brightwater Marine",
+  "field": "devices",
+  "age_days": 79
+ },
+ {
+  "id": "contract-brightwater-marine-services",
+  "name": "Brightwater Marine services SC-93",
+  "field": "renewal",
+  "age_days": 78
+ },
+ {
+  "id": "dom-4",
+  "name": "juniper-machining.example",
+  "field": "expiry",
+  "age_days": 76
+ },
+ {
+  "id": "dom-5",
+  "name": "johansson-property-management.example",
+  "field": "expiry",
+  "age_days": 75
+ },
+ {
+  "id": "client-cl-018",
+  "name": "Larch Veterinary",
+  "field": "users",
+  "age_days": 74
+ },
+ {
+  "id": "client-cl-018",
+  "name": "Larch Veterinary",
+  "field": "devices",
+  "age_days": 74
+ },
+ {
+  "id": "client-cl-007",
+  "name": "Birchfield Hotel",
+  "field": "devices",
+  "age_days": 72
+ },
+ {
+  "id": "svc-helpdesk",
+  "name": "Helpdesk",
+  "field": "state",
+  "age_days": 68
+ },
+ {
+  "id": "contract-rossi-fabrication-northwind",
+  "name": "Rossi Fabrication Northwind MX-30",
+  "field": "renewal",
+  "age_days": 61
+ },
+ {
+  "id": "svc-microsoft-365-administration",
+  "name": "Microsoft 365 administration",
+  "field": "state",
+  "age_days": 47
+ },
+ {
+  "id": "svc-managed-backup",
+  "name": "Managed backup",
+  "field": "state",
+  "age_days": 41
+ }
+]
