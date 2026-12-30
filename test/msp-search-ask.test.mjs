@@ -2106,3 +2106,93 @@ test('10) ask except-those group exclusions list the complement set exclusive', 
   assert.doesNotMatch(archMinus001.answer,
     /CL-00[3-5]|CL-00[7-9]|CL-010|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
 });
+
+test('11) ask state-group and two-target exclusions list the scoped complement exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-except-state-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline (asOf 2026-12-29, 30d window): 0 fresh / 10 stale;
+  // complete CL-004, CL-006, CL-007; incomplete/missing-info
+  // CL-001, CL-002, CL-003, CL-005, CL-008, CL-009, CL-010 (CL-009
+  // counts via its legacy-stack migration reason, the same
+  // definition the aggregate complete/incomplete lists use); needs
+  // verification all 10. Edges: ARCH-02 runners CL-001, CL-002,
+  // CL-006; Seattle CL-001 alone; Metro Vancouver CL-006, CL-007,
+  // CL-009, CL-010. "Except <state group>" is the complement within
+  // the roster (or within the named target/person set); "<target A>
+  // except those <target B>" is A minus B, scoped inside A, never
+  // the roster-wide complement of either target. The excluded
+  // group's client IDs never appear in the prose.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const completeIds = ['CL-004', 'CL-006', 'CL-007'];
+  const incompleteIds = ['CL-001', 'CL-002', 'CL-003', 'CL-005',
+    'CL-008', 'CL-009', 'CL-010'];
+
+  for (const c of [
+    { q: 'clients except those that are stale', clientIds: [] },
+    { q: 'clients except stale ones', clientIds: [] },
+    { q: 'clients except those that are incomplete', clientIds: completeIds },
+    { q: 'clients except those with missing info', clientIds: completeIds },
+    { q: 'clients except those needing verification', clientIds: [] },
+    { q: 'clients except complete ones', clientIds: incompleteIds },
+    { q: 'clients except fresh ones', clientIds: allIds },
+    { q: 'clients except those that are not stale', clientIds: allIds },
+    { q: 'sab clients stale walon ke alawa dikhao', clientIds: [] },
+    { q: 'clients running ARCH-02 except those in Seattle',
+      clientIds: ['CL-002', 'CL-006'] },
+    { q: 'clients in Seattle except those running ARCH-02', clientIds: [] },
+    { q: 'clients in Metro Vancouver except those running ARCH-02',
+      clientIds: ['CL-007', 'CL-009', 'CL-010'] },
+    { q: 'clients in Metro Vancouver except incomplete ones',
+      clientIds: ['CL-006', 'CL-007'] },
+    { q: 'clients in Seattle except stale ones', clientIds: [] },
+    { q: "Lucia's clients except stale ones", clientIds: [] },
+    { q: "Lucia's clients except incomplete ones", clientIds: ['CL-006'] }
+  ]) {
+    const scoped = ask(c.q);
+    assert.equal(scoped.ok, true, c.q);
+    assert.equal(scoped.aggregate, null, c.q);
+    assert.equal(scoped.matchedCount, 0, c.q);
+    assert.deepEqual(scoped.matches, [], c.q);
+    assert.ok(scoped.matchedNodeCount <= 2, c.q);
+    for (const id of c.clientIds) {
+      assert.ok(scoped.answer.includes(labels[id]),
+        `${c.q}: missing ${labels[id]}`);
+    }
+    for (const id of allIds.filter((id) => !c.clientIds.includes(id))) {
+      assert.doesNotMatch(scoped.answer, new RegExp(`\\b${id}\\b`),
+        `${c.q}: ${id} must not appear`);
+    }
+    if (c.clientIds.length === 0) {
+      assert.match(scoped.answer, /\bnone\b/i, c.q);
+    }
+    assert.doesNotMatch(scoped.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+
+  const stale = ask('clients except those that are stale');
+  assert.deepEqual(stale.rosterExclusion.clientIds, []);
+  assert.deepEqual(stale.rosterExclusion.excludedIds, allIds);
+  assert.match(stale.answer,
+    /^Clients except stale ones \(0 of 10\): none\. All 10 clients are stale\./);
+
+  const archMinusSeattle = ask('clients running ARCH-02 except those in Seattle');
+  assert.deepEqual(archMinusSeattle.targetFilter.clientIds, ['CL-002', 'CL-006']);
+  assert.deepEqual(archMinusSeattle.targetFilter.excludedIds, ['CL-001']);
+  assert.match(archMinusSeattle.answer, /except those in Seattle, WA \(2 of 3\)/);
+});

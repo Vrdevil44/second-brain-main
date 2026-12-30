@@ -1589,7 +1589,7 @@ const AGGREGATE_VOCAB = new Set([
   "relation", "domains", "domain", "people", "person", "places", "place",
   "topics", "topic", "projects", "project", "patterns", "pattern",
   "library", "systems", "system", "stale", "fresh", "missing", "info",
-  "open", "questions", "question", "needs", "need", "attention", "oldest",
+  "open", "questions", "question", "needs", "need", "needing", "attention", "oldest",
   "newest", "overdue", "urgent", "priority", "pending", "unanswered",
   "verified", "unverified", "recent", "recently", "waiting", "flagged",
   "action", "actions", "next", "first", "manages", "managed", "manager",
@@ -2387,7 +2387,7 @@ function findUnknownExclusions(nodes, tokens, explicitIds, excluded) {
   const guard = new Set(["clients", "client", "records", "record", "than",
     "and", "other", "others", "one", "ones", "rest", "remaining",
     "those", "these", "them", "that", "running", "subject",
-    "walon", "wale", "wala", "wali",
+    "walon", "wale", "wala", "wali", "needing",
     ...EXCLUSION_MARKERS]);
   const leftover = tokens.filter((t) => t.length >= 3
     && !AGGREGATE_VOCAB.has(t) && !ASK_STOPWORDS.has(t)
@@ -2411,6 +2411,98 @@ function exclusionSideTokens(tokens, cleanQ) {
   return /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)
     ? tokens.slice(0, markerAt)
     : tokens.slice(markerAt + 1);
+}
+function exclusionOutsideTokens(tokens, cleanQ) {
+  const markerAt = tokens.findIndex((t, i) =>
+    EXCLUSION_MARKERS.includes(t)
+    || (t === "other" && tokens[i + 1] === "than"));
+  if (markerAt < 0) return tokens;
+  return /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)
+    ? tokens.slice(markerAt + 1)
+    : tokens.slice(0, markerAt);
+}
+
+// State-group exclusion: the state word sits on the exclusion side
+// of the marker ("clients except those that are stale", "clients in
+// Metro Vancouver except incomplete ones", "Lucia's clients except
+// stale ones", Hinglish "stale walon ke alawa"), so that state group
+// is what leaves the list. Before this the state read as a qualifier
+// on the remaining list (or fell into token noise), so "except stale"
+// listed stale clients. A negated state flips ("except those that
+// are not stale" leaves out the fresh group). "Needing verification"
+// is the verification queue (status not fresh); "unverified" stays
+// the never-verified group (no verified date), as elsewhere.
+const STATE_GROUP_PHRASE = {
+  stale: "stale ones",
+  fresh: "fresh ones",
+  "missing-info": "incomplete ones",
+  complete: "complete ones",
+  unverified: "unverified ones",
+  "needs-verification": "ones needing verification"
+};
+function detectStateGroup(sideTokens) {
+  const has = (...words) => words.some((w) => sideTokens.includes(w));
+  let state = null;
+  if (has("verification") && has("needing", "need", "needs")) state = "needs-verification";
+  else if (has("unverified")) state = "unverified";
+  else if (has("incomplete", "missing")) state = "missing-info";
+  else if (has("complete")) state = "complete";
+  else if (has("stale")) state = "stale";
+  else if (has("fresh")) state = "fresh";
+  if (!state) return null;
+  if (has("not", "no")) {
+    const flip = { stale: "fresh", fresh: "stale",
+      "missing-info": "complete", complete: "missing-info" };
+    if (flip[state]) state = flip[state];
+  }
+  return { state, phrase: STATE_GROUP_PHRASE[state] };
+}
+function clientInStateGroup(state, ev) {
+  if (!ev) return false;
+  if (state === "stale") return ev.status === "stale";
+  if (state === "fresh") return ev.status === "fresh";
+  if (state === "unverified") return ev.ageDays === null;
+  if (state === "needs-verification") return ev.status !== "fresh";
+  const missing = hasMissingInfoReasons(ev.reasons);
+  return state === "complete" ? !missing : missing;
+}
+// Qualifier state from the tokens OUTSIDE the exclusion side, so a
+// state word naming the excluded group never also filters what
+// remains. Complete / needs-verification join the older states.
+function qualifierState(tokens) {
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  if (has("verification") && has("needing", "need", "needs")) return "needs-verification";
+  return has("stale") ? "stale"
+    : has("fresh") ? "fresh"
+    : has("missing", "incomplete") ? "missing-info"
+    : has("complete") ? "complete"
+    : has("unverified") ? "unverified"
+    : null;
+}
+// Hinglish puts base, qualifier, and excluded group all before the
+// marker ("Metro Vancouver ke clients stale walon ke alawa"): the
+// excluded state sits right before the marker, a qualifier earlier
+// ("stale clients ... CL-001 ke alawa"). English puts the excluded
+// group after the marker, so the whole side is the group.
+function detectStateGroupFor(sideTokens, cleanQ) {
+  return /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)
+    ? detectStateGroup(sideTokens.slice(-4))
+    : detectStateGroup(sideTokens);
+}
+function qualifierTokensFor(tokens, cleanQ) {
+  if (!hasExclusionIntent(tokens)) return tokens;
+  if (/\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)) {
+    return [
+      ...exclusionSideTokens(tokens, cleanQ).slice(0, -4),
+      ...exclusionOutsideTokens(tokens, cleanQ)
+    ];
+  }
+  return exclusionOutsideTokens(tokens, cleanQ);
+}
+function stateGroupLabel(state) {
+  return state === "missing-info" ? "missing info"
+    : state === "needs-verification" ? "needing verification"
+    : state;
 }
 
 // A person named as the exclusion object ("list all clients except
@@ -2567,14 +2659,17 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   let excluded = [];
   let unknownIds = [];
   let notHeld = [];
+  let stateExcluded = [];
+  const stateGroup = exclusion ? detectStateGroupFor(side, cleanQ) : null;
   const managedBefore = managed;
   const techLeadBefore = techLead;
   if (exclusion) {
     excluded = resolveExcludedClients(nodes, tokens, explicitIds);
     unknownIds = findUnknownExclusions(nodes, tokens, explicitIds, excluded);
     // "Except <target>" with no client named is target negation
-    // (handled above), not a failed client exclusion.
-    if (!excluded.length && !unknownIds.length && !negated) return null;
+    // (handled above), not a failed client exclusion. A state group
+    // on the exclusion side ("except stale ones") is the exclusion.
+    if (!excluded.length && !unknownIds.length && !negated && !stateGroup) return null;
     // An excluded client this person does not hold excludes nothing:
     // "Lucia's clients except CL-002" must not claim "4 other clients
     // besides CL-002" when CL-002 was never hers to leave out.
@@ -2586,30 +2681,27 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const excludedIds = new Set(excluded.map((c) => c.id));
     managed = managed.filter((c) => !excludedIds.has(c.id));
     techLead = techLead.filter((c) => !excludedIds.has(c.id));
+    if (stateGroup) {
+      const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+      const inGroup = (c) => clientInStateGroup(stateGroup.state, byId.get(c.id));
+      stateExcluded = [...managed, ...techLead].filter(inGroup);
+      managed = managed.filter((c) => !inGroup(c));
+      techLead = techLead.filter((c) => !inGroup(c));
+    }
   }
   const besidesFor = (before) => {
     const held = excluded.filter((c) => before.some((b) => b.id === c.id));
-    return held.length
+    const named = held.length
       ? ` besides ${held.map((c) => c.label).join(" and ")}`
       : "";
+    return stateGroup ? `${named} except ${stateGroup.phrase}` : named;
   };
-  const state = has("stale") ? "stale"
-    : has("fresh") ? "fresh"
-    : has("missing", "incomplete") ? "missing-info"
-    : has("unverified") ? "unverified"
-    : null;
-  const stateLabel = state === "missing-info" ? "missing info" : state;
+  const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
+  const stateLabel = stateGroupLabel(state);
   const inState = (clients) => {
     if (!state) return clients;
     const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
-    return clients.filter((c) => {
-      const ev = byId.get(c.id);
-      if (!ev) return false;
-      if (state === "stale") return ev.status === "stale";
-      if (state === "fresh") return ev.status === "fresh";
-      if (state === "unverified") return ev.ageDays === null;
-      return ev.reasons.some((r) => r.startsWith("missing_"));
-    });
+    return clients.filter((c) => clientInStateGroup(state, byId.get(c.id)));
   };
   const describe = (clients, verb, before) => {
     const besidesPart = besidesFor(before);
@@ -2637,7 +2729,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     if (managed.length) {
       parts.push(describe(managed, "manages", managedBefore));
       for (const c of inState(managed)) shownIds.add(String(c.label).split(" ")[0]);
-    } else if (wantsManaged || (matchedTargets.length && !anyShown)) {
+    } else if (wantsManaged || stateGroup || (matchedTargets.length && !anyShown)) {
       const besidesPart = besidesFor(managedBefore);
       parts.push(besidesPart
         ? `${label} manages no other clients${targetPart}${besidesPart}: none.`
@@ -2648,7 +2740,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     if (techLead.length) {
       parts.push(describe(techLead, "is tech lead for", techLeadBefore));
       for (const c of inState(techLead)) shownIds.add(String(c.label).split(" ")[0]);
-    } else if (wantsTechLead || (matchedTargets.length && !anyShown && !managedWanted)) {
+    } else if (wantsTechLead || stateGroup || (matchedTargets.length && !anyShown && !managedWanted)) {
       const besidesPart = besidesFor(techLeadBefore);
       parts.push(besidesPart
         ? `${label} is not tech lead for any other client${targetPart}${besidesPart}: none.`
@@ -2667,7 +2759,9 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // excludedIds is only what actually left the (target-scoped)
     // list; a named client outside it lands in notHeldIds /
     // notInTargetIds with the honest note above.
-    excludedIds: heldExcluded.map((c) => String(c.label).split(" ")[0]),
+    excludedIds: [...new Set([...heldExcluded, ...stateExcluded]
+      .map((c) => String(c.label).split(" ")[0]))].sort(),
+    excludedState: stateGroup ? stateGroup.state : null,
     unknownIds,
     notHeldIds: notHeld.map((c) => String(c.label).split(" ")[0]),
     targetIds: matchedTargets.map((t) => t.id),
@@ -2709,13 +2803,15 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   // role words alone do not block the group form "clients except
   // those managed by Lucia": there the person IS the exclusion, so
   // the complement is this path's answer, not her client list.
+  const stateGroup = detectStateGroupFor(side, cleanQ);
   if (has("location", "located", "stack", "stacks", "industry",
     "industries", "compliance", "standard", "standards", "share",
     "shared", "sharing", "same", "connected", "connection",
     "connections", "provider", "served", "most", "fewest", "biggest",
     "smallest", "total", "average", "median", "questions", "question",
-    "verification", "attention", "oldest", "newest", "changed",
+    "attention", "oldest", "newest", "changed",
     "changelog")) return null;
+  if (has("verification") && stateGroup?.state !== "needs-verification") return null;
   if (!excludedPerson && has("manager", "managers", "manages", "managed",
     "tech", "lead", "leads")) return null;
   const personNamed = nodes
@@ -2735,28 +2831,22 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   if (excludedPerson) {
     for (const c of excludedPerson.clients) excludedById.set(c.id, c);
   }
+  const stateExcluded = stateGroup
+    ? clients.filter((c) => clientInStateGroup(stateGroup.state,
+      evaluatedRecords.find((r) => r.clientId === c.id)))
+    : [];
+  for (const c of stateExcluded) excludedById.set(c.id, c);
   const excluded = [...excludedById.values()]
     .sort((a, b) => a.label.localeCompare(b.label));
-  if (!excluded.length && !unknownIds.length) return null;
+  if (!excluded.length && !unknownIds.length && !stateGroup) return null;
   const excludedIds = new Set(excluded.map((c) => c.id));
   const remaining = clients.filter((c) => !excludedIds.has(c.id));
-  const state = has("stale") ? "stale"
-    : has("fresh") ? "fresh"
-    : has("missing", "incomplete") ? "missing-info"
-    : has("unverified") ? "unverified"
-    : null;
-  const stateLabel = state === "missing-info" ? "missing info" : state;
+  const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
+  const stateLabel = stateGroupLabel(state);
   const inState = (list) => {
     if (!state) return list;
     const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
-    return list.filter((c) => {
-      const ev = byId.get(c.id);
-      if (!ev) return false;
-      if (state === "stale") return ev.status === "stale";
-      if (state === "fresh") return ev.status === "fresh";
-      if (state === "unverified") return ev.ageDays === null;
-      return ev.reasons.some((r) => r.startsWith("missing_"));
-    });
+    return list.filter((c) => clientInStateGroup(state, byId.get(c.id)));
   };
   const parts = [];
   if (unknownIds.length) {
@@ -2766,7 +2856,26 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
     ? ` besides ${excluded.map((c) => c.label).join(" and ")}`
     : "";
   let listed;
-  if (excludedPerson) {
+  if (stateGroup) {
+    listed = inState(remaining);
+    const extraExcluded = excluded.filter((c) =>
+      !stateExcluded.some((x) => x.id === c.id));
+    const extraPart = extraExcluded.length
+      ? ` besides ${extraExcluded.map((c) => c.label).join(" and ")}`
+      : "";
+    const qualifierPart = state
+      ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients`
+      : "Clients";
+    const groupLabel = stateGroupLabel(stateGroup.state);
+    const countSentence = stateExcluded.length === clients.length
+      ? ` All ${clients.length} clients are ${groupLabel}.`
+      : stateExcluded.length === 0
+        ? ` No clients are ${groupLabel}, so nothing was excluded for that group.`
+        : ` ${stateExcluded.length} of ${clients.length} clients are ${groupLabel}.`;
+    parts.push(listed.length
+      ? `${qualifierPart} except ${stateGroup.phrase} (${listed.length} of ${clients.length})${extraPart}: ${listed.map((c) => c.label).join("; ")}.${countSentence}`
+      : `${qualifierPart} except ${stateGroup.phrase} (${listed.length} of ${clients.length})${extraPart}: none.${countSentence}`);
+  } else if (excludedPerson) {
     // Person complement reads as its own subject ("Clients not
     // managed by Lucia Fernandez (6 of 10): ..."), not as a besides
     // list of her four clients.
@@ -2805,6 +2914,7 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   }
   return {
     excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
+    excludedState: stateGroup ? stateGroup.state : null,
     excludedPersonId: excludedPerson ? excludedPerson.id : null,
     unknownIds,
     clientIds: listed.map((c) => String(c.label).split(" ")[0]),
@@ -2835,10 +2945,17 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
   if (!has("clients", "client", "records", "record")) return null;
-  // Ranking / queue / changelog asks keep their own paths.
-  if (has("verification", "verify", "questions", "question", "attention",
+  const sideTokens = hasExclusionIntent(tokens)
+    ? exclusionSideTokens(tokens, cleanQ) : [];
+  const stateGroup = sideTokens.length ? detectStateGroupFor(sideTokens, cleanQ) : null;
+  // Ranking / queue / changelog asks keep their own paths. A
+  // verification group on the exclusion side ("except those needing
+  // verification") is this path's subtraction, not the queue ask.
+  if (has("questions", "question", "attention",
     "oldest", "newest", "most", "fewest", "least", "biggest", "largest",
     "smallest", "total", "average", "median", "changed", "changelog")) return null;
+  if (has("verification", "verify")
+    && stateGroup?.state !== "needs-verification") return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
@@ -2868,11 +2985,46 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     }
   }
   const clientExclusion = excluded.length > 0 || unknownIds.length > 0;
+  // Two-target exclusion scope (English marker form): a target named
+  // outside the marker is the base set, a target named on the
+  // exclusion side leaves that set ("clients running ARCH-02 except
+  // those in Seattle" = ARCH-02 clients minus Seattle, CL-002 +
+  // CL-006). Before this both targets ANDed and the whole AND
+  // negated, listing 9 clients -- exactly the group asked to leave
+  // out, plus everyone else. Hinglish alawa form keeps the old
+  // reading (base and excluded both sit before the marker).
+  const englishMarker = hasExclusionIntent(tokens)
+    && !/\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ);
+  const outsideTokens = englishMarker
+    ? exclusionOutsideTokens(tokens, cleanQ) : tokens;
+  const targetTokensOf = (t) => t.label.toLowerCase()
+    .split(/[^a-z0-9-]+/).filter(Boolean)
+    .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x]))
+    .filter((x) => x.length >= 3
+      && !["decision", "record", "standard", "privacy", "law", "card",
+        "payments", "security", "requirements", "and", "wa", "ab", "or",
+        "bc"].includes(x));
+  const baseTargets = englishMarker
+    ? matchedTargets.filter((t) =>
+      targetTokensOf(t).some((x) => outsideTokens.includes(x)))
+    : matchedTargets;
+  const excludedTargets = englishMarker
+    ? matchedTargets.filter((t) =>
+      targetTokensOf(t).some((x) => sideTokens.includes(x)))
+    : [];
+  const scopedGroup = baseTargets.length > 0 && excludedTargets.length > 0;
+  if (scopedGroup) {
+    clientIds = allClientIds.filter((clientId) =>
+      baseTargets.every((t) =>
+        clientEdges.some((e) => e.source === clientId && e.target === t.id)));
+  }
   // An exclusion marker with no client/person/unknown resolved names
   // the target group itself ("except those in Seattle", "other than
   // those running ARCH-02", Hinglish "Seattle walon ke alawa"), so
   // the answer is the complement, whichever marker word was used.
-  const negated = !clientExclusion
+  // A state group on the side ("in Seattle except stale ones")
+  // subtracts inside the base set instead of negating it.
+  const negated = !clientExclusion && !scopedGroup && !stateGroup
     && (has("not", "no", "without", "outside") || hasExclusionIntent(tokens));
   if (negated) clientIds = allClientIds.filter((id) => !clientIds.includes(id));
   const targetCount = clientIds.length;
@@ -2883,27 +3035,36 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const excludedIdSet = new Set(excluded.map((c) => c.id));
     clientIds = clientIds.filter((id) => !excludedIdSet.has(id));
   }
-  const state = has("stale") ? "stale"
-    : has("fresh") ? "fresh"
-    : has("missing", "incomplete") ? "missing-info"
-    : has("unverified") ? "unverified"
-    : null;
+  // Group subtractions name the group in prose, never its client
+  // IDs (the complement convention): the removed IDs ride in the
+  // structured excludedIds only.
+  const groupExcludedIds = [];
+  if (scopedGroup) {
+    const removed = clientIds.filter((clientId) =>
+      excludedTargets.every((t) =>
+        clientEdges.some((e) => e.source === clientId && e.target === t.id)));
+    groupExcludedIds.push(...removed);
+    clientIds = clientIds.filter((id) => !removed.includes(id));
+  }
+  if (stateGroup) {
+    const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+    const removed = clientIds.filter((id) =>
+      clientInStateGroup(stateGroup.state, byId.get(id)));
+    groupExcludedIds.push(...removed);
+    clientIds = clientIds.filter((id) => !removed.includes(id));
+  }
+  const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
   const totalForTargets = clientIds.length;
   if (state) {
     const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
-    clientIds = clientIds.filter((id) => {
-      const ev = byId.get(id);
-      if (!ev) return false;
-      if (state === "stale") return ev.status === "stale";
-      if (state === "fresh") return ev.status === "fresh";
-      if (state === "unverified") return ev.ageDays === null;
-      return ev.reasons.some((r) => r.startsWith("missing_"));
-    });
+    clientIds = clientIds.filter((id) =>
+      clientInStateGroup(state, byId.get(id)));
   }
   const labels = clientIds
     .map((id) => labelById.get(id) || id)
     .sort();
-  const targetPhrase = matchedTargets
+  const phraseTargets = scopedGroup ? baseTargets : matchedTargets;
+  const targetPhrase = phraseTargets
     .map((t) => `${REL_PHRASE[t.type]} ${t.label}`)
     .join(" and ");
   const besidesPart = excludedPerson && heldExcluded.length
@@ -2911,8 +3072,16 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     : heldExcluded.length
       ? ` besides ${heldExcluded.map((c) => c.label).join(" and ")}`
       : "";
-  const subject = `${state ? `${state[0].toUpperCase()}${state.slice(1)} clients` : "Clients"} ${negated ? "not " : ""}${targetPhrase}${besidesPart}`;
-  const countPart = state || heldExcluded.length
+  const exceptPart = [
+    scopedGroup
+      ? `except those ${excludedTargets
+        .map((t) => `${REL_PHRASE[t.type]} ${t.label}`).join(" and ")}`
+      : "",
+    stateGroup ? `except ${stateGroup.phrase}` : ""
+  ].filter(Boolean).join(" ");
+  const stateLabel = stateGroupLabel(state);
+  const subject = `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${negated ? "not " : ""}${targetPhrase}${besidesPart}${exceptPart ? ` ${exceptPart}` : ""}`;
+  const countPart = state || heldExcluded.length || exceptPart
     ? `${labels.length} of ${state ? totalForTargets : targetCount}`
     : `${labels.length}`;
   const notes = [];
@@ -2922,6 +3091,9 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (notInTarget.length) {
     notes.push(`${notInTarget.map((c) => c.label).join(" and ")} ${notInTarget.length === 1 ? "is" : "are"} not among the clients ${targetPhrase}${heldExcluded.length ? "" : ", so nothing was excluded"}.`);
   }
+  if (exceptPart && !groupExcludedIds.length) {
+    notes.push(`No clients ${targetPhrase} are in that excluded group, so nothing was excluded for it.`);
+  }
   const listPart = labels.length
     ? `${subject} (${countPart}): ${labels.join("; ")}.`
     : `${subject} (${countPart}): none.`;
@@ -2929,7 +3101,12 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     targetIds: matchedTargets.map((t) => t.id),
     types: [...new Set(matchedTargets.map((t) => t.type))],
     clientIds: labels.map((l) => l.split(" ")[0]),
-    excludedIds: heldExcluded.map((c) => String(c.label).split(" ")[0]),
+    excludedIds: [...new Set([
+      ...heldExcluded.map((c) => String(c.label).split(" ")[0]),
+      ...groupExcludedIds.map((id) => String(labelById.get(id) || id).split(" ")[0])
+    ])].sort(),
+    excludedState: stateGroup ? stateGroup.state : null,
+    excludedTargetIds: scopedGroup ? excludedTargets.map((t) => t.id) : [],
     excludedPersonId: excludedPerson ? excludedPerson.id : null,
     unknownIds,
     notInTargetIds: notInTarget.map((c) => String(c.label).split(" ")[0]),
@@ -3078,20 +3255,12 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
       .filter((c) => !anchors.some((a) => a.id === c.id));
     unknownIds = findUnknownExclusions(nodes, side, excludedSideIds, excluded);
   }
-  const state = has("stale") ? "stale"
-    : has("fresh") ? "fresh"
-    : has("missing", "incomplete") ? "missing-info"
-    : has("unverified") ? "unverified"
-    : null;
-  const stateLabel = state === "missing-info" ? "missing info" : state;
+  const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
+  const stateLabel = stateGroupLabel(state);
   const inState = (clientId) => {
     if (!state) return true;
     const ev = evaluatedRecords.find((r) => r.clientId === clientId);
-    if (!ev) return false;
-    if (state === "stale") return ev.status === "stale";
-    if (state === "fresh") return ev.status === "fresh";
-    if (state === "unverified") return ev.ageDays === null;
-    return ev.reasons.some((r) => r.startsWith("missing_"));
+    return clientInStateGroup(state, ev);
   };
   const targetIds = [];
   const siblingIds = new Set();
