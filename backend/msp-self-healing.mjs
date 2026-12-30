@@ -1394,7 +1394,7 @@ const MAX_SEARCH_Q_LEN = 200;
 const ASK_STOPWORDS = new Set([
   "who", "what", "where", "when", "why", "how", "is", "are", "the", "a",
   "an", "of", "for", "to", "in", "on", "at", "me", "tell", "about",
-  "show", "find", "does", "do", "did"
+  "show", "find", "does", "do", "did", "their", "by"
 ]);
 
 function buildGraphContextIndex(graph) {
@@ -1612,7 +1612,7 @@ const AGGREGATE_VOCAB = new Set([
   "relationships", "relationship", "we", "support", "supported", "supports",
   "with", "share", "shared", "sharing", "same", "age", "aged", "days",
   "day", "grouped", "group", "groups", "together",
-  "percentage", "percent", "proportion"
+  "percentage", "percent", "proportion", "manage", "remaining", "tech-led"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1626,8 +1626,9 @@ const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns",
 const HINGLISH_TOKENS = new Map([
   ["kitne", "many"], ["kitna", "many"], ["kitni", "many"],
   ["sab", "all"], ["saare", "all"], ["sabhi", "all"],
+  ["saari", "all"], ["saara", "all"],
   ["dikhao", "list"], ["dikha", "list"], ["batao", "give"], ["bata", "give"],
-  ["kaun", "which"], ["kis", "which"], ["kiske", "which"],
+  ["kaun", "which"], ["kis", "which"], ["kiske", "which"], ["kin", "which"],
   ["kya", "what"], ["kab", "when"], ["kahan", "where"],
   ["kyun", "why"], ["kaise", "how"],
   ["sabse", "most"], ["zyada", "most"], ["jyada", "most"], ["kam", "fewest"],
@@ -1638,11 +1639,17 @@ const HINGLISH_TOKENS = new Map([
   ["zaroori", "urgent"], ["jaroori", "urgent"],
   ["jaankari", "information"], ["jankari", "information"],
   ["adhura", "incomplete"], ["adhure", "incomplete"],
+  ["adhoori", "incomplete"], ["adhoora", "incomplete"],
+  ["adhoore", "incomplete"],
   ["pura", "complete"], ["poora", "complete"],
   ["sawaal", "questions"], ["sawal", "questions"], ["khule", "open"],
   ["badlaav", "changes"], ["badlav", "changes"],
+  ["badla", "changed"], ["badle", "changed"], ["badli", "changed"],
+  ["badal", "changed"], ["baaki", "remaining"], ["baki", "remaining"],
   ["haal", "status"], ["agla", "next"], ["pehle", "first"],
   ["log", "people"], ["jagah", "places"], ["sheher", "locations"],
+  ["sheheron", "locations"], ["shehron", "locations"],
+  ["unke", "their"], ["unki", "their"], ["uske", "their"],
   ["juda", "connected"], ["jude", "connected"], ["sambandh", "connections"],
   ["bada", "biggest"], ["badi", "biggest"], ["chhota", "smallest"],
   ["chhoti", "smallest"], ["kul", "total"], ["ausat", "average"],
@@ -1709,7 +1716,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsClientList =
     meaningful.some((t) => ["list", "all", "summary"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
-    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale", "without", "tech", "lead", "complete", "incomplete", "unverified", "locations", "location", "industries", "industry", "stacks", "stack", "standards", "standard", "compliance", "users", "devices", "biggest", "largest", "smallest"].includes(t));
+    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale", "without", "tech", "lead", "complete", "incomplete", "information", "unverified", "locations", "location", "industries", "industry", "stacks", "stack", "standards", "standard", "compliance", "users", "devices", "biggest", "largest", "smallest"].includes(t));
   // "what changed recently?" / "show me the changelog" is about the
   // changelog, not the newest record.
   const wantsChanges = meaningful.some((t) => ["changed", "changes", "change", "update", "updates", "changelog"].includes(t));
@@ -1880,12 +1887,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "tech", "lead", "leads"].includes(t));
   // "which node / thing / person has the most connections?" ranks graph
   // nodes by degree (edges touching them); token search named people
-  // whose facts contain "connections" instead of the hub itself.
+  // whose facts contain "connections" instead of the hub itself. The
+  // bare form ("who has the most connections?", Hinglish "sabse zyada
+  // connections kis ke hain?") names no scope word either, so it ranks
+  // nodes too; a client/record word keeps the client ranking above.
   const wantsNodeConnectionRanking =
     meaningful.some((t) => CONNECTION_WORDS.includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "per", "each"].includes(t)) &&
-    meaningful.some((t) => ["node", "nodes", "thing", "things", "person",
-      "people"].includes(t)) &&
     !meaningful.some((t) => ["clients", "client", "records", "record",
       "manager", "managers", "manages", "managed", "tech", "lead",
       "leads"].includes(t));
@@ -2505,11 +2513,30 @@ function stateGroupLabel(state) {
     : state;
 }
 
+// Negation of a person ("clients not managed by Lucia", "clients
+// Lucia does not manage", "clients not tech-led by Yuki") asks for
+// the roster complement, the same set "clients except those managed
+// by Lucia" already answers. Without this the person path read only
+// the name + role words and listed that person's OWN clients, the
+// exact inversion. Adjacency matters: "Lucia's clients not in
+// Seattle" negates the place, not the person, and stays hers.
+function personNegationRole(tokens) {
+  const joined = ` ${tokens.join(" ")} `;
+  if (/\bnot (tech-led|tech lead)\b/.test(joined)
+    || /\bnot the tech lead\b/.test(joined)) return "tech-lead";
+  if (/\bnot (managed|manage|manages|manager)\b/.test(joined)
+    || /\bnot the manager\b/.test(joined)
+    || /\b(manage|manages|managed) no\b/.test(joined)) return "managed";
+  return null;
+}
+
 // A person named as the exclusion object ("list all clients except
 // Lucia", "clients in Seattle except Lucia") excludes that person's
 // clients: managed clients when they manage any, else the clients
-// they tech-lead. Returns null when no person is named on that side.
-function resolveExcludedPerson(nodes, edges, sideTokens) {
+// they tech-lead. A role hint from the question ("except those
+// tech-led by Yuki", "not managed by Lucia") wins over that default.
+// Returns null when no person is named on that side.
+function resolveExcludedPerson(nodes, edges, sideTokens, roleHint = null) {
   const people = nodes.filter((n) => n?.domain === "people");
   const namePartCount = new Map();
   for (const p of people) {
@@ -2530,11 +2557,12 @@ function resolveExcludedPerson(nodes, edges, sideTokens) {
     .sort((a, b) => a.label.localeCompare(b.label));
   const managed = clientsFor("MANAGED_BY");
   const techLead = clientsFor("TECH_LEAD");
+  const role = roleHint || (managed.length ? "managed" : "tech-lead");
   return {
     id: person.id,
     label: String(person.label || person.id),
-    role: managed.length ? "managed" : "tech-lead",
-    clients: managed.length ? managed : techLead
+    role,
+    clients: role === "managed" ? managed : techLead
   };
 }
 
@@ -2609,6 +2637,14 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const wantsManaged = has("manages", "manage", "managed", "manager");
   const wantsTechLead = has("tech", "lead", "leads", "tech-lead");
   if (!has("clients", "client") && !wantsManaged && !wantsTechLead) return null;
+  // Person negation and the Hinglish remaining form ("Lucia ke alawa
+  // baaki clients dikhao" = show the remaining clients besides
+  // Lucia) want the roster complement, not this person's list.
+  // Yield to the roster path below; a named excluded client ID
+  // ("Lucia ke clients CL-001 ke alawa baaki dikhao") stays here.
+  if (personNegationRole(tokens)) return null;
+  if (has("remaining") && !explicitIds.length
+    && /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)) return null;
   const exclusion = hasExclusionIntent(tokens);
   // An explicit client ID normally scopes the answer to that record;
   // only the exclusion form lets a person list carry IDs.
@@ -2808,22 +2844,40 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
   if (!has("clients", "client", "records", "record")) return null;
-  if (!hasExclusionIntent(tokens)) return null;
+  // Person negation ("clients not managed by Lucia") and the
+  // Hinglish remaining form ("Lucia ke alawa baaki clients") are the
+  // same roster complement as the exclusion-marker form, with the
+  // person named anywhere in the question instead of on one side.
+  const negationRole = personNegationRole(tokens);
+  const remainingForm = has("remaining") && !explicitIds.length
+    && /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ);
+  if (!hasExclusionIntent(tokens) && !negationRole && !remainingForm) return null;
   // A person named outside the exclusion ("Lucia's clients except
   // CL-001") belongs to the person path above; a person named AS the
   // exclusion ("list all clients except Lucia", Hinglish "sab clients
   // Lucia ke alawa dikhao") excludes that person's clients, the same
   // complement the place form already answered ("except Seattle").
   // Before this it fell into token noise and matched 5 records.
-  const side = exclusionSideTokens(tokens, cleanQ);
+  const side = hasExclusionIntent(tokens) && !negationRole
+    ? exclusionSideTokens(tokens, cleanQ)
+    : tokens;
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
-  const excludedPerson = resolveExcludedPerson(nodes, edges, side);
+  const roleHint = negationRole
+    || (has("tech", "lead", "leads", "tech-lead")
+      && !has("manages", "manage", "managed", "manager", "managers")
+      ? "tech-lead" : null);
+  const excludedPerson = resolveExcludedPerson(nodes, edges, side, roleHint);
   // Role / relation / ranking / queue asks keep their own paths
   // ("list clients without a manager" is the coverage answer). The
   // role words alone do not block the group form "clients except
   // those managed by Lucia": there the person IS the exclusion, so
   // the complement is this path's answer, not her client list.
-  const stateGroup = detectStateGroupFor(side, cleanQ);
+  // In the negation form a state word qualifies the complement
+  // ("stale clients not managed by Lucia"), it is not an excluded
+  // group, so no state group is read off the whole question.
+  const stateGroup = negationRole && !hasExclusionIntent(tokens)
+    ? null
+    : detectStateGroupFor(side, cleanQ);
   if (has("location", "located", "stack", "stacks", "industry",
     "industries", "compliance", "standard", "standards", "share",
     "shared", "sharing", "same", "connected", "connection",
@@ -3306,9 +3360,14 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
   // stale siblings were listed as the answer.
   const stateGroup = exclusion ? detectStateGroupFor(side, cleanQ) : null;
   const explicitId = anchorIds[0] || null;
+  // Hinglish "aur" is both "other" ("CL-001 ke manager ke aur
+  // clients") and plain "and" ("CL-001 ka manager aur tech lead kaun
+  // hai?"). Only the "aur clients / aur kaun se clients" adjacency is
+  // the sibling form; bare "aur" listed sharing clients for a direct
+  // manager+tech-lead question.
   const trigger = has("share", "shares", "sharing", "shared", "same", "else",
     "other", "others", "besides", "dusre", "doosre", "wahi")
-    || (explicitId && /\baur\b/i.test(cleanQ));
+    || (explicitId && /\baur (clients?|kaun)\b/i.test(cleanQ));
   if (!trigger) return null;
   const intents = [
     { type: "MANAGED_BY", noun: "a manager", when: has("manages", "manage", "managed", "manager") },

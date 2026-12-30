@@ -2352,3 +2352,99 @@ test('12) ask sibling-state, Hinglish two-target, and person-complement exclusio
     'clients in Seattle except those managed by Lucia');
   assert.deepEqual(seattleMinusLucia.targetFilter.excludedIds, ['CL-001']);
 });
+
+test('13) ask person negation, Hinglish remaining, and bare ranking forms answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-negation-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Person negation is the roster complement, never the person's own
+  // list: Lucia manages CL-001/CL-003/CL-005/CL-006, so "not managed
+  // by Lucia" is the other six. The Hinglish remaining form ("Lucia
+  // ke alawa baaki clients") is the same set.
+  const nonLuciaIds = ['CL-002', 'CL-004', 'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+  for (const q of ['clients not managed by Lucia',
+    'which clients are not managed by Lucia?',
+    'clients Lucia does not manage',
+    'Lucia ke alawa baaki clients dikhao']) {
+    const r = ask(q);
+    assert.equal(r.ok, true, q);
+    assert.equal(r.personClients, null, q);
+    assert.deepEqual(r.rosterExclusion.clientIds, nonLuciaIds, q);
+    assert.deepEqual(r.rosterExclusion.excludedIds,
+      ['CL-001', 'CL-003', 'CL-005', 'CL-006'], q);
+    assert.equal(r.rosterExclusion.excludedPersonId,
+      'person-lucia-fernandez', q);
+    assert.match(r.answer,
+      /^Clients not managed by Lucia Fernandez \(6 of 10\):/, q);
+    assert.doesNotMatch(r.answer, /CL-001|CL-003|CL-005|CL-006/, q);
+  }
+
+  // Tech-lead negation ranks by TECH_LEAD edges, not MANAGED_BY.
+  for (const q of ['clients not tech-led by Yuki',
+    'which clients is Yuki not tech lead for?']) {
+    const r = ask(q);
+    assert.deepEqual(r.rosterExclusion.clientIds,
+      ['CL-003', 'CL-004', 'CL-005', 'CL-007', 'CL-009', 'CL-010'], q);
+    assert.match(r.answer,
+      /^Clients not tech-led by Yuki Tanabe \(6 of 10\):/, q);
+    assert.doesNotMatch(r.answer, /nothing was excluded/i, q);
+  }
+
+  // Guards: place negation stays inside the person's list, a named
+  // excluded ID stays on the person path, plain person list intact.
+  const notSeattle = ask("Lucia's clients not in Seattle");
+  assert.deepEqual(notSeattle.personClients.clientIds,
+    ['CL-003', 'CL-005', 'CL-006']);
+  assert.equal(notSeattle.personClients.targetNegated, true);
+  const baakiNamed = ask('Lucia ke clients CL-001 ke alawa baaki dikhao');
+  assert.deepEqual(baakiNamed.personClients.clientIds,
+    ['CL-003', 'CL-005', 'CL-006']);
+  const plain = ask('Lucia ke clients dikhao');
+  assert.deepEqual(plain.personClients.clientIds,
+    ['CL-001', 'CL-003', 'CL-005', 'CL-006']);
+
+  // Hinglish "aur" as plain "and" is a direct relation answer, not
+  // the sibling set; "ke aur clients" stays sibling.
+  const direct = ask('CL-001 ka manager aur tech lead kaun hai?');
+  assert.equal(direct.siblingClients, null);
+  assert.match(direct.answer,
+    /CL-001 · Rossi Fabrication is managed by Lucia Fernandez\. CL-001 · Rossi Fabrication tech lead is Yuki Tanabe\./);
+  const siblings = ask('CL-001 ke manager ke aur clients kaun se hain?');
+  assert.deepEqual(siblings.siblingClients.clientIds,
+    ['CL-003', 'CL-005', 'CL-006']);
+
+  // Hinglish aggregate forms that fell into token noise / no-match:
+  // saari cities, haal mein kya badla, kin clients ki jaankari
+  // adhoori, sheheron ki list, managers with their counts.
+  const cities = ask('Saari cities list karo');
+  assert.match(cities.answer, /Locations \(5\): Metro Vancouver, BC 4/);
+  assert.doesNotMatch(cities.answer, /No synthetic MSP records matched/);
+  const sheheron = ask('Sheheron ki list dikhao');
+  assert.match(sheheron.answer, /Locations \(5\):/);
+  const badla = ask('Haal mein kya badla?');
+  assert.match(badla.answer, /No changes recorded yet/);
+  const adhoori = ask('Kin clients ki jaankari adhoori hai?');
+  assert.match(adhoori.answer, /Incomplete records \(7, oldest first\):/);
+  assert.doesNotMatch(adhoori.answer, /Chris Petrakis/);
+  const counts = ask('List all managers with their client counts');
+  assert.match(counts.answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  const countsHinglish = ask('Managers aur unke client counts dikhao');
+  assert.match(countsHinglish.answer, /Most clients: tie between/);
+
+  // Bare most-connections ranks graph nodes by degree (the hub),
+  // English and Hinglish; a client word keeps the client ranking.
+  for (const q of ['Who has the most connections?',
+    'Sabse zyada connections kis ke hain?']) {
+    const r = ask(q);
+    assert.match(r.answer,
+      /Most connections: Aldercrest Technology Group \(27\)\./, q);
+    assert.doesNotMatch(r.answer, /Matched \d+ synthetic MSP record/, q);
+  }
+  const clientConns = ask('Which client has the most connections?');
+  assert.match(clientConns.answer,
+    /Most connections: tie between CL-004 · Birchfieldline Hotel and CL-006 · Westbrook Wellness Clinic/);
+});
