@@ -143,6 +143,7 @@ function expandQueryVariants(q, groups) {
 
     // The local synthetic MSP backend: read-only GETs of /api/msp/*.
     if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && /^\/api\/msp\/(summary|graph|ask|health|records|questions|changelog|export)/.test(u.pathname)) return;
+    if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && u.pathname === '/api/doc/graph') return;
     // Dump ingest: one POST of the note text to the local synthetic backend. Nothing leaves this machine.
     if (u.origin === new URL(CONFIG.mspBase).origin && m === 'POST' && u.pathname === '/api/msp/dump') return;
     throw new Error('Blocked by privacy rule: ' + m + ' ' + u.origin + u.pathname);
@@ -1076,6 +1077,37 @@ function expandQueryVariants(q, groups) {
   }
 
   // ---- Load + sanitize graph.json -------------------------------------------
+  // One world: the documentation brain (clients, their M365/Entra/domain groups, end nodes) joins the main graph.
+  // Core intelligence sits in the middle; every client, original or documented, hangs off it. Synthetic data only.
+  const DOC_KINDS = [['documents', '#ff7ac6'], ['configurations', '#ffb547'], ['passwords', '#9aa7b8'], ['security', '#ff8a7a'], ['microsoft-365', '#6aa8ff'], ['mfa', '#b78cff'], ['operations', '#7ad59c'], ['client-docs', '#3fe0cf']];
+  let docWorldSig = '';
+  function mergeDocWorld(base, doc) {
+    const baseNodes = (base.nodes || []).filter((n) => !n.docWorld && n.id !== 'core');
+    const baseEdges = (base.edges || []).filter((e) => !(e.docWorld));
+    const nodes = baseNodes.slice(); const edges = baseEdges.slice();
+    nodes.push({ id: 'core', name: 'Core intelligence', label: 'Core intelligence: soul + memory', domain: 'core', kind: 'core', size: 24, gravity: 1, factCount: 0, docWorld: true });
+    for (const n of baseNodes) if (n.isClientRecord) edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 1, docWorld: true });
+    for (const n of (doc && doc.nodes) || []) {
+      const isOrg = n.kind === 'organization'; const hub = n.kind === 'domain-hub';
+      nodes.push({ id: n.id, name: n.name || n.label || n.id, label: n.label || n.name || n.id, domain: isOrg ? 'client-docs' : (n.domain || 'documents'), kind: n.kind, size: isOrg ? 12 : hub ? 6 : 3.5, gravity: isOrg ? 0.8 : 0.4, factCount: 0, status: n.status, orgId: n.orgId || (isOrg ? n.id : null), docWorld: true });
+      if (isOrg) edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 1, docWorld: true });
+    }
+    for (const e of (doc && doc.edges) || []) edges.push({ source: e.source, target: e.target, relation: e.relation, type: e.relation || 'PART_OF', weight: 1, docWorld: true });
+    return Object.assign({}, base, { nodes, edges });
+  }
+  async function loadDocWorld(live) {
+    try {
+      const r = await guardedFetch(CONFIG.mspBase + '/api/doc/graph', { cache: 'no-store' }); if (!r.ok) return false;
+      const doc = await r.json();
+      const sig = JSON.stringify([doc.counts, (doc.nodes || []).map((n) => n.id + (n.status || '')), (doc.edges || []).length]);
+      if (sig === docWorldSig) return false;
+      docWorldSig = sig; graphData = mergeDocWorld(graphData, doc);
+      if (Array.isArray(kindSlots)) for (const [k, hex] of DOC_KINDS) if (!kindSlots.some((x) => x.kind === k)) { kindSlots.push({ kind: k, hex }); if (kindHex) kindHex.set(k, hex); }
+      return true;
+    } catch { return false; }
+  }
+  setInterval(async () => { if (graphData && await loadDocWorld(true)) { await rebuildGraphView(); try { if (window.BrainUniverse && BrainUniverse.syncDone) BrainUniverse.syncDone(1, []); } catch { /* scene not ready */ } } }, 8000);
+
   async function loadGraph() {
     const status = $('#graph-status');
     status.textContent = 'Loading graph…';
@@ -1097,6 +1129,7 @@ function expandQueryVariants(q, groups) {
       if (data !== body) hashText = JSON.stringify(data, null, 2) + '\n';
       graphData = data; // decrypted graph stays in memory only
       await loadKindRegistry(); // before first paint: both renderers colour from it
+      await loadDocWorld(false);
       $('#open-kb').hidden = true; // no Knowledge Base in synthetic mode (its file is never loaded)
       await renderView();
       kickWindowSession();

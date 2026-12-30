@@ -183,5 +183,6 @@
 
   document.getElementById('dx-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go({ tab: b.dataset.tab, orgId: null, docId: null, pwId: null, cfgId: null }); });
   document.getElementById('dx-reload').addEventListener('click', () => go({}));
+  { const m = /org=([^&]+)/.exec(location.hash || ''); if (m) view = { ...view, tab: 'orgs', orgId: decodeURIComponent(m[1]) }; }
   render();
 })();

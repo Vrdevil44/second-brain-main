@@ -152,6 +152,11 @@ function matchScore(text, query) {
     'STANDARD_OF': '#a29bfe',
     'GOVERNED_BY': '#2ed573',
     'PART_OF': '#c56cf0',
+    'REMEMBERS': '#d9b8ff',
+    'HAS_DOMAIN': '#6aa8ff',
+    'CONTAINS_DOC': '#ff7ac6',
+    'HAS_CONFIGURATION': '#ffb547',
+    'HAS_VAULT_POINTER': '#9aa7b8',
     'DOMAIN': '#eaf6ff', // visual scaffolding: core -> hub -> facts (his call 2026-10-17)
   };
   const TYPES = Object.keys(TYPE_COLORS);
@@ -1113,6 +1118,9 @@ function matchScore(text, query) {
     if (node.status) chips.append(chip(node.status));
     if (node.date) chips.append(chip(node.date));
     S.panel.append(chips);
+    if (node.docWorld && node.id !== 'core' && node.orgId) {
+      const open = h('a', 'u-chip'); open.href = 'docs.html#org=' + encodeURIComponent(node.orgId); open.textContent = 'Open in Documentation'; S.panel.append(open);
+    }
 
     // THE core: tapping the center lists every confirmed fact it holds.
     // One core, one list — the self, readable.
