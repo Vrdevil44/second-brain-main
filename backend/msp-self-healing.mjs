@@ -1599,7 +1599,9 @@ const AGGREGATE_VOCAB = new Set([
   "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
   "great", "nice", "cool", "types", "type", "kinds", "kind",
   "has", "graph", "overview", "summary", "status", "old", "data",
-  "last", "updated", "was", "this", "freshness"
+  "last", "updated", "was", "this", "freshness", "not", "without",
+  "any", "anything", "every", "have", "complete", "incomplete",
+  "tech", "lead", "leads"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1639,7 +1641,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsClientList =
     meaningful.some((t) => ["list", "all"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
-    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale"].includes(t));
+    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale", "without", "tech", "lead", "complete", "incomplete", "unverified"].includes(t));
   // "what changed recently?" / "show me the changelog" is about the
   // changelog, not the newest record.
   const wantsChanges = meaningful.some((t) => ["changed", "changes", "change", "update", "updates", "changelog"].includes(t));
@@ -1675,7 +1677,6 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // itself; token search matched stale-noise records instead.
   const wantsMissingList =
     meaningful.includes("missing") &&
-    meaningful.some((t) => ["information", "info"].includes(t)) &&
     !meaningful.some((t) => ["questions", "question"].includes(t));
   const wantsNewest = !wantsChanges &&
     (meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently"));
@@ -1713,6 +1714,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     (meaningful.includes("old") && meaningful.includes("data")) ||
     (meaningful.includes("last") && meaningful.some((t) => ["updated", "update"].includes(t))) ||
     meaningful.includes("freshness");
+  // Negated / coverage asks ("which clients have no manager?", "do all
+  // clients have a manager?", "who is not a manager?") are about edge
+  // coverage, not token matches: token search named a random client or
+  // the whole systems node. Client coverage needs a have/has or a
+  // client word before the role word; "which manager has no clients"
+  // (role word first) and "who is not a manager" ask the inverse.
+  const negated = meaningful.some((t) => ["no", "not", "without"].includes(t));
+  const coverageAsk = negated || meaningful.includes("missing") ||
+    (meaningful.some((t) => ["all", "every"].includes(t)) && meaningful.includes("have"));
+  const roleCoverage = [
+    { type: "MANAGED_BY", noun: "manager", at: meaningful.findIndex((t) => ["manager", "managers"].includes(t)) },
+    { type: "TECH_LEAD", noun: "tech lead", at: meaningful.includes("tech") && meaningful.some((t) => ["lead", "leads"].includes(t)) ? meaningful.indexOf("tech") : -1 }
+  ].filter((r) => r.at >= 0 && coverageAsk);
+  const clientAt = meaningful.findIndex((t) => ["clients", "client", "records", "record"].includes(t));
+  const wantsClientCoverage = roleCoverage.filter((r) =>
+    meaningful.some((t) => ["have", "has"].includes(t)) && (clientAt === -1 || clientAt < r.at) ||
+    (clientAt >= 0 && clientAt < r.at));
+  const wantsPeopleWithoutClients = roleCoverage.length > 0 && wantsClientCoverage.length === 0;
+  // "which records are complete / incomplete?" wants records split by
+  // missing-info reasons; "which clients are unverified?" wants the
+  // never-verified queue. Token search matched fact words or nothing.
+  const wantsCompleteList = meaningful.some((t) => ["complete", "incomplete"].includes(t));
+  const wantsUnverifiedList = meaningful.includes("unverified");
   let relationTypes = null;
   if (wantsRelationTypes) {
     const byType = new Map();
@@ -1728,7 +1752,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       : "No relations in the graph yet.");
   }
   let managerRanking = null;
-  if (wantsManagerRanking || wantsManagerList) {
+  if (wantsManagerRanking || (wantsManagerList && !roleCoverage.length)) {
     const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
     const byManager = new Map();
     for (const e of edges) {
@@ -1740,7 +1764,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     managerRanking = [...byManager.entries()]
       .map(([manager, clients]) => ({ manager, count: clients.length, clients: clients.sort() }))
       .sort((a, b) => (b.count - a.count) || a.manager.localeCompare(b.manager));
-    if (managerRanking.length && wantsManagerList) {
+    if (managerRanking.length && wantsManagerList && !roleCoverage.length) {
       parts.push(`Managers (${managerRanking.length}): ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
     } else if (managerRanking.length) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
@@ -1756,7 +1780,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push("No MANAGED_BY relations in the graph, so no managers are recorded.");
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1766,15 +1790,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Dump saves a note locally; Sync re-reads the graph and freshness summary.");
     }
     if (wantsStatusList) {
+      // "not stale" means fresh and "not fresh" means stale.
+      const wantedStates = new Set();
       for (const state of ["fresh", "stale"]) {
         if (!meaningful.includes(state)) continue;
+        wantedStates.add(negated ? (state === "fresh" ? "stale" : "fresh") : state);
+      }
+      for (const state of wantedStates) {
         const inState = oldestFirst.filter((r) => r.status === state);
         parts.push(inState.length
           ? `${state[0].toUpperCase()}${state.slice(1)} records (${inState.length}, oldest first): ${inState.map(describe).join("; ")}.`
           : `No records are ${state}: ${state === "fresh" ? "every record is flagged stale or incomplete" : "every record is fresh"}.`);
       }
     }
-    if (wantsMissingList) {
+    if (wantsMissingList && !wantsClientCoverage.length) {
       const missing = oldestFirst.filter((r) => hasMissingInfoReasons(r.reasons));
       parts.push(missing.length
         ? `Missing information (${missing.length} records, oldest first): ${missing.map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
@@ -1818,6 +1847,43 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(flagged.length
         ? `Open questions (${flagged.length}, oldest first): ${flagged.slice(0, 10).map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
         : "No open questions: every record is fresh and complete.");
+    }
+    for (const role of wantsClientCoverage) {
+      const covered = new Set(edges.filter((e) => e?.type === role.type).map((e) => e.source));
+      const without = oldestFirst.filter((r) => !covered.has(r.clientId));
+      parts.push(without.length
+        ? `Clients without a ${role.noun} (${without.length} of ${oldestFirst.length}): ${without.map((r) => r.label).join("; ")}.`
+        : `Every client has a ${role.noun} (${oldestFirst.length} of ${oldestFirst.length}); no client is without a ${role.noun}.`);
+    }
+    if (wantsPeopleWithoutClients) {
+      for (const role of roleCoverage) {
+        const holders = new Set(edges.filter((e) => e?.type === role.type).map((e) => e.target));
+        const idle = nodes.filter((n) => n?.domain === "people" && !holders.has(n.id))
+          .map((n) => String(n.label || n.id));
+        parts.push(idle.length
+          ? `People who are not a ${role.noun} for any client (${idle.length}): ${idle.join(", ")}.`
+          : `Every person is a ${role.noun} for at least one client.`);
+      }
+    }
+    if (wantsCompleteList) {
+      const incomplete = oldestFirst.filter((r) => hasMissingInfoReasons(r.reasons));
+      const complete = oldestFirst.filter((r) => !hasMissingInfoReasons(r.reasons));
+      if (meaningful.includes("incomplete")) {
+        parts.push(incomplete.length
+          ? `Incomplete records (${incomplete.length}, oldest first): ${incomplete.map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
+          : "No incomplete records: every record is complete.");
+      }
+      if (meaningful.includes("complete")) {
+        parts.push(complete.length
+          ? `Complete records (${complete.length}, no missing information): ${complete.map((r) => r.label).join("; ")}.`
+          : "No complete records: every record is missing information.");
+      }
+    }
+    if (wantsUnverifiedList) {
+      const unverified = oldestFirst.filter((r) => r.ageDays === null);
+      parts.push(unverified.length
+        ? `Unverified records (${unverified.length}): ${unverified.map((r) => r.label).join("; ")}.`
+        : `No records are unverified: every record has a verified date (${oldestFirst.length} of ${oldestFirst.length}).`);
     }
   }
   return {

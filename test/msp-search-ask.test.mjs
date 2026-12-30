@@ -338,6 +338,44 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     assert.doesNotMatch(age.answer, /No synthetic MSP records matched|Matched \d+ synthetic/, q);
   }
 
+  // Negated / coverage asks answer from edge coverage, not token noise:
+  // every synthetic client has a manager and a tech lead.
+  for (const q of ['which clients have no manager?', 'who has no manager?',
+    'list clients without a manager', 'do all clients have managers?',
+    'does every client have a manager?', 'which clients are missing a manager?']) {
+    const cov = ask(q);
+    assert.equal(cov.aggregate.exclusive, true, q);
+    assert.match(cov.answer, /Every client has a manager \(10 of 10\); no client is without a manager\./, q);
+    assert.doesNotMatch(cov.answer, /Matched \d+ synthetic MSP record|Aldercrest Technology Group \(systems\)/, q);
+  }
+  assert.match(ask('which clients have no tech lead?').answer,
+    /Every client has a tech lead \(10 of 10\)/);
+  // Inverse asks name the people holding no such role.
+  for (const q of ['who is not a manager?', 'which manager has no clients?']) {
+    const inv = ask(q);
+    assert.equal(inv.aggregate.exclusive, true, q);
+    assert.match(inv.answer, /People who are not a manager for any client \(\d+\):/, q);
+    assert.doesNotMatch(inv.answer, /Matched \d+ synthetic MSP record/, q);
+  }
+
+  // Negated status, complete/incomplete, missing-alone and unverified
+  // asks list the records in that state itself, honest when empty.
+  const notStale = ask('which clients are not stale?');
+  assert.equal(notStale.aggregate.exclusive, true);
+  assert.match(notStale.answer, /No records are fresh: every record is flagged/);
+  assert.doesNotMatch(notStale.answer, /Stale records \(10/);
+  assert.match(ask('any fresh clients?').answer, /No records are fresh/);
+  assert.match(ask('every client stale?').answer, /Stale records \(10, oldest first\): CL-001/);
+  const complete = ask('which records are complete?');
+  assert.equal(complete.aggregate.exclusive, true);
+  assert.match(complete.answer, /Complete records \(3, no missing information\):/);
+  assert.doesNotMatch(complete.answer, /Matched \d+ synthetic MSP record/);
+  assert.match(ask('show incomplete records').answer, /Incomplete records \(7, oldest first\):/);
+  assert.match(ask('what is missing?').answer, /Missing information \(7 records, oldest first\):/);
+  const unverified = ask('which clients are unverified?');
+  assert.equal(unverified.aggregate.exclusive, true);
+  assert.match(unverified.answer, /No records are unverified: every record has a verified date \(10 of 10\)\./);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
