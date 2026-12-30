@@ -5195,3 +5195,64 @@ test('44) ask state-scoped group footprint (users/devices per group in a state) 
   assert.match(ask('which clients are missing information?').answer,
     /Missing information \(7 records, oldest first\):/);
 });
+
+test('45) ask state-scoped footprint share, ordinal and combined-state group forms answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-state-share-ordinal-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json: stale users total 565, by
+  // manager Tom Becker 187 (33.1%), Kevin Nakamura 164 (29.0%),
+  // Lucia Fernandez 128 (22.7%), Harpreet Gill 86 (15.2%).
+  // Before, the share form answered a shared-manager list and
+  // the named-person form only the count share of their list.
+  assert.match(ask('what share of stale users does each account manager hold?').answer,
+    /Share of users in stale clients by manager: Tom Becker 33\.1% \(187 of 565 users\); Kevin Nakamura 29\.0% \(164 of 565 users\); Lucia Fernandez 22\.7% \(128 of 565 users\); Harpreet Gill 15\.2% \(86 of 565 users\)\./);
+  assert.match(ask('what percentage of stale users sit with Tom Becker clients?').answer,
+    /Tom Becker manages 1 client, 1 stale: CL-007 · Ahmed Medical Clinic\. That is 33\.1% of all stale users \(187 of 565 stale users across 10 stale clients\)/);
+  assert.match(ask('stale users ka kitna percent Tom Becker ke clients ke paas hai?').answer,
+    /That is 33\.1% of all stale users \(187 of 565 stale users/);
+  // Missing-info devices total 467; Yuki Tanabe's missing-info
+  // clients hold 316 (67.7%).
+  assert.match(ask('what percentage of missing-info devices sit with Yuki Tanabe clients?').answer,
+    /Yuki Tanabe is tech lead for 4 clients, 3 missing info:.*That is 67\.7% of all missing info devices \(316 of 467 missing info devices across 7 missing info clients\)/);
+
+  // Ordinal rank in the state-scoped group sums. Before, a
+  // generic matched list answered ("by" is a stopword, so the
+  // ordinal alone must trigger the path).
+  assert.match(ask('which account manager is second by stale users?').answer,
+    /Second manager by users in stale clients: Kevin Nakamura \(164 users across 1 stale client, rank 2 of 4 managers\)\./);
+  assert.match(ask('stale users mein dusra manager kaun hai?').answer,
+    /Second manager by users in stale clients: Kevin Nakamura \(164 users/);
+  assert.match(ask('third city by missing-info users?').answer,
+    /Third city by users in missing info clients: Metro Vancouver, BC \(41 users across 2 missing info clients, rank 3 of 5 cities\)\./);
+
+  // Combined-state group footprint: stale AND missing-info
+  // users by manager Kevin Nakamura 164, Lucia Fernandez 88,
+  // Harpreet Gill 43, Tom Becker 0 (295 total); stale OR
+  // missing-info devices by stack led by ARCH-02 at 374.
+  // Before, the combined record list answered with no ranking.
+  assert.match(ask('total users of stale and missing-info clients per account manager?').answer,
+    /Most users in stale and missing info clients by manager: Kevin Nakamura \(164 users across 1 stale and missing info client\)\. Users in stale and missing info clients per manager: Kevin Nakamura 164 users .*; Lucia Fernandez 88 users \(3 stale and missing info clients:/);
+  assert.match(ask('which manager has the most users in clients that are both stale and missing information?').answer,
+    /Most users in stale and missing info clients by manager: Kevin Nakamura \(164 users/);
+  assert.match(ask('stale aur missing-info dono wale clients ke total users per manager?').answer,
+    /Most users in stale and missing info clients by manager: Kevin Nakamura \(164 users/);
+  assert.match(ask('total devices of stale or missing-info clients per stack?').answer,
+    /Most devices in stale or missing info clients by stack: Decision Record DR-ARCH-02: Appliance Continuity \(374 devices across 3 stale or missing info clients\)\./);
+
+  // Guards: count share, overall percentage, combined list,
+  // state total and bare group footprint unchanged.
+  assert.match(ask('what percentage of Lucia clients are stale?').answer,
+    /Lucia Fernandez manages 4 clients, 4 stale \(100% of 4\)/);
+  assert.match(ask('what percentage of clients are stale?').answer,
+    /Stale: 100% \(10 of 10 records\)\./);
+  assert.match(ask('which clients are stale and missing information?').answer,
+    /Stale and missing info records \(7, oldest first\):/);
+  assert.match(ask('total users of stale clients?').answer,
+    /Total users across stale clients: 565 users total across 10 clients/);
+  assert.match(ask('which city has the most users?').answer,
+    /Most users by location: Metro Vancouver, BC \(268 users total across 4 clients\)\./);
+});

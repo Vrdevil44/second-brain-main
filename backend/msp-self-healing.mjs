@@ -1773,7 +1773,7 @@ const HINGLISH_TOKENS = new Map([
   ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
   ["bina", "without"], ["aam", "common"],
   ["hue", "verified"], ["hua", "verified"], ["hui", "verified"],
-  ["aadha", "half"], ["aadhe", "half"],
+  ["aadha", "half"], ["aadhe", "half"], ["dono", "both"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
@@ -2000,18 +2000,33 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // list and the stack form the overall state total. Exactly
   // one grouping, one state and one footprint metric required;
   // the count ranking above keeps metric-free asks.
+  // Share, ordinal and combined-state forms join the same path:
+  // "what share of stale users does each manager hold?" wants
+  // each group's slice of the state total, "second manager by
+  // stale users?" / "third city by missing-info users?" want
+  // that rank (the ordinal alone is the trigger, "by" is a
+  // stopword), and "total users of stale and missing-info
+  // clients per manager?" / "stale or missing-info devices per
+  // stack" scope to the composite state set. Before, the share
+  // form answered a shared-manager list, the ordinal forms a
+  // generic matched list, and the combined forms the combined
+  // record list with no footprint ranking.
   const stateGroupFootprintAsk = stateGroupKinds.length === 1 &&
-    aggregateStateParts.length === 1 &&
-    footprintMetricAsk !== null && !wantsPercentage &&
+    (aggregateStateParts.length === 1 ||
+      (aggregateStateParts.length === 2 && combinedStates)) &&
+    footprintMetricAsk !== null &&
     !wantsStateDifference &&
     meaningful.some((t) => ["total", "most", "fewest", "least",
       "highest", "lowest", "each", "per", "average", "avg",
-      "many", "by", "grouped", "top", "combined", "sum"]
+      "many", "by", "grouped", "top", "combined", "sum",
+      "share", "percentage", "percent", "proportion", "fraction",
+      "second", "third", "fourth", "fifth",
+      "2nd", "3rd", "4th", "5th"]
       .includes(t)) &&
     !meaningful.some((t) => ["questions", "question", "oldest",
       "newest", "attention", "changed", "changes", "change",
-      "update", "updates", "both", "pair", "pairs", "together",
-      "share", "shared", "sharing", "same", "ratio", "ratios"]
+      "update", "updates", "pair", "pairs", "together",
+      "shared", "sharing", "same", "ratio", "ratios"]
       .includes(t))
     ? stateGroupKinds[0] : null;
   // State footprint total ("total users of stale clients", "how
@@ -2676,7 +2691,38 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const leaders = rows.filter((r) => value(r) === value(edge));
       const leaderText = leaders.map((r) => r.name).join(" and ");
       const clientWord = (n) => `${n} ${stateLabel} client${n === 1 ? "" : "s"}`;
-      const headline = byAverage
+      // Share form: each group's slice of the whole state-set
+      // footprint, one decimal like every other share answer.
+      const stateTotal = rows.reduce((acc, r) => acc + r.sum, 0);
+      const wantsShare = !byAverage && meaningful.some((t) =>
+        ["share", "percentage", "percent", "proportion",
+          "fraction"].includes(t));
+      const shareOf = (r) => stateTotal > 0
+        ? `${(Math.round((r.sum / stateTotal) * 1000) / 10).toFixed(1)}%`
+        : "0.0%";
+      // Ordinal form: that rank in the group sums, ties at the
+      // picked value named together.
+      const GROUP_ORDINALS = { second: 2, "2nd": 2, third: 3,
+        "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
+      const ordinalWord = meaningful.find((t) => GROUP_ORDINALS[t]);
+      const ordinal = ordinalWord ? GROUP_ORDINALS[ordinalWord] : null;
+      const ranked = wantsFewest ? [...rows].reverse() : rows;
+      const ordinalPick = ordinal && ordinal <= ranked.length
+        ? ranked[ordinal - 1] : null;
+      const ordinalLeaders = ordinalPick
+        ? ranked.filter((r) => value(r) === value(ordinalPick)) : [];
+      const ordinalHeadline = ordinalPick
+        ? (() => {
+            const word = ordinalWord.replace(/^\d/, (d) =>
+              ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
+            const names = ordinalLeaders.map((r) => r.name).join(" and ");
+            return `${word[0].toUpperCase()}${word.slice(1)} ${stateGroupFootprintAsk.noun} by ${metric} in ${stateLabel} clients: ${names} (${ordinalPick.sum} ${metric} across ${clientWord(ordinalPick.count)}${ordinalLeaders.length > 1 ? " each" : ""}, rank ${ordinal} of ${rows.length} ${stateGroupFootprintAsk.plural}).`;
+          })()
+        : null;
+      const shareHeadline = wantsShare
+        ? `Share of ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: ${rows.map((r) => `${r.name} ${shareOf(r)} (${r.sum} of ${stateTotal} ${metric})`).join("; ")}.`
+        : null;
+      const headline = ordinalHeadline || shareHeadline || (byAverage
         ? leaders.length > 1
           ? `${wantsFewest ? "Lowest" : "Highest"} average ${metric} per ${stateLabel} client by ${stateGroupFootprintAsk.noun}: tie between ${leaderText} (${fmtAvg(edge.avg)} ${metric} per client each).`
           : `${wantsFewest ? "Lowest" : "Highest"} average ${metric} per ${stateLabel} client by ${stateGroupFootprintAsk.noun}: ${leaderText} (${fmtAvg(edge.avg)} ${metric} per client, ${edge.sum} ${metric} across ${clientWord(edge.count)}).`
@@ -2684,8 +2730,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? `Fewest ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: ${leaderText} (${edge.sum} ${metric} each).`
           : leaders.length > 1
             ? `Most ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: tie between ${leaderText} (${edge.sum} ${metric} each).`
-            : `Most ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: ${leaderText} (${edge.sum} ${metric} across ${clientWord(edge.count)}).`;
-      parts.push(`${headline} ${metric[0].toUpperCase()}${metric.slice(1)} in ${stateLabel} clients per ${stateGroupFootprintAsk.noun}: ${rows.map((r) => `${r.name} ${r.sum} ${metric} (${clientWord(r.count)}${byAverage ? `, average ${fmtAvg(r.avg)} per client` : ""}${r.clients.length ? `: ${r.clients.join(", ")}` : ""})`).join("; ")}.`);
+            : `Most ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: ${leaderText} (${edge.sum} ${metric} across ${clientWord(edge.count)}).`);
+      parts.push(`${headline} ${metric[0].toUpperCase()}${metric.slice(1)} in ${stateLabel} clients per ${stateGroupFootprintAsk.noun}: ${rows.map((r) => `${r.name} ${r.sum} ${metric} (${wantsShare ? `${shareOf(r)} of ${stateTotal} ${metric}, ` : ""}${clientWord(r.count)}${byAverage ? `, average ${fmtAvg(r.avg)} per client` : ""}${r.clients.length ? `: ${r.clients.join(", ")}` : ""})`).join("; ")}.`);
     }
   }
   const edgeGroupRankings = {};
@@ -3490,7 +3536,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     if (wantsHelp) {
       parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Dump saves a note locally; Sync re-reads the graph and freshness summary.");
     }
-    if (wantsPercentage && !stateGroupAsk) {
+    if (wantsPercentage && !stateGroupAsk && !stateGroupFootprintAsk) {
       const total = summary.totalRecords || evaluatedRecords.length;
       const share = (label, count) => {
         const pct = total ? Math.round((count / total) * 1000) / 10 : 0;
@@ -3529,7 +3575,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       };
       parts.push(`Difference: ${countA} ${labelA} vs ${countB} ${labelB}, ${verdict}.`);
     }
-    if (combinedStates && !wantsPercentage && !wantsStateDifference) {
+    if (combinedStates && !wantsPercentage && !wantsStateDifference
+      && !stateGroupFootprintAsk) {
       const inCombined = oldestFirst.filter((r) =>
         clientInStateGroup(aggregateStates, r));
       const label = stateGroupLabel(aggregateStates);
@@ -5052,8 +5099,14 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     && has("median");
   // Share-of-roster asks ("what percentage of all users does Lucia
   // manage?") report this person's summed metric against every
-  // client's, not the state share of their own list.
-  const wantsFootprintShare = footprintMetrics.length > 0 && !state
+  // client's, not the state share of their own list. With a state
+  // qualifier ("what percentage of stale users sit with Tom
+  // Becker's clients?", Hinglish "stale users ka kitna percent
+  // Tom Becker ke clients ke paas hai?") the denominator is the
+  // whole state set's footprint and the numerator this person's
+  // in-state sum; before, only the count share of their own list
+  // answered and the footprint share never appeared.
+  const wantsFootprintShare = footprintMetrics.length > 0
     && (wantsPercentageAsk(tokens) || has("share"));
   const footprintOf = (clientId) => {
     const node = nodes.find((n) => n?.id === clientId);
@@ -5098,12 +5151,21 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         parts.push(` Total ${metric} across those ${shown.length} client${shown.length === 1 ? "" : "s"}: ${sum}${breakdown}.`);
       }
       if (wantsFootprintShare) {
-        const rosterIds = nodes
+        const allIds = nodes
           .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
           .map((n) => n.id);
+        const rosterIds = state
+          ? allIds.filter((id) => {
+              const byId = new Map(evaluatedRecords.map((r) =>
+                [r.clientId, r]));
+              return clientInStateGroup(state, byId.get(id));
+            })
+          : allIds;
         const rosterTotal = rosterIds
           .reduce((acc, id) => acc + footprintOf(id)[metric], 0);
-        parts.push(` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${rosterIds.length} clients)${breakdown}.`);
+        parts.push(state
+          ? ` That is ${sharePercent(sum, rosterTotal)} of all ${stateLabel} ${metric} (${sum} of ${rosterTotal} ${stateLabel} ${metric} across ${rosterIds.length} ${stateLabel} clients)${breakdown}.`
+          : ` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${rosterIds.length} clients)${breakdown}.`);
       }
       return parts.join("");
     }).join("");
@@ -5115,7 +5177,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const filtered = inState(clients);
     // Percentage ask scoped to this person: report the share of
     // their list in that state, not just the filtered list.
-    const sharePart = wantsPercentageAsk(tokens)
+    const sharePart = wantsPercentageAsk(tokens) && !wantsFootprintShare
       ? ` (${sharePercent(filtered.length, clients.length)} of ${clients.length})`
       : "";
     if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}`;
