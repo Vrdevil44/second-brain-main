@@ -5138,3 +5138,60 @@ test('43) ask state-scoped group ranking (manager/tech lead/stack/city/industry)
   assert.match(ask('what percentage of clients are stale?').answer,
     /Stale: 100% \(10 of 10 records\)\./);
 });
+
+test('44) ask state-scoped group footprint (users/devices per group in a state) answers direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-state-group-footprint-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json: all 10 stale; missing-info 7
+  // (CL-001,002,003,005,008,009,010). Stale users by manager:
+  // Tom Becker 187 (CL-007), Kevin Nakamura 164, Lucia
+  // Fernandez 128, Harpreet Gill 86. Before, generic node cards
+  // answered and the footprint asked for never appeared.
+  assert.match(ask('total users of stale clients per account manager?').answer,
+    /Most users in stale clients by manager: Tom Becker \(187 users across 1 stale client\)\. Users in stale clients per manager: Tom Becker 187 users \(1 stale client: CL-007 · Ahmed Medical Clinic\); Kevin Nakamura 164 users \(1 stale client: CL-002 · Alder Manufacturing\); Lucia Fernandez 128 users \(4 stale clients:/);
+  assert.match(ask('which account manager has the most users in stale clients?').answer,
+    /Most users in stale clients by manager: Tom Becker \(187 users across 1 stale client\)\./);
+  assert.match(ask('stale clients ke total users kis manager ke paas sabse zyada hain?').answer,
+    /Most users in stale clients by manager: Tom Becker \(187 users across 1 stale client\)\./);
+
+  // Missing-info devices by tech lead: Yuki Tanabe 316 across 3,
+  // Emily Sorensen 89, Aisha Bello 58, Chris Petrakis 4, Marcus
+  // Whitfield 0. Before, a tech-lead coverage line answered.
+  assert.match(ask('total devices of clients with missing information per tech lead?').answer,
+    /Most devices in missing info clients by tech lead: Yuki Tanabe \(316 devices across 3 missing info clients\)\. Devices in missing info clients per tech lead: Yuki Tanabe 316 devices \(3 missing info clients: CL-001 · Rossi Fabrication, CL-002 · Alder Manufacturing, CL-008 · Juniper Machining\); Emily Sorensen 89 devices/);
+
+  // Missing-info users by city: Calgary, AB 164 (CL-002) leads
+  // Fraser Valley, BC 64 and Metro Vancouver, BC 41. Before,
+  // the missing-info list answered with no ranking.
+  assert.match(ask('which city has the most users in clients with missing information?').answer,
+    /Most users in missing info clients by city: Calgary, AB \(164 users across 1 missing info client\)\. Users in missing info clients per city: Calgary, AB 164 users \(1 missing info client: CL-002 · Alder Manufacturing\); Fraser Valley, BC 64 users \(2 missing info clients:/);
+
+  // Average stale devices by stack: DR-ARCH-01 Harbour Standard
+  // 167 per client (334 across 2) leads DR-ARCH-02 at 124.7.
+  // Stale users by stack: Harbour Standard 230 leads Appliance
+  // Continuity 225. Before, the stale list / overall state
+  // total answered.
+  assert.match(ask('average devices of stale clients per stack?').answer,
+    /Highest average devices per stale client by stack: Decision Record DR-ARCH-01: Harbour Standard \(167 devices per client, 334 devices across 2 stale clients\)\./);
+  assert.match(ask('which stack has the highest total users among stale clients?').answer,
+    /Most users in stale clients by stack: Decision Record DR-ARCH-01: Harbour Standard \(230 users across 2 stale clients\)\./);
+
+  // Fresh is empty: every city ties at 0, named honestly.
+  assert.match(ask('total users of fresh clients per city?').answer,
+    /Most users in fresh clients by city: tie between Calgary, AB and Fraser Valley, BC and Metro Vancouver, BC and Portland, OR and Seattle, WA \(0 users each\)\./);
+
+  // Guards: count ranking, bare group footprint, state total
+  // and state list unchanged.
+  assert.match(ask('which account manager has the most stale clients?').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('which city has the most users?').answer,
+    /Most users by location: Metro Vancouver, BC \(268 users total across 4 clients\)\./);
+  assert.match(ask('total users of stale clients?').answer,
+    /Total users across stale clients: 565 users total across 10 clients/);
+  assert.match(ask('which clients are missing information?').answer,
+    /Missing information \(7 records, oldest first\):/);
+});
