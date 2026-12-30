@@ -3120,3 +3120,150 @@ test('18) ask negated percentage and double state qualifiers combine both states
   assert.match(seattle.answer, /not missing info/i);
   assertListed(seattle, [], 'clients in Seattle stale but not missing info');
 });
+
+test('19) ask exclusion-side double state group and scoped percentage share', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-excl-double-state-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline (asOf 2026-12-29, 30d window, QA-verified from
+  // graph.json): all 10 stale, 0 fresh; missing-info CL-001,
+  // CL-002, CL-003, CL-005, CL-008, CL-009, CL-010; complete
+  // CL-004, CL-006, CL-007; Lucia manages CL-001/003/005/006,
+  // Yuki tech-leads CL-001/002/006/008, Seattle CL-001 alone,
+  // ARCH-02 CL-001/002/006, Metro Vancouver CL-006/007/009/010.
+  // Two states on the EXCLUSION side name a combined group:
+  // OR leaves out the union, AND/but the intersection. Before
+  // this only the priority-first state left the list, so
+  // "except stale or missing info" kept the 3 complete clients.
+  // A percentage ask scoped to a person/target/roster remainder
+  // reports that list's share, not a bare filtered list.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const completeIds = ['CL-004', 'CL-006', 'CL-007'];
+  const incompleteIds = ['CL-001', 'CL-002', 'CL-003', 'CL-005',
+    'CL-008', 'CL-009', 'CL-010'];
+
+  const assertListed = (r, clientIds, q) => {
+    assert.equal(r.ok, true, q);
+    assert.equal(r.matchedCount, 0, q);
+    for (const id of clientIds) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${q}: missing ${labels[id]}`);
+    }
+    for (const id of allIds.filter((id) => !clientIds.includes(id))) {
+      assert.ok(!r.answer.includes(labels[id]),
+        `${q}: ${labels[id]} must not be listed`);
+    }
+    if (clientIds.length === 0) assert.match(r.answer, /\bnone\b/i, q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  };
+
+  // Roster: combined excluded group, both joiners, Hinglish.
+  for (const c of [
+    { q: 'clients except stale or missing info ones', clientIds: [],
+      matches: [/except stale or incomplete ones \(0 of 10\)/] },
+    { q: 'clients except stale and missing info ones',
+      clientIds: completeIds,
+      matches: [/except stale and incomplete ones \(3 of 10\)/] },
+    { q: 'clients except stale but not missing info ones',
+      clientIds: incompleteIds,
+      matches: [/except stale and not incomplete ones \(7 of 10\)/] },
+    { q: 'clients except complete or missing info ones', clientIds: [],
+      matches: [/except complete or incomplete ones \(0 of 10\)/] },
+    { q: 'sab clients stale aur missing info walon ke alawa',
+      clientIds: completeIds,
+      matches: [/except stale and incomplete ones \(3 of 10\)/] },
+    // Single-state group unchanged.
+    { q: 'clients except stale ones', clientIds: [],
+      matches: [/except stale ones \(0 of 10\)/] }
+  ]) {
+    const r = ask(c.q);
+    for (const pattern of c.matches) assert.match(r.answer, pattern, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+  assert.deepEqual(
+    ask('clients except stale or missing info ones')
+      .rosterExclusion.excludedState, 'stale|missing-info');
+  assert.deepEqual(
+    ask('clients except stale or missing info ones')
+      .rosterExclusion.excludedIds, allIds);
+
+  // Person + target paths subtract the combined group inside
+  // their own list.
+  const luciaExcl = ask("Lucia's clients except stale or missing info ones");
+  assert.deepEqual(luciaExcl.personClients.clientIds, []);
+  assert.deepEqual(luciaExcl.personClients.excludedIds,
+    ['CL-001', 'CL-003', 'CL-005', 'CL-006']);
+  assert.match(luciaExcl.answer, /except stale or incomplete ones/);
+  assertListed(luciaExcl, [], "Lucia's clients except stale or missing info ones");
+
+  const metro = ask('clients in Metro Vancouver except stale or complete ones');
+  assert.deepEqual(metro.targetFilter.clientIds, []);
+  assert.match(metro.answer,
+    /Metro Vancouver, BC except stale or complete ones \(0 of 4\)/);
+  assertListed(metro, [], 'clients in Metro Vancouver except stale or complete ones');
+
+  // Scoped percentage: share of the named list in that state.
+  for (const c of [
+    { q: "what percentage of Lucia's clients are stale?",
+      clientIds: ['CL-001', 'CL-003', 'CL-005', 'CL-006'],
+      matches: [/manages 4 clients, 4 stale \(100% of 4\)/] },
+    { q: "what percentage of Lucia's clients are not stale?",
+      clientIds: [],
+      matches: [/manages 4 clients, none not stale \(0% of 4\)/] },
+    { q: "what percentage of Yuki's clients are missing info?",
+      clientIds: ['CL-001', 'CL-002', 'CL-008'],
+      matches: [/tech lead for 4 clients, 3 missing info \(75% of 4\)/] },
+    { q: 'Lucia ke clients ka kitna pratishat stale hai',
+      clientIds: ['CL-001', 'CL-003', 'CL-005', 'CL-006'],
+      matches: [/4 stale \(100% of 4\)/] },
+    { q: "what percentage of Lucia's clients are stale but not missing info?",
+      clientIds: ['CL-006'],
+      matches: [/1 stale and not missing info \(25% of 4\)/] },
+    { q: 'what percentage of clients in Seattle are stale?',
+      clientIds: ['CL-001'],
+      matches: [/Seattle, WA \(100%, 1 of 1\)/] },
+    { q: 'what percentage of clients running ARCH-02 are missing info?',
+      clientIds: ['CL-001', 'CL-002'],
+      matches: [/\(66\.7%, 2 of 3\)/] }
+  ]) {
+    const r = ask(c.q);
+    for (const pattern of c.matches) assert.match(r.answer, pattern, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // State word after a named excluded client qualifies what
+  // remains, it is not the excluded group: before this both
+  // forms excluded every stale client and answered none.
+  const rosterPct = ask('what percentage of clients except CL-001 are stale?');
+  assert.match(rosterPct.answer, /100% of the 9 remaining/);
+  // CL-001 is named only in the besides clause, never listed.
+  assert.deepEqual(rosterPct.rosterExclusion.clientIds,
+    allIds.filter((id) => id !== 'CL-001'));
+  assert.equal(rosterPct.matchedCount, 0);
+  for (const id of allIds.filter((id) => id !== 'CL-001')) {
+    assert.ok(rosterPct.answer.includes(labels[id]),
+      `roster percentage: missing ${labels[id]}`);
+  }
+
+  const luciaAfter = ask("Lucia's clients except CL-001 are stale");
+  assert.deepEqual(luciaAfter.personClients.clientIds,
+    ['CL-003', 'CL-005', 'CL-006']);
+  assert.match(luciaAfter.answer, /3 other clients besides/);
+  assert.match(luciaAfter.answer, /3 stale/);
+});
