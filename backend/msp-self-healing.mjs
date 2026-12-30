@@ -1875,11 +1875,35 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     : [];
   const queueNameTokens = new Set(queueNameMatches
     .flatMap(({ nameTokens }) => nameTokens));
+  // Partial name beside queue ("Ahmed queue mein kis number par
+  // hai?", "Rossi queue mein kis number par hai?"): a name word
+  // that matches exactly one client names that client; a word
+  // shared by several ("Rossi" = Fabrication + Foundation) is
+  // ambiguous and must say so with each position, never pick
+  // one silently. Before, both fell out of the vocabulary into
+  // a person card / matched list. Admission stays narrow: only
+  // beside queue, only words that are part of a client name.
+  const queuePartialTokens = meaningful.includes("queue") &&
+      !queueClientToken && queueNameMatches.length === 0
+    ? meaningful.filter((t) => !AGGREGATE_VOCAB.has(t) &&
+        !/^\d+(st|nd|rd|th)?$/.test(t) &&
+        evaluatedRecords.some((r) => String(r.label || "")
+          .split("·").pop().toLowerCase()
+          .split(/[^a-z0-9-]+/).filter(Boolean).includes(t)))
+    : [];
+  const queuePartialMatches = queuePartialTokens.length
+    ? evaluatedRecords.filter((r) => {
+        const nameTokens = String(r.label || "").split("·").pop()
+          .toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+        return queuePartialTokens.every((t) => nameTokens.includes(t));
+      })
+    : [];
   if (!meaningful.length
     || !meaningful.every((t) => AGGREGATE_VOCAB.has(t)
       || /^\d+(st|nd|rd|th)?$/.test(t)
       || (t === queueClientToken && meaningful.includes("queue"))
-      || queueNameTokens.has(t))) return null;
+      || queueNameTokens.has(t)
+      || queuePartialTokens.includes(t))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const factCount = nodes.reduce((sum, n) => sum + (Array.isArray(n?.facts) ? n.facts.length : 0), 0);
@@ -1970,7 +1994,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // answered the bare record card, and where-form answered the
   // client's city. Exclusive like the call-ordinal forms.
   const wantsQueuePosition = meaningful.includes("queue") &&
-    (Boolean(queueClientToken) || queueNameMatches.length > 0);
+    (Boolean(queueClientToken) || queueNameMatches.length > 0 ||
+      queuePartialMatches.length > 0);
   // "List clients by last verified date, oldest first" wants
   // the roster in verified-date order, not the generic client
   // list plus a separate oldest headline.
@@ -4108,17 +4133,32 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const at = flagged.findIndex((r) => wantedId
         ? String(r.label || "").toUpperCase().startsWith(wantedId) ||
           String(r.clientId || "").toLowerCase().endsWith(queueClientToken)
-        : queueNameMatches.some(({ record }) =>
-            record.clientId === r.clientId));
+        : queueNameMatches.length > 0
+          ? queueNameMatches.some(({ record }) =>
+              record.clientId === r.clientId)
+          : queuePartialMatches.length === 1 &&
+            queuePartialMatches[0].clientId === r.clientId);
       const ordinalOf = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th"
         : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
-      if (at === -1) {
+      if (!wantedId && queueNameMatches.length === 0 &&
+          queuePartialMatches.length > 1) {
+        const named = queuePartialTokens.join(" ");
+        const places = queuePartialMatches.map((r) => {
+          const i = flagged.findIndex((f) => f.clientId === r.clientId);
+          return i === -1
+            ? `${r.label} (not in the flagged queue)`
+            : `${r.label} is ${ordinalOf(i + 1)} of ${flagged.length}`;
+        });
+        parts.push(`"${named}" matches ${queuePartialMatches.length} clients, so there is no single queue position: ${places.join("; ")} in the flagged call queue. Ask with the full name or client ID to pick one.`);
+      } else if (at === -1) {
         const named = wantedId ||
-          queueNameMatches[0]?.record?.label || "That client";
+          queueNameMatches[0]?.record?.label ||
+          queuePartialMatches[0]?.label || "That client";
         const known = wantedId
           ? oldestFirst.some((r) =>
               String(r.label || "").toUpperCase().startsWith(wantedId))
-          : queueNameMatches.length > 0;
+          : queueNameMatches.length > 0 ||
+            queuePartialMatches.length > 0;
         parts.push(known
           ? `${named} is not in the flagged queue: it has no open question (${flagged.length} flagged).`
           : `${named} is not in the flagged queue: no such client record (${flagged.length} flagged).`);

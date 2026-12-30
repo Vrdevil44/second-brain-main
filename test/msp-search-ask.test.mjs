@@ -5597,3 +5597,54 @@ test('52) ask compliance footprint share denominator, queue position by client n
   assert.match(ask('CL-007 queue mein kis number par hai?').answer,
     /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue/);
 });
+
+test('53) ask compliance devices share denominator, partial-name queue position, industry/province footprint share answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Compliance DEVICES share, same denominator honesty as the
+  // users form in test 52: QA-derived stale devices total 863
+  // across all 10 stale clients, framework rows sum to 908
+  // device-mentions because 4 clients sit under 2 frameworks
+  // each and 6 have none. Shares are of 863, never of 908.
+  const devicesShare = ask('what share of stale devices sit under each compliance framework?').answer;
+  assert.match(devicesShare,
+    /Share of devices in stale clients by compliance framework: Provincial health privacy law 38\.7% \(334 of 863 devices\); Cyber insurance security requirements 38\.2% \(330 of 863 devices\); BC PIPA privacy 13\.9% \(120 of 863 devices\); PCI DSS card payments 7\.2% \(62 of 863 devices\); PIPEDA privacy 7\.2% \(62 of 863 devices\) \(6 of 10 stale clients have no compliance framework recorded, and 4 clients sit under 8 compliance frameworks between them, so shares are of all 863 devices in stale clients and need not sum to 100%\)\./);
+  assert.doesNotMatch(devicesShare, /of 908 devices/);
+  assert.match(ask('har compliance framework ke paas stale devices ka kitna share hai?').answer,
+    /Provincial health privacy law 38\.7% \(334 of 863 devices\)/);
+
+  // Partial-name queue position: a unique name word names that
+  // client (Ahmed = CL-007, 7th); a shared word is ambiguous
+  // and lists each position instead of picking one (Rossi =
+  // CL-001 1st + CL-003 3rd). Before, both fell out of the
+  // vocabulary into a person card / matched list.
+  assert.match(ask('Ahmed queue mein kis number par hai?').answer,
+    /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue \(6 ahead, 3 behind/);
+  const rossi = ask('Rossi queue mein kis number par hai?').answer;
+  assert.match(rossi,
+    /"rossi" matches 2 clients, so there is no single queue position: CL-001 · Rossi Fabrication is 1st of 10; CL-003 · Rossi Foundation is 3rd of 10 in the flagged call queue\./);
+  assert.match(ask('what position is Rossi in the call queue?').answer,
+    /"rossi" matches 2 clients/);
+
+  // Industry / province footprint share, Hinglish and English,
+  // already answered direct; lock QA-derived shares.
+  assert.match(ask('har industry ke paas stale users ka kitna share hai?').answer,
+    /Share of users in stale clients by industry: Healthcare and dental 40\.2% \(227 of 565 users\); Manufacturing and distribution 33\.1% \(187 of 565 users\)/);
+  assert.match(ask('har province ke paas stale users ka kitna share hai?').answer,
+    /Share of users in stale clients by province\/state: BC 58\.8% \(332 of 565 users\); AB 36\.6% \(207 of 565 users\); WA 3\.7% \(21 of 565 users\); OR 0\.9% \(5 of 565 users\)\./);
+  assert.match(ask('what share of stale devices sit in each province?').answer,
+    /Share of devices in stale clients by province\/state: BC 55\.9% \(482 of 863 devices\)/);
+
+  // Guards: full-name and CL-id queue forms unchanged, and a
+  // bare partial name without queue keeps the record path.
+  assert.match(ask('Rossi Fabrication queue mein kis number par hai?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 10 in the flagged call queue/);
+  assert.match(ask('CL-003 queue mein kis number par hai?').answer,
+    /CL-003 · Rossi Foundation is 3rd of 10 in the flagged call queue/);
+  assert.doesNotMatch(ask('who is Rossi Fabrication?').answer,
+    /flagged call queue/);
+});
