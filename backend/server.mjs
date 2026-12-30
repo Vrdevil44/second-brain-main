@@ -35,6 +35,7 @@ import { MspEventBus } from "./msp-sse-bus.mjs";
 import { getKbMetrics, getKbFeed, getKbGrowth, getKbGrowthReplay, getKbProcesses } from "./kb-telemetry.mjs";
 import { getKbBoard, getKbLifecycle, getKbFacts, getKbActivity, getKbStanding, getKbStageEvents, getKbBuild, getKbGrowthExtended, mapEventTypeToKbStage } from "./kb-board.mjs";
 import { EventsStore } from "./events-store.mjs";
+import { listTrainingChunks, getTrainingStatus, recordTrainingRun, runTrainingGate, rollbackTrainingAdapter } from "./training-lane.mjs";
 import { buildUnifiedBrainGraph } from "./graph-builder.mjs";
 import { listTotpEntries, registerTotpEntry, generateTotpCode, deleteTotpEntry } from "./totp-vault.mjs";
 import { getOutwardStatus, runOutwardCheck } from "./outward-window.mjs";
@@ -80,6 +81,7 @@ const TOTP_VAULT_FILE = process.env.BRAIN_TOTP_VAULT_FILE || nodePath.resolve(no
 const OUTWARD_LOG_FILE = process.env.BRAIN_OUTWARD_LOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/outward-window.jsonl");
 const WATCHDOG_LOG_FILE = process.env.BRAIN_WATCHDOG_LOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/dev-all.log");
 const V2_EVENTS_FILE = process.env.BRAIN_V2_EVENTS_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/v2-events.jsonl");
+const TRAINING_STATE_FILE = process.env.BRAIN_TRAINING_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/training-lane-state.json");
 const v2Store = new EventsStore({ eventsFile: V2_EVENTS_FILE });
 const SERVER_BOOT_MS = Date.now();
 const APP_VERSION = (() => {
@@ -1314,7 +1316,7 @@ async function historyCatchupLine(baseBuf) {
 const server = http.createServer((req, res) => {
   let path = "/";
   try { path = new URL(req.url, "http://x").pathname; } catch (e) {}
-  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/");
+  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/");
   const reqStartMs = isMspPath ? Date.now() : 0;
   const reqId = isMspPath ? makeRequestId(req.headers["x-request-id"]) : "";
   if (isMspPath) {
@@ -1337,7 +1339,7 @@ const server = http.createServer((req, res) => {
   if (path === "/api/window-session" && windowOpen()) return portalWindowSession(req, res);
   if (req.method === "OPTIONS") {
     // Scoped CORS for /api/msp/*: local orb origin only, never wildcard '*'.
-    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/")) {
+    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/")) {
       const origin = mspCorsOrigin(req);
       if (!origin) {
         res.writeHead(403, mspSecurityHeaders(reqId, { "Content-Type": "application/json", "Vary": "Origin" }));
@@ -1366,7 +1368,7 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path === "/api/msp/stream" || path === "/api/msp/events" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/")
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path === "/api/msp/stream" || path === "/api/msp/events" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/") || path.startsWith("/api/box/") || path.startsWith("/api/kb/") || path.startsWith("/api/graph/") || path.startsWith("/api/totp/") || path.startsWith("/api/outward/") || path.startsWith("/api/v2/") || path.startsWith("/api/training/")
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
@@ -2078,6 +2080,64 @@ const server = http.createServer((req, res) => {
       });
     }
     return sendJson({ ok: false, status: 404, error: "unknown_screen_hands_route" });
+  } else if (path.startsWith("/api/training/")) {
+    const sendJson = (out) => {
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    };
+    const withWriteGuard = (handler) => {
+      const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+      if (!authCheck.ok) return sendJson({ ok: false, status: 401, error: authCheck.error });
+      const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+      if (!rl.ok) {
+        res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+      }
+      const chunks = []; let size = 0; let tooLarge = false;
+      req.on("data", (c) => {
+        if (tooLarge) return;
+        size += c.length;
+        if (size > 16384) { tooLarge = true; sendJson({ ok: false, status: 413, error: "payload_too_large" }); req.resume(); }
+        else chunks.push(c);
+      });
+      req.on("end", () => {
+        if (tooLarge) return;
+        let data = {};
+        if (chunks.length > 0) {
+          try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return sendJson({ ok: false, status: 400, error: "invalid JSON body" }); }
+        }
+        sendJson(handler(data));
+      });
+    };
+    const factsCount = v2Store.getCounts().facts || 0;
+    if (path === "/api/training/status" && req.method === "GET") {
+      return sendJson(getTrainingStatus({ stateFile: TRAINING_STATE_FILE, currentFactsCount: factsCount }));
+    }
+    if (path === "/api/training/chunks" && req.method === "GET") {
+      return sendJson(listTrainingChunks());
+    }
+    if (path === "/api/training/runs" && req.method === "POST") {
+      return withWriteGuard((body) => {
+        const out = recordTrainingRun({ stateFile: TRAINING_STATE_FILE, body, currentFactsCount: factsCount });
+        if (out.ok) mspEventBus.emit("training.run_recorded", { source: "training-lane", entityId: out.runId, action: "run" });
+        return out;
+      });
+    }
+    if (path === "/api/training/gate" && req.method === "POST") {
+      return withWriteGuard((body) => {
+        const out = runTrainingGate({ stateFile: TRAINING_STATE_FILE, body });
+        if (out.ok) mspEventBus.emit(out.pass ? "training.gate_passed" : "training.gate_failed", { source: "training-lane", entityId: out.promotedTag || "discarded", action: "gate" });
+        return out;
+      });
+    }
+    if (path === "/api/training/rollback" && req.method === "POST") {
+      return withWriteGuard((body) => {
+        const out = rollbackTrainingAdapter({ stateFile: TRAINING_STATE_FILE, reason: body.reason });
+        if (out.ok) mspEventBus.emit("training.rollback", { source: "training-lane", entityId: out.activeTag, action: "rollback" });
+        return out;
+      });
+    }
+    return sendJson({ ok: false, status: 404, error: "unknown_training_route" });
   } else if (path.startsWith("/api/v2/")) {
     const sendJson = (out) => {
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
