@@ -2874,6 +2874,11 @@ function expandQueryVariants(q, groups) {
   // Ask: the local deterministic answer (no LLM, synthetic records + graph nodes).
   async function localAsk() {
     const input = $('#askbar-input'), q = input.value.trim(); if (!q) return;
+    // Clear the live search dropdown at submit: typing a question (e.g. Hindi
+    // "kitne clients hain?") leaves its "No matches" row floating over the
+    // answered thread. S7's own askbar-go clear never fires (the capture
+    // handler below stopImmediatePropagation()s the click) and Enter had none.
+    const resultsBox = $('#onebar-results'); if (resultsBox) { resultsBox.replaceChildren(); resultsBox.hidden = true; }
     const panel = $('#askbar-panel'), ans = $('#askbar-answer'), qEl = $('#askbar-question');
     panel.hidden = false; qEl.hidden = false; qEl.textContent = q; ans.textContent = 'Looking…'; $('#askbar-cites').replaceChildren();
     try {

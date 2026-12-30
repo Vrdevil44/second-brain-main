@@ -186,3 +186,22 @@ test('keymap Dump label and Clear-thread tooltip tell the local truth', () => {
   assert.match(html, /id="askbar-clear"[^>]*title="Clears this thread view on this device\."/);
   assert.ok(!/brain keeps its own conversation notes/.test(html), 'no phantom conversation notes');
 });
+
+test('Ask submit clears the live search dropdown, no stale "No matches" over the answer', () => {
+  // Typing a question (e.g. Hindi "kitne clients hain?") leaves oneBar.render's
+  // "No matches" row visible in #onebar-results. Submitting must clear/hide it
+  // at submit time, not leave it floating above the answered thread. Both
+  // submit paths funnel into localAsk, so the clear belongs inside it: S7's
+  // own askbar-go clear listener never fires, because localAsk's capture-phase
+  // handler stopImmediatePropagation()s the click, and Enter has no clear.
+  assert.match(app, /\$\('#askbar-go'\)\.addEventListener\('click', \(e\) => \{ e\.stopImmediatePropagation\(\); void localAsk\(\); \}, true\);/);
+  assert.match(app, /e\.key === 'Enter' && !e\.shiftKey\) \{ e\.preventDefault\(\); e\.stopImmediatePropagation\(\); void localAsk\(\); \}/);
+  // Scoped to localAsk's body: oneBar.clear already exists in S7, so a
+  // whole-file match would pass without the fix.
+  const start = app.indexOf('async function localAsk()');
+  assert.notEqual(start, -1, 'localAsk exists');
+  const body = app.slice(start, app.indexOf("$('#askbar-go')", start));
+  const clearAt = body.search(/oneBar\.clear\(\)|\$\('#onebar-results'\)[\s\S]{0,160}?\.hidden = true|\bbox\.hidden = true/);
+  assert.notEqual(clearAt, -1, 'localAsk clears/hides #onebar-results on submit');
+  assert.ok(clearAt < body.indexOf('await mspGet'), 'dropdown cleared at submit, before the answer fetch');
+});
