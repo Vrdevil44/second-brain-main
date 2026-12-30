@@ -1602,7 +1602,11 @@ const AGGREGATE_VOCAB = new Set([
   "last", "updated", "was", "this", "freshness", "not", "without",
   "any", "anything", "every", "have", "complete", "incomplete",
   "tech", "lead", "leads", "verification", "verify", "everything",
-  "know", "give"
+  "know", "give", "locations", "location", "cities", "city", "regions",
+  "region", "industries", "industry", "stacks", "stack", "archetypes",
+  "archetype", "standards", "standard", "compliance", "frameworks",
+  "framework", "users", "user", "devices", "device", "biggest",
+  "largest", "smallest", "common", "popular", "sites", "site"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1632,7 +1636,9 @@ const HINGLISH_TOKENS = new Map([
   ["sawaal", "questions"], ["sawal", "questions"], ["khule", "open"],
   ["badlaav", "changes"], ["badlav", "changes"],
   ["haal", "status"], ["agla", "next"], ["pehle", "first"],
-  ["log", "people"], ["jagah", "places"],
+  ["log", "people"], ["jagah", "places"], ["sheher", "locations"],
+  ["bada", "biggest"], ["badi", "biggest"], ["chhota", "smallest"],
+  ["chhoti", "smallest"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
@@ -1692,7 +1698,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsClientList =
     meaningful.some((t) => ["list", "all", "summary"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
-    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale", "without", "tech", "lead", "complete", "incomplete", "unverified"].includes(t));
+    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale", "without", "tech", "lead", "complete", "incomplete", "unverified", "locations", "location", "industries", "industry", "stacks", "stack", "standards", "standard", "compliance", "users", "devices", "biggest", "largest", "smallest"].includes(t));
   // "what changed recently?" / "show me the changelog" is about the
   // changelog, not the newest record.
   const wantsChanges = meaningful.some((t) => ["changed", "changes", "change", "update", "updates", "changelog"].includes(t));
@@ -1909,7 +1915,101 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         : `Most ${clientSizeMetric}: ${leaders[0]} (${edgeCount}).`;
     parts.push(`${headline} ${clientSizeMetric[0].toUpperCase()}${clientSizeMetric.slice(1)} per client: ${clientSizeRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsVerification;
+  // Edge-group asks ("list locations", "which industry has most
+  // clients?", "which stack is most common?", "list standards",
+  // "compliance frameworks") group clients by that relation's target;
+  // token search answered no-match or stray records. Exclusive.
+  const EDGE_GROUPS = [
+    { words: ["locations", "location", "cities", "city", "regions", "region"], type: "LOCATED_IN", label: "Locations", noun: "location" },
+    { words: ["industries", "industry"], type: "IN_INDUSTRY", label: "Industries", noun: "industry" },
+    { words: ["stacks", "stack", "archetypes", "archetype", "standards", "standard"], type: "RUNS_STACK", label: "Stacks", noun: "stack archetype" },
+    { words: ["compliance", "frameworks", "framework"], type: "SUBJECT_TO", label: "Compliance frameworks", noun: "compliance framework" }
+  ];
+  const wantsEdgeGroups = EDGE_GROUPS.filter((g) =>
+    g.words.some((w) => meaningful.includes(w)) &&
+    !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+      "tech", "lead", "leads", "fresh", "stale", "missing", "questions",
+      "question", "attention", "oldest", "newest", "changed", "changes",
+      "change", "update", "updates"].includes(t)));
+  const edgeGroupRankings = {};
+  for (const group of wantsEdgeGroups) {
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const byTarget = new Map();
+    for (const e of edges) {
+      if (e?.type !== group.type) continue;
+      const target = labelById.get(e.target) || String(e.target);
+      if (!byTarget.has(target)) byTarget.set(target, []);
+      byTarget.get(target).push(labelById.get(e.source) || String(e.source));
+    }
+    const ranking = [...byTarget.entries()]
+      .map(([name, clients]) => ({ name, count: clients.length, clients: clients.sort() }))
+      .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name));
+    edgeGroupRankings[group.type] = ranking;
+    if (!ranking.length) {
+      parts.push(`No ${group.type} relations in the graph, so no ${group.label.toLowerCase()} are recorded.`);
+      continue;
+    }
+    const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
+    const wantsMost = meaningful.some((t) => ["most", "common", "popular", "busiest"].includes(t));
+    let headline = "";
+    if (wantsMost || wantsFewest) {
+      const edgeCount = wantsFewest ? ranking[ranking.length - 1].count : ranking[0].count;
+      const leaders = ranking.filter((r) => r.count === edgeCount).map((r) => r.name);
+      headline = wantsFewest
+        ? `Fewest clients by ${group.noun}: ${leaders.join(" and ")} (${edgeCount} each). `
+        : meaningful.includes("common") || meaningful.includes("popular")
+          ? `Most common ${group.noun}: ${leaders.join(" and ")} (${edgeCount} clients${leaders.length > 1 ? " each" : ""}). `
+          : `Most clients by ${group.noun}: ${leaders.join(" and ")} (${edgeCount}${leaders.length > 1 ? " each" : ""}). `;
+    }
+    parts.push(`${headline}${group.label} (${ranking.length}): ${ranking.map((r) => `${r.name} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+  }
+  // Footprint asks ("which client has the most users?", "which client
+  // is biggest/smallest?", "how many devices in total?") rank clients
+  // by the user/device counts in their footprint facts; token search
+  // matched a decision record or every record. Exclusive.
+  const footprintMetric = meaningful.some((t) => ["devices", "device"].includes(t))
+    ? "devices"
+    : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users" : null;
+  const wantsFootprintRanking = footprintMetric !== null &&
+    !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+      "tech", "lead", "leads", "fresh", "stale", "missing", "questions",
+      "question", "attention", "oldest", "newest"].includes(t));
+  let clientFootprintRanking = null;
+  if (wantsFootprintRanking && evaluatedRecords.length) {
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    clientFootprintRanking = evaluatedRecords.map((r) => {
+      const node = nodeById.get(r.clientId);
+      let users = null;
+      let devices = null;
+      for (const f of Array.isArray(node?.facts) ? node.facts : []) {
+        const m = String(f?.text || "").match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) {
+          users = Number(m[1].replace(/,/g, ""));
+          devices = Number(m[2].replace(/,/g, ""));
+          break;
+        }
+      }
+      return { clientId: r.clientId, label: r.label, users, devices, count: footprintMetric === "devices" ? devices : users };
+    }).filter((r) => r.count !== null)
+      .sort((a, b) => (b.count - a.count) || String(a.clientId).localeCompare(String(b.clientId)));
+    if (clientFootprintRanking.length) {
+      const total = clientFootprintRanking.reduce((sum, r) => sum + r.count, 0);
+      const wantsFewest = meaningful.some((t) => ["fewest", "least", "smallest"].includes(t));
+      const edgeCount = wantsFewest
+        ? clientFootprintRanking[clientFootprintRanking.length - 1].count
+        : clientFootprintRanking[0].count;
+      const leaders = clientFootprintRanking.filter((r) => r.count === edgeCount).map((r) => r.label);
+      const headline = wantsFewest
+        ? `Fewest ${footprintMetric}: ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
+        : leaders.length > 1
+          ? `Most ${footprintMetric}: tie between ${leaders.join(" and ")} (${edgeCount} ${footprintMetric} each).`
+          : `Most ${footprintMetric}: ${leaders[0]} (${edgeCount} ${footprintMetric}).`;
+      parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientFootprintRanking.length} clients): ${clientFootprintRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+    } else {
+      parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
+    }
+  }
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -2036,7 +2136,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     managerRanking,
     relationTypes,
     techLeadRanking,
-    clientSizeRanking
+    clientSizeRanking,
+    edgeGroupRankings,
+    clientFootprintRanking
   };
 }
 

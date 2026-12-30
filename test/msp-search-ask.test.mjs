@@ -500,6 +500,72 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(singleId.answer, /CL-001 · Rossi Fabrication/);
   assert.doesNotMatch(singleId.answer, /CL-002/);
 
+  // Location aggregates answer exclusively from LOCATED_IN edges,
+  // ranked by client count; the most-clients form headlines the top
+  // location instead of falling back to token matches.
+  for (const q of ['list locations', 'which location has most clients?']) {
+    const locations = ask(q);
+    assert.equal(locations.aggregate.exclusive, true, q);
+    assert.match(locations.answer,
+      /Locations \(5\): Metro Vancouver, BC 4\b[\s\S]*Calgary, AB 2\b[\s\S]*Fraser Valley, BC 2\b[\s\S]*Portland, OR 1\b[\s\S]*Seattle, WA 1\b/, q);
+    assert.doesNotMatch(locations.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+  assert.match(ask('which location has most clients?').answer,
+    /Metro Vancouver, BC \(4\)|Metro Vancouver, BC 4\b/);
+
+  // Industry aggregates answer exclusively from IN_INDUSTRY edges.
+  for (const q of ['list industries', 'which industry has most clients?']) {
+    const industries = ask(q);
+    assert.equal(industries.aggregate.exclusive, true, q);
+    assert.match(industries.answer,
+      /Industries \(7\): Manufacturing and distribution 3\b[\s\S]*Healthcare and dental 2\b/, q);
+    assert.doesNotMatch(industries.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+  assert.match(ask('which industry has most clients?').answer,
+    /Manufacturing and distribution \(3\)|Manufacturing and distribution 3\b/);
+
+  // Stack/standard aggregates answer exclusively from RUNS_STACK edges:
+  // five archetypes in use, Appliance Continuity the most common.
+  for (const q of ['list stacks', 'which stack is most common?', 'list standards']) {
+    const stacks = ask(q);
+    assert.equal(stacks.aggregate.exclusive, true, q);
+    assert.match(stacks.answer,
+      /(?:Stacks|Stack archetypes|Standards) \(5\):/, q);
+    assert.match(stacks.answer,
+      /Decision Record DR-ARCH-02: Appliance Continuity 3\b/, q);
+    assert.doesNotMatch(stacks.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+  assert.match(ask('which stack is most common?').answer, /most common/i);
+
+  // Client size ranks clients by the user count parsed from their
+  // footprint facts, with the all-client total stated.
+  for (const q of ['which client has the most users?', 'which client is biggest?']) {
+    const biggest = ask(q);
+    assert.equal(biggest.aggregate.exclusive, true, q);
+    assert.match(biggest.answer,
+      /CL-007 · Ahmed Medical Clinic[^\d]*187[\s\S]*CL-002 · Alder Manufacturing[^\d]*164/, q);
+    assert.match(biggest.answer, /\b565\b/, q);
+    assert.doesNotMatch(biggest.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+  for (const q of ['which client has the fewest users?', 'which client is smallest?']) {
+    const smallest = ask(q);
+    assert.equal(smallest.aggregate.exclusive, true, q);
+    assert.match(smallest.answer, /CL-008 · Juniper Machining/, q);
+    assert.match(smallest.answer, /CL-010 · Johansson Property Management/, q);
+    assert.match(smallest.answer, /2 (?:users )?each/, q);
+    assert.doesNotMatch(smallest.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Named-entity guard: a specific place or client in the question
+  // keeps it off the aggregate path, even with aggregate wording nearby.
+  assert.equal(ask('which clients are in Seattle?').aggregate, null);
+  assert.equal(ask('who manages Rossi?').aggregate, null);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
