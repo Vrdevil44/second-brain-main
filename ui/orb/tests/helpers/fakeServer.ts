@@ -32,7 +32,10 @@ export function fakeServer(over: { status?: number; body?: unknown } = {}) {
     const path = u.slice(BASE.length);
     if (path === '/api/msp/graph') return json(200, { ok: true, status: 200, summary: summary(), nodes: [
       ...clients.map((c) => ({ id: c.id, label: c.label, isClientRecord: true, state: c.state, hasMissingInfo: c.reasons.some((r) => r.startsWith('missing_')), ageDays: c.age, lastVerified: '2026-11-24', reasons: c.reasons, openQuestionField: null, openQuestionId: c.state === 'fresh' ? null : 'Q-' + c.id })),
-      { id: 'msp-hub', label: 'Hub', isClientRecord: false }] });
+      { id: 'msp-hub', label: 'Hub', isClientRecord: false }],
+      edges: [
+        { source: clients[0]!.id, target: 'msp-hub', type: 'SERVED_BY', weight: 1 }, { source: clients[1]!.id, target: 'msp-hub', type: 'SERVED_BY', weight: 1 }, { source: clients[2]!.id, target: 'msp-hub', type: 'SERVED_BY', weight: 1 },
+        { source: clients[0]!.id, target: clients[3]!.id, type: 'DEPENDS_ON', weight: 1 }, { source: 'msp-hub', target: 'elsewhere', type: 'IGNORED', weight: 1 }, { nonsense: true }] });
     if (path === '/api/msp/health' || path.startsWith('/api/msp/health?')) {
       if (s.health === 'none') return json(404, { ok: false, status: 404 });
       return json(200, s.health === 'ok' ? { ok: true, status: 'ok', uptimeSeconds: 7260, datasetRecordCount: clients.length, stateStatus: 'persisted', version: '1.0.0', writeAuth: s.requireToken === null ? 'disabled' : 'enabled' } : { ok: false, status: 503 });

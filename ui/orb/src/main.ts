@@ -11,6 +11,7 @@ import { createKeys } from './ui/keys';
 import { step } from './ui/nav';
 import { createPanel } from './ui/panel';
 import { createQueue } from './ui/queue';
+import { relations, touched } from './ui/relations';
 import { createShell, type ShellMode } from './ui/shell';
 import { createStrip } from './ui/strip';
 import { isAllClear, queueFromGraph, summarizeGraph, type QueueItem } from './ui/summary';
@@ -27,7 +28,8 @@ async function boot() {
   let rejected = false, needed = false, lastHealth: Health | null = null;
   let state: BrainState = await src.loadState();
   let panelOpen = false, mode: ShellMode = 'explore';
-  const domainSel = new Set<string>();
+  const domainSel = new Set<string>(), relSel = new Set<string>();
+  let relKey = '';
   let items: QueueItem[] = [];
   let openId: number | null = null, lastIndex = -1;
   // filter: typed text (matched by the server when it can, else here) and the chips that are on
@@ -42,10 +44,21 @@ async function boot() {
       const inDomain = new Set(state.facts.filter((f) => domainSel.has(f.region)).map((f) => f.id));
       visible = visible ? new Set([...visible].filter((id) => inDomain.has(id))) : inDomain;
     }
+    const rels = relations(state.edges, new Set(state.facts.map((f) => f.nodeId)));
+    [...relSel].forEach((k) => { if (!rels.some((r) => r.kind === k)) relSel.delete(k); });
+    const tn = touched(rels, relSel); // a chosen relation narrows to the records it touches, and lights its arcs on the orb
+    if (tn) { const ids = new Set(state.facts.filter((f) => tn.has(f.nodeId)).map((f) => f.id)); visible = visible ? new Set([...visible].filter((id) => ids.has(id))) : ids; }
+    const key = [...relSel].sort().join('|'); if (key !== relKey) { relKey = key; orb.setRelations(relSel); }
+    shell.setRelations(rels, relSel);
     items = queueFromGraph(g).filter((i) => !visible || visible.has(i.factId));
     strip.update({ counts: chipCounts(g, textIds), base, open: items.length, queueOpen: queue.isOpen(), changesOpen: changes.isOpen(), chips });
     queue.render(items, visible !== null);
-    shell.setDomains(state, domainSel); shell.setPressed({ queue: queue.isOpen(), changes: changes.isOpen() }); shell.setFocusIdle(!panelOpen, base);
+    shell.setDomains(state, domainSel); shell.setPressed({ queue: queue.isOpen(), changes: changes.isOpen() }); const rgb = (c: readonly number[]) => `rgb(${c.map((n) => Math.round(n * 255)).join(',')})`;
+    const view = mode === 'map' ? { title: 'Domains', rows: state.regions.map((r) => [r.name, String(state.facts.filter((f) => f.region === r.name).length), `rgb(${r.color})`] as [string, string, string]).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 4) }
+      : mode === 'connect' ? { title: 'Relations', rows: rels.slice(0, 4).map((r) => [r.label, String(r.facts.size), rgb(r.color)] as [string, string, string]) }
+      : mode === 'analyze' ? { title: 'Staleness', rows: ([['Fresh', base.fresh, '#5fe0b8'], ['Stale', base.stale, '#ffb85a'], ['Missing', base.missing, '#8fb0ff'], ['Flagged', base.alarm, '#ff8080']] as const).map(([l, n, c]) => [l, base.total ? `${Math.round((n / base.total) * 100)}%` : '0%', c] as [string, string, string]) }
+      : undefined;
+    shell.setFocusIdle(!panelOpen, base, view);
     orb.setQuiet(isAllClear(base));
     orb.setFilter(visible);
   };
@@ -83,7 +96,8 @@ async function boot() {
   const shell = createShell(root, {
     onQueue: () => { changes.hide(); queue.toggle(); },
     onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
-    onMode: (m) => { mode = m; orb.setMode(m); shell.setMode(m); },
+    onMode: (m) => { mode = m; orb.setMode(m); shell.setMode(m); paint(); },
+    onRelation: (kind) => { if (relSel.has(kind)) relSel.delete(kind); else relSel.add(kind); paint(); },
     onDomain: (name) => { if (domainSel.has(name)) domainSel.delete(name); else domainSel.add(name); paint(); },
     onSync: () => void reload(),
     onDump: async (text) => {

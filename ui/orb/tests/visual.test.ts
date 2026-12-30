@@ -58,11 +58,11 @@ describe('shell: the composition around the orb', () => {
     const calls: string[] = [];
     const h: ShellHandlers = {
       onQueue: () => calls.push('queue'), onChanges: () => calls.push('changes'), onMode: (m) => calls.push(`mode:${m}`),
-      onDomain: (n) => calls.push(`domain:${n}`), onSync: () => calls.push('sync'),
+      onDomain: (n) => calls.push(`domain:${n}`), onRelation: (k) => calls.push(`rel:${k}`), onSync: () => calls.push('sync'),
       onDump: async (t) => { calls.push(`dump:${t}`); return 'Saved: X'; }, onAsk: async (t) => { calls.push(`ask:${t}`); return '2 found'; },
     };
     const shell = createShell(root, h);
-    shell.setDomains(st, new Set()); shell.setFocusIdle(true, summarize(st));
+    shell.setDomains(st, new Set()); shell.setRelations(relations(st.edges, new Set(st.facts.map((f) => f.nodeId))), new Set()); shell.setFocusIdle(true, summarize(st));
     return { root, shell, st, calls, q: <T extends Element = HTMLElement>(s: string) => root.querySelector<T>(s)! };
   };
   it('has a left icon sidebar, a top bar with title, Dump and Sync, the domains panel, the Focus card, the Ask box and the mode bar', async () => {
@@ -82,8 +82,11 @@ describe('shell: the composition around the orb', () => {
     expect(rows).toHaveLength(t.st.regions.length);
     expect(rows.map((r) => r.querySelector('.n')!.textContent)).toEqual(t.st.regions.map((r) => String(t.st.facts.filter((f) => f.region === r.name).length)));
     rows.forEach((r) => expect((r.querySelector('i.dot') as HTMLElement).style.background).toMatch(/rgb/));
-    expect(t.root.querySelectorAll('.lb-doms .rel span').length).toBeGreaterThan(3);
     expect(t.q('.lb-doms .sh').textContent).toBe('Domains');
+    const rels = [...t.root.querySelectorAll('.lb-doms .rel button')];
+    expect(rels.length).toBeGreaterThan(3);
+    expect(t.root.querySelectorAll('.lb-doms .sh')[1]!.textContent).toBe('Relations'); // under Domains
+    expect(rels.every((b) => b.querySelector('svg') && b.querySelector('.n'))).toBe(true);        // icon and count
   });
   it('a domain click is reported, and a selected domain shows as pressed', async () => {
     const t = await mount();
@@ -167,7 +170,7 @@ describe('source: the rebuilt orb and its rules', () => {
     expect(orb).toContain("export type OrbMode = 'explore' | 'map' | 'connect' | 'analyze'");
     expect(orb).toMatch(/heat: m === 'analyze' \? 1 : 0/); // Analyze: staleness colours take over
     expect(orb).toMatch(/dom: m === 'map' \? 1 : 0/);      // Map: domain colours, names, spread
-    expect(orb).toMatch(/arc: m === 'connect' \? 1 : 0/);  // Connect: relation arcs
+    expect(orb).toMatch(/arc: m === 'connect' \|\| relSel \? 1 : 0/);  // Connect: relation arcs (and a chosen relation in any mode)
     expect(orb).toContain('setMode(m: OrbMode)');
   });
   it('has the cortex pieces: folded body, node mesh, edges, star-heart with ripples, dust, atmosphere', () => {
@@ -179,5 +182,114 @@ describe('source: the rebuilt orb and its rules', () => {
     const orb = read('src/scene/orb.ts');
     expect(orb).toContain('hoverFact'); expect(orb).toContain('selId'); expect(orb).toContain("className = 'lb-tag'");
     expect(orb).not.toMatch(/\.textContent = f\.key.*forEach/);
+  });
+});
+
+import { relations, relLabel, relColor, touched } from '../src/ui/relations';
+import { HybridSource } from '../src/data/HybridSource';
+import { LiveSource } from '../src/data/LiveSource';
+import { parseGraph, mspToState } from '../src/data/msp';
+import { BASE, fakeServer } from './helpers/fakeServer';
+import type { Edge } from '../src/data/types';
+
+describe('relations: pure grouping', () => {
+  const e = (from: string, to: string, kind: string): Edge => ({ from, to, kind });
+  const ids = new Set(['a', 'b', 'c', 'd']);
+  it('links records directly, and through a shared hub when the other end is not a record', () => {
+    const r = relations([e('a', 'b', 'DEPENDS_ON'), e('a', 'hub', 'SERVED_BY'), e('b', 'hub', 'SERVED_BY'), e('c', 'hub', 'SERVED_BY'), e('x', 'y', 'IGNORED')], ids);
+    expect(r.map((x) => x.kind)).toEqual(['SERVED_BY', 'DEPENDS_ON']);             // most records first, edges between non-records ignored
+    const served = r[0]!;
+    expect([...served.facts].sort()).toEqual(['a', 'b', 'c']);
+    expect(served.links).toEqual([['a', 'b'], ['b', 'c']]);                         // chain through the shared hub
+    expect(r[1]!.links).toEqual([['a', 'b']]);
+  });
+  it('one record on a hub is counted but has nothing to link to; a link is not doubled', () => {
+    const r = relations([e('a', 'hub', 'OWNS'), e('a', 'b', 'T'), e('b', 'a', 'T')], ids);
+    expect(r.find((x) => x.kind === 'OWNS')).toMatchObject({ links: [] }); expect(r.find((x) => x.kind === 'OWNS')!.facts.size).toBe(1);
+    expect(r.find((x) => x.kind === 'T')!.links).toHaveLength(1);
+  });
+  it('caps long hub chains, and labels and colours are readable and steady', () => {
+    const many = new Set(Array.from({ length: 40 }, (_, i) => `n${i}`));
+    const r = relations([...many].map((n) => e(n, 'hub', 'SERVED_BY')), many);
+    expect(r[0]!.links.length).toBeLessThanOrEqual(9);
+    expect(relLabel('SERVED_BY')).toBe('Served by'); expect(relLabel('uplink')).toBe('Uplink');
+    expect(relColor('SERVED_BY')).toEqual(relColor('SERVED_BY')); expect(r[0]!.color).toEqual(relColor('SERVED_BY'));
+  });
+  it('touched() lists the records of the chosen kinds, or null when none are chosen', () => {
+    const r = relations([e('a', 'b', 'X'), e('c', 'hub', 'Y')], ids);
+    expect(touched(r, new Set())).toBeNull();
+    expect([...touched(r, new Set(['X']))!].sort()).toEqual(['a', 'b']);
+    expect([...touched(r, new Set(['X', 'Y']))!].sort()).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('relations from the live backend (mocked fetch)', () => {
+  it('parseGraph keeps well formed edges and skips the rest', () => {
+    const g = parseGraph({ ok: true, summary: { source: 's', windowDays: 30, asOf: 'x', totalRecords: 0, fresh: 0, stale: 0, missingInfo: 0, openQuestions: 0 }, nodes: [], edges: [{ source: 'a', target: 'b', type: 'T' }, { nonsense: 1 }, 5] });
+    expect(g.edges).toEqual([{ source: 'a', target: 'b', type: 'T' }]);
+    expect(parseGraph({ ok: true, summary: { source: 's', windowDays: 30, asOf: 'x', totalRecords: 0, fresh: 0, stale: 0, missingInfo: 0, openQuestions: 0 }, nodes: [] }).edges).toEqual([]);
+    expect(mspToState({ summary: g.edges ? { source: 's', windowDays: 30, asOf: 'x', totalRecords: 0, fresh: 0, stale: 0, missingInfo: 0, openQuestions: 0 } : (undefined as never), nodes: [], edges: g.edges }, []).state.edges).toEqual([{ from: 'a', to: 'b', kind: 'T' }]);
+  });
+  it('the live state carries the relations; grouping them gives rows with counts, and choosing one narrows the records', async () => {
+    const srv = fakeServer(), src = new HybridSource(new LiveSource(BASE, srv.fetch, 500)), st = await src.loadState();
+    expect(src.mode).toBe('live');
+    const rels = relations(st.edges, new Set(st.facts.map((f) => f.nodeId)));
+    expect(rels.map((r) => [r.label, r.facts.size])).toEqual([['Served by', 3], ['Depends on', 2]]);
+    const only = touched(rels, new Set(['DEPENDS_ON']))!;
+    const narrowed = st.facts.filter((f) => only.has(f.nodeId)).map((f) => f.key);
+    expect(narrowed).toEqual(['CL-001 · Sample One', 'CL-004 · Sample Four']);
+    expect(st.facts.length - narrowed.length).toBe(2);
+  });
+});
+
+describe('shell: relation rows and the idle card per mode', () => {
+  const mk = async () => {
+    const root = document.createElement('div'); document.body.appendChild(root);
+    const calls: string[] = [];
+    const shell = createShell(root, { onQueue() {}, onChanges() {}, onMode() {}, onDomain() {}, onRelation: (k) => calls.push(k), onSync() {}, onDump: async () => '', onAsk: async () => '' });
+    const st = await new SyntheticSource().loadState();
+    const rels = relations(st.edges, new Set(st.facts.map((f) => f.nodeId)));
+    return { root, shell, st, rels, calls };
+  };
+  it('rows show an icon in the relation colour, the name and a count; a click reports the kind; the chosen one is pressed', async () => {
+    const t = await mk(); t.shell.setRelations(t.rels, new Set());
+    const rows = [...t.root.querySelectorAll<HTMLButtonElement>('.lb-doms .rel button')];
+    expect(rows).toHaveLength(Math.min(10, t.rels.length));
+    expect(rows[0]!.textContent).toBe(`${t.rels[0]!.label}${t.rels[0]!.facts.size}`);
+    expect(rows[0]!.querySelector('path')!.parentElement!.getAttribute('stroke')).toMatch(/^rgb\(/);
+    rows[0]!.click(); expect(t.calls).toEqual([t.rels[0]!.kind]);
+    t.shell.setRelations(t.rels, new Set([t.rels[0]!.kind]));
+    expect(t.root.querySelector<HTMLButtonElement>('.lb-doms .rel button')!.getAttribute('aria-pressed')).toBe('true');
+  });
+  it('the Relations section is hidden when there are none, and folds', async () => {
+    const t = await mk(); t.shell.setRelations([], new Set());
+    const [, rTitle] = [...t.root.querySelectorAll<HTMLButtonElement>('.lb-doms .sh')]; expect(rTitle!.hidden).toBe(true);
+    t.shell.setRelations(t.rels, new Set()); expect(rTitle!.hidden).toBe(false);
+    rTitle!.click(); expect(t.root.querySelector<HTMLElement>('.lb-doms .rel')!.hidden).toBe(true);
+  });
+  it('the idle card changes with the mode: its own title and rows', async () => {
+    const t = await mk();
+    t.shell.setFocusIdle(true, undefined, { title: 'Relations', rows: [['Served by', '3', '#fff'], ['Depends on', '2', '#fff']] });
+    expect(t.root.querySelector('.lb-idle .hd')!.textContent).toContain('Relations');
+    expect([...t.root.querySelectorAll('.lb-idle .st div')].map((d) => d.textContent)).toEqual(['3Served by', '2Depends on']);
+    expect((t.root.querySelector('.lb-idle') as HTMLElement).dataset['view']).toBe('relations');
+    t.shell.setFocusIdle(true, { fresh: 1, stale: 0, missing: 0, alarm: 0, total: 1 });
+    expect(t.root.querySelector('.lb-idle .hd')!.textContent).toContain('Focus');
+  });
+});
+
+describe('node age labels', () => {
+  const orb = readFileSync('src/scene/orb.ts', 'utf8');
+  it('fresh nodes are clean: a marker (ring, age) exists only for stale, missing and flagged nodes', () => {
+    expect(orb).toMatch(/f\.state !== 'stale' && f\.state !== 'missing' && f\.state !== 'alarm'\)\) continue/);
+  });
+  it('the age is hidden by default and shows on hover, focus, selection, or always when flagged', () => {
+    expect(orb).toMatch(/\.lb-mark b\{[^}]*display:none\}/);
+    expect(orb).toContain('.lb-mark:hover b,.lb-mark:focus-visible b,.lb-mark[data-sel=true] b,.lb-mark[data-state=alarm] b{display:block}');
+    expect(orb).toContain("m.el.dataset['sel'] = String(m.id === selId)");
+  });
+  it('missing information keeps its "?" and has no age text', () => {
+    expect(orb).toContain("if (f.state === 'missing') i.textContent = '?'; else b.textContent");
+    expect(orb).toContain("if (f.state !== 'missing') el.append(b)");
   });
 });

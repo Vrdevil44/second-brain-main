@@ -9,7 +9,8 @@ import type { Answered, Ask, BrainState, Fact, FactState, Health, RecordDetail }
 export type MspState = 'fresh' | 'stale' | 'missing-info';
 export interface MspSummary { source: string; windowDays: number; asOf: string; totalRecords: number; fresh: number; stale: number; missingInfo: number; openQuestions: number }
 export interface MspNode { id: string; label: string; isClientRecord: boolean; state: MspState; hasMissingInfo: boolean; ageDays: number | null; lastVerified: string | null; reasons: string[]; openQuestionId: string | null }
-export interface MspGraph { summary: MspSummary; nodes: MspNode[] }
+export interface MspEdge { source: string; target: string; type: string }
+export interface MspGraph { summary: MspSummary; nodes: MspNode[]; edges: MspEdge[] }
 export interface MspQuestion { questionId: string; clientId: string; question: string }
 export interface MspAnswerSide { status: string; ageDays: number | null; lastVerified: string | null; reasons: string[] }
 export interface MspAnswer { clientId: string; before: MspAnswerSide; after: MspAnswerSide; remainingQuestions: number }
@@ -52,7 +53,10 @@ export function parseGraph(raw: unknown): MspGraph {
       reasons: strings(n['reasons']), openQuestionId: strOrNull(n['openQuestionId']),
     });
   }
-  return { summary, nodes };
+  // relations: kept when well formed, skipped when not (they only decorate the orb)
+  const edges: MspEdge[] = [];
+  if (Array.isArray(raw['edges'])) for (const e of raw['edges']) if (isObj(e) && typeof e['source'] === 'string' && typeof e['target'] === 'string' && typeof e['type'] === 'string') edges.push({ source: e['source'], target: e['target'], type: e['type'] });
+  return { summary, nodes, edges };
 }
 
 export function parseQuestions(raw: unknown): MspQuestion[] {
@@ -94,7 +98,7 @@ export function mspToState(g: MspGraph, questions: MspQuestion[]): { state: Brai
     if (n.state !== 'fresh' && q) asks.push({ id: q.questionId, factId: i, question: q.question });
   });
   const fresh = facts.filter((f) => f.state === 'fresh').length;
-  return { state: { regions: REGIONS, facts, edges: [], asks, coherence: facts.length ? (fresh / facts.length) * 100 : 0, fresh, feeds: 0 }, ids };
+  return { state: { regions: REGIONS, facts, edges: g.edges.map((e) => ({ from: e.source, to: e.target, kind: e.type })), asks, coherence: facts.length ? (fresh / facts.length) * 100 : 0, fresh, feeds: 0 }, ids };
 }
 
 export function answeredFrom(prev: Fact, a: MspAnswer): Answered {

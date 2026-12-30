@@ -3,10 +3,11 @@ import type { BrainState, Fact } from '../data/types';
 import { isTyping } from '../ui/keys';
 import { separate } from '../ui/layout';
 import { HEAT, cortexAt, domainBlend, meshEdges, regionHeat, surfacePoints } from './cortex';
+import { relations, type Rel } from '../ui/relations';
 import { HUE, PLACE, calm, factPosition, seeded, vec, volumePoints, type V3 } from './math';
 
 export type OrbMode = 'explore' | 'map' | 'connect' | 'analyze';
-export interface Orb { dispose(): void; setState(state: BrainState): void; /** Pause the slow idle turn (for example while a panel is open). */ hold(on: boolean): void; /** Turn the orb so a fact faces the viewer. */ focus(factId: number): void; /** Softer star-heart (all clear). */ setQuiet(on: boolean): void; /** Dim every fact that is not in the set (null shows all). */ setFilter(ids: Set<number> | null): void; /** Explore (cortex), Map (domains spread and named), Connect (relations), Analyze (staleness heat). */ setMode(mode: OrbMode): void; mode(): OrbMode }
+export interface Orb { dispose(): void; setState(state: BrainState): void; /** Pause the slow idle turn (for example while a panel is open). */ hold(on: boolean): void; /** Turn the orb so a fact faces the viewer. */ focus(factId: number): void; /** Softer star-heart (all clear). */ setQuiet(on: boolean): void; /** Dim every fact that is not in the set (null shows all). */ setFilter(ids: Set<number> | null): void; /** Explore (cortex), Map (domains spread and named), Connect (relations), Analyze (staleness heat). */ setMode(mode: OrbMode): void; mode(): OrbMode; /** Highlight the arcs of these relation kinds (null: none chosen). */ setRelations(kinds: ReadonlySet<string> | null): void }
 export interface OrbOptions { onPick?: (fact: Fact) => void }
 
 const ZMIN = 4 / 2.2; // closest camera distance
@@ -153,7 +154,9 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
   // fact dots. Fresh: plain. Stale: dim dot + amber ring + age (a button). Missing: "?" badge (a button).
   const STYLE = `.lb-mark{position:absolute;left:0;top:0;width:26px;height:26px;margin:-13px 0 0 -13px;pointer-events:auto;background:none;border:0;padding:0;color:#ffb85a;font:600 11px system-ui,sans-serif;cursor:pointer;will-change:transform}
 .lb-mark i{position:absolute;inset:0;box-sizing:border-box;border-radius:50%;border:1.5px solid rgba(255,184,90,.75);box-shadow:0 0 8px rgba(255,184,90,.35)}
-.lb-mark b{position:absolute;left:23px;top:21px;font-weight:600;white-space:nowrap;text-shadow:0 0 4px #000}
+.lb-mark b{position:absolute;left:23px;top:21px;font-weight:600;white-space:nowrap;text-shadow:0 0 4px #000;display:none}
+.lb-mark:hover b,.lb-mark:focus-visible b,.lb-mark[data-sel=true] b,.lb-mark[data-state=alarm] b{display:block}
+.lb-mark[data-state=alarm]{color:#ff8a8a}.lb-mark[data-state=alarm] i{border-color:rgba(255,110,110,.85);box-shadow:0 0 8px rgba(255,90,90,.4)}
 .lb-mark[data-state=missing]{width:18px;height:18px;margin:-9px 0 0 -9px;color:#bcd2ff}
 .lb-mark[data-state=missing] i{border:1px solid #8fb0ff;background:rgba(14,22,48,.92);box-shadow:none;font:600 12px/16px system-ui,sans-serif;font-style:normal;text-align:center}
 .lb-mark:hover i{background-color:rgba(255,184,90,.14)}.lb-calm .lb-mark,.lb-calm .lb-mark i{transition:none;animation:none}
@@ -174,7 +177,8 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
   let selId: number | null = null, hoverFact: Fact | null = null;
   const factGroup = new THREE.Group(); orb.add(factGroup);
   let arcs: THREE.LineSegments | null = null;
-  let markers: { el: HTMLButtonElement; p: THREE.Vector3 }[] = [];
+  let relSel: ReadonlySet<string> | null = null, rels: Rel[] = [];
+  let markers: { el: HTMLButtonElement; p: THREE.Vector3; id: number }[] = [];
   let pickable: { f: Fact; p: THREE.Vector3 }[] = [];
   const STATE_RGB: Record<string, V3> = { fresh: [...HEAT.fresh], stale: [...HEAT.stale], missing: [...HEAT.missing], alarm: [...HEAT.alarm] };
 
@@ -216,29 +220,34 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
       const out = filter !== null && !filter.has(f.id); // filtered out: a faint dot, no marker
       dots.push({ v: pos, c: [...c, out ? 0.1 : f.state === 'stale' ? 0.5 : f.state === 'missing' ? 0.75 : 1] as Dot['c'], s: out ? 12 : f.state === 'alarm' ? 28 : 22, h: STATE_RGB[f.state] ?? STATE_RGB['fresh']! });
       if (!out) pickable.push({ f, p: new THREE.Vector3(...pos) });
-      if (out || (f.state !== 'stale' && f.state !== 'missing')) continue;
+      if (out || (f.state !== 'stale' && f.state !== 'missing' && f.state !== 'alarm')) continue;
       const el = document.createElement('button');
       el.type = 'button'; el.className = 'lb-mark'; el.dataset['state'] = f.state; el.dataset['fact'] = String(f.id); el.title = f.key;
-      el.setAttribute('aria-label', f.state === 'stale' ? `${f.key}: stale, ${f.daysSinceVerified} days old. Open question` : `${f.key}: information missing. Open question`);
+      el.setAttribute('aria-label', f.state === 'alarm' ? `${f.key}: flagged, ${f.daysSinceVerified} days old. Open question` : f.state === 'stale' ? `${f.key}: stale, ${f.daysSinceVerified} days old. Open question` : `${f.key}: information missing. Open question`);
       const i = document.createElement('i'); const b = document.createElement('b');
-      if (f.state === 'stale') b.textContent = `${f.daysSinceVerified}d`; else i.textContent = '?';
-      el.append(i); if (f.state === 'stale') el.append(b);
+      if (f.state === 'missing') i.textContent = '?'; else b.textContent = `${f.daysSinceVerified}d`; // age shows on hover, focus or selection, and always on a flagged node
+      el.append(i); if (f.state !== 'missing') el.append(b);
       el.addEventListener('click', () => opts.onPick?.(f));
       el.addEventListener('pointerenter', () => { hover++; });
       el.addEventListener('pointerleave', () => { hover = Math.max(0, hover - 1); });
       layer.appendChild(el);
-      markers.push({ el, p: new THREE.Vector3(...pos) });
+      markers.push({ el, p: new THREE.Vector3(...pos), id: f.id });
     }
     factGroup.add(cloud(dots, factMat));
     // relations: arcs lifted off the surface between the facts of related nodes (shown in Connect)
     if (arcs) { arcs.geometry.dispose(); orb.remove(arcs); arcs = null; }
     const ap: number[] = [], ac: number[] = [];
-    for (const e of st.edges) {
-      const a = byNode.get(e.from), b = byNode.get(e.to); if (!a || !b) continue;
-      const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
-      const M = A.clone().add(B).multiplyScalar(0.5); M.setLength(Math.min(1.5, 1.04 + A.distanceTo(B) * 0.32));
-      const pts = new THREE.QuadraticBezierCurve3(A, M, B).getPoints(20);
-      for (let i = 0; i < pts.length - 1; i++) { ap.push(pts[i]!.x, pts[i]!.y, pts[i]!.z, pts[i + 1]!.x, pts[i + 1]!.y, pts[i + 1]!.z); const k = [0.62, 0.78, 1, 0.9]; ac.push(...k, ...k); }
+    rels = relations(st.edges, new Set(st.facts.map((f) => f.nodeId)));
+    for (const r of rels) {
+      const on = !relSel || relSel.has(r.kind), a = relSel ? (on ? 1 : 0.07) : 0.6;
+      for (const [na, nb] of r.links) {
+        const pa = byNode.get(na), pb = byNode.get(nb); if (!pa || !pb) continue;
+        const A = new THREE.Vector3(...pa), B = new THREE.Vector3(...pb);
+        const M = A.clone().add(B).multiplyScalar(0.5); M.setLength(Math.min(1.5, 1.04 + A.distanceTo(B) * 0.32));
+        const pts = new THREE.QuadraticBezierCurve3(A, M, B).getPoints(20);
+        const k = [Math.min(1, r.color[0] + 0.25), Math.min(1, r.color[1] + 0.25), Math.min(1, r.color[2] + 0.25), a];
+        for (let i = 0; i < pts.length - 1; i++) { ap.push(pts[i]!.x, pts[i]!.y, pts[i]!.z, pts[i + 1]!.x, pts[i + 1]!.y, pts[i + 1]!.z); ac.push(...k, ...k); }
+      }
     }
     if (ap.length) {
       const g = new THREE.BufferGeometry();
@@ -308,7 +317,8 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
   let quiet = false, goal: [number, number] | null = null, fit = 1, yaw = 0, pitch = 0, vy = 0, vp = 0, zoomGoal = 4, zview = 4, t = 0, last: number | null = null, raf = 0;
   let drag: { x: number; y: number; sx: number; sy: number } | null = null, mouse: { x: number; y: number } | null = null;
   const clampPitch = (p: number) => Math.max(-1.2, Math.min(1.2, p));
-  const goals = (m: OrbMode) => ({ heat: m === 'analyze' ? 1 : 0, dom: m === 'map' ? 1 : 0, spread: m === 'map' ? 1 : 0, gain: m === 'connect' ? 2.6 : m === 'map' ? 0.55 : m === 'analyze' ? 0.8 : 1, arc: m === 'connect' ? 1 : 0 });
+  // a chosen relation lights its arcs in any mode
+  const goals = (m: OrbMode) => ({ heat: m === 'analyze' ? 1 : 0, dom: m === 'map' ? 1 : 0, spread: m === 'map' ? 1 : 0, gain: m === 'connect' ? 2.6 : relSel ? 1.5 : m === 'map' ? 0.55 : m === 'analyze' ? 0.8 : 1, arc: m === 'connect' || relSel ? 1 : 0 });
 
   const resize = () => {
     const w = root.clientWidth || 1, h = root.clientHeight || 1;
@@ -350,6 +360,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
     const sp = 1 + 0.16 * ease.spread;
     const shown: { m: (typeof markers)[number]; x: number; y: number }[] = [];
     for (const m of markers) {
+      m.el.dataset['sel'] = String(m.id === selId);
       v.copy(m.p).multiplyScalar(sp).applyMatrix4(orb.matrixWorld);
       const front = v.z > 0; v.project(camera);
       m.el.style.visibility = front ? 'visible' : 'hidden';
@@ -432,6 +443,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
     setQuiet(on: boolean) { quiet = on; if (still.matches) draw(); },
     setMode(m: OrbMode) { mode = m; root.dataset['orbMode'] = m; if (still.matches) draw(); },
     mode: () => mode,
+    setRelations(kinds: ReadonlySet<string> | null) { relSel = kinds && kinds.size ? new Set(kinds) : null; buildFacts(shown); draw(); },
     focus(factId: number) {
       const p = positions.get(factId); if (!p) return;
       selId = factId;

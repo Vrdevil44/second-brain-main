@@ -1,4 +1,5 @@
 import type { BrainState } from '../data/types';
+import type { Rel } from './relations';
 import type { Summary } from './summary';
 
 export type ShellMode = 'explore' | 'map' | 'connect' | 'analyze';
@@ -24,7 +25,7 @@ const svg = (d: string, n = 20) => `<svg aria-hidden="true" width="${n}" height=
 
 export interface ShellHandlers {
   onQueue(): void; onChanges(): void; onMode(m: ShellMode): void;
-  onDomain(name: string): void; onSync(): void;
+  onDomain(name: string): void; /** A relation row was clicked: filter to it and light its edges. */ onRelation(kind: string): void; onSync(): void;
   /** Dump: free text into the brain. Resolves to a short message to show. */ onDump(text: string): Promise<string>;
   /** Ask: look something up. Resolves to a short message to show. */ onAsk(text: string): Promise<string>;
 }
@@ -35,7 +36,8 @@ export interface Shell {
   setPressed(v: { queue: boolean; changes: boolean }): void;
   setMode(m: ShellMode): void;
   setDomains(state: BrainState, selected: ReadonlySet<string>): void;
-  setFocusIdle(idle: boolean, base?: Summary): void;
+  /** Relations legend: one row per kind with an icon in the relation's colour and a count of the records it touches. */ setRelations(rels: readonly Rel[], selected: ReadonlySet<string>): void;
+  /** The idle Focus card: state counts, or `view` rows (Map, Connect and Analyze show their own). */ setFocusIdle(idle: boolean, base?: Summary, view?: { title: string; rows: ReadonlyArray<[string, string, string]> }): void;
   focusSearch(): void;
   setSynced(label: string, tone: 'ok' | 'warn'): void;
   dispose(): void;
@@ -64,8 +66,9 @@ const CSS = `
 .lb-doms li button:hover{background:rgba(120,130,255,.09)}.lb-doms li button[aria-pressed=true]{background:rgba(120,130,255,.15);border-color:rgba(130,150,255,.3)}
 .lb-doms i.dot{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}
 .lb-doms .n{margin-left:auto;color:#8d97b2;font-variant-numeric:tabular-nums}.lb-doms .flag{width:6px;height:6px;border-radius:50%;background:#ffb85a;flex:none}
-.lb-doms .rel{display:flex;flex-wrap:wrap;gap:6px;padding:2px}.lb-doms .rel span{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border:1px solid rgba(140,150,230,.18);border-radius:12px;color:#aab3c9;font-size:12px}
-.lb-doms .rel span::before{content:'';width:12px;height:1.5px;background:#9fb0ff;border-radius:1px}
+.lb-doms .rel{display:flex;flex-direction:column;gap:2px}.lb-doms .rel button{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;height:32px;padding:0 8px;color:inherit;background:none;border:1px solid transparent;border-radius:9px;cursor:pointer;font:inherit;text-align:left}
+.lb-doms .rel button:hover{background:rgba(120,130,255,.09)}.lb-doms .rel button[aria-pressed=true]{background:rgba(120,130,255,.15);border-color:rgba(130,150,255,.3)}
+.lb-doms .rel svg{flex:none}.lb-doms .rel .n{margin-left:auto;color:#8d97b2;font-variant-numeric:tabular-nums}
 .lb-doms.lb-collapsed .body{display:none}
 .lb-idle{position:absolute;z-index:2;right:16px;top:64px;width:min(280px,calc(100% - 32px));box-sizing:border-box;padding:12px 14px;font:14px system-ui,sans-serif;color:#c9d1e6;background:rgba(4,6,14,.6);border:1px solid rgba(140,150,230,.14);border-radius:14px;backdrop-filter:blur(8px)}
 .lb-idle[hidden]{display:none}.lb-idle .hd{display:flex;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid rgba(140,150,230,.14);color:#e6ebff}
@@ -167,13 +170,25 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
       b.append(r.name); if (open) mk('span', 'flag', b); const n = mk('span', 'n', b); n.textContent = String(facts.length);
       b.addEventListener('click', () => h.onDomain(r.name)); return li;
     }));
-    const kinds = new Map<string, number>(); st.edges.forEach((e) => kinds.set(e.kind, (kinds.get(e.kind) ?? 0) + 1));
-    rTitle.hidden = kinds.size === 0; rList.hidden = kinds.size === 0 || rTitle.getAttribute('aria-expanded') !== 'true';
-    rList.replaceChildren(...[...kinds].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => { const s = document.createElement('span'); s.textContent = n > 1 ? `${k} ${n}` : k; return s; }));
   };
-  const setFocusIdle = (on: boolean, base?: Summary) => {
+  const setRelations = (rels: readonly Rel[], sel: ReadonlySet<string>) => {
+    rTitle.hidden = rels.length === 0; rList.hidden = rels.length === 0 || rTitle.getAttribute('aria-expanded') !== 'true';
+    rList.replaceChildren(...rels.slice(0, 10).map((r) => {
+      const b = mk('button', ''); b.type = 'button'; b.dataset['rel'] = r.kind; b.setAttribute('aria-pressed', String(sel.has(r.kind)));
+      b.title = sel.has(r.kind) ? `${r.label} (filter on)` : `Show only ${r.label.toLowerCase()}`; b.setAttribute('aria-label', `${r.label}: ${r.facts.size} records`);
+      const c = `rgb(${r.color.map((n) => Math.round(n * 255)).join(',')})`;
+      b.innerHTML = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"><path d="M4 18C8 8 16 8 20 18"/><circle cx="4" cy="18" r="1.6" fill="${c}"/><circle cx="20" cy="18" r="1.6" fill="${c}"/></svg>`;
+      b.append(r.label); const n = mk('span', 'n', b); n.textContent = String(r.facts.size);
+      b.addEventListener('click', () => h.onRelation(r.kind)); return b;
+    }));
+  };
+  const idleTitle = idle.querySelector<HTMLElement>('.hd')!;
+  const setFocusIdle = (on: boolean, base?: Summary, view?: { title: string; rows: ReadonlyArray<[string, string, string]> }) => {
     idle.hidden = !on;
-    if (base) {
+    idleTitle.firstChild!.nextSibling!.textContent = view?.title ?? 'Focus';
+    idle.dataset['view'] = view ? view.title.toLowerCase() : 'focus';
+    if (view) idleSt.replaceChildren(...view.rows.map(([l, n, c]) => { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = n; const i = document.createElement('i'); i.style.background = c; d.append(b, i, l); return d; }));
+    else if (base) {
       const rows: Array<[string, number, string]> = [['Fresh', base.fresh, '#5fe0b8'], ['Stale', base.stale, '#ffb85a'], ['Missing', base.missing, '#8fb0ff'], ['Flagged', base.alarm, '#ff8080']];
       idleSt.replaceChildren(...rows.map(([l, n, c]) => { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = String(n); const i = document.createElement('i'); i.style.background = c; d.append(b, i, l); return d; }));
     }
@@ -181,7 +196,7 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
   setFocusIdle(true);
   if (window.matchMedia?.('(max-width: 560px)').matches) { doms.hidden = true; bDoms.setAttribute('aria-pressed', 'false'); root.style.setProperty('--lb-left', '56px'); } // small screens start with the orb only
   return {
-    searchHost: host, questionsButton: () => bQueue, setPressed, setMode, setDomains, setFocusIdle,
+    searchHost: host, questionsButton: () => bQueue, setPressed, setMode, setDomains, setRelations, setFocusIdle,
     focusSearch() { if (doms.hidden) bDoms.click(); host.querySelector('input')?.focus(); },
     setSynced() { /* the strip shows the status; kept for callers that want a label */ },
     dispose() { [side, top, doms, idle, dock, style].forEach((e) => e.remove()); },
