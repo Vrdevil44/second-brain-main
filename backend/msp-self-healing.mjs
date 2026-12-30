@@ -90,8 +90,11 @@ export function verifyMspWriteToken(provided, expected = process.env.MSP_WRITE_T
 }
 
 export const DEFAULT_WINDOW_DAYS = 30;
+export const SNAPSHOT_SCHEMA_VERSION = "msp-snapshot.v1";
 export const MAX_ANSWER_LEN = 2000;
 export const MAX_PATCH_NOTES_LEN = 1000;
+export const MAX_IMPORT_RECORDS = 500;
+export const MAX_IMPORT_CHANGELOG = 2000;
 export const DEFAULT_CHANGELOG_LIMIT = 50;
 export const MAX_CHANGELOG_LIMIT = 200;
 export const DEFAULT_QUESTIONS_LIMIT = 50;
@@ -102,6 +105,20 @@ export const PATCH_ALLOWED_FIELDS = Object.freeze([
   "complianceReviewed",
   "migrationPlanConfirmed",
   "status"
+]);
+export const SNAPSHOT_RECORD_ALLOWED_FIELDS = Object.freeze([
+  "clientId",
+  "label",
+  "status",
+  "lastVerified",
+  "factCount",
+  "hasCompliance",
+  "hasOperationalNote",
+  "isLegacyStack",
+  "complianceReviewed",
+  "migrationPlanConfirmed",
+  "notes",
+  "updates"
 ]);
 const ALLOWED_STATUS_VALUES = new Set(["active", "attention", "remediation"]);
 const DAY_MS = 86400 * 1000;
@@ -885,5 +902,230 @@ export function getSyntheticHealth({
     stateStatus,
     writeAuth: writeAuth === "enabled" ? "enabled" : "disabled",
     uptimeSeconds: Math.max(0, Math.floor(Number(uptimeSeconds) || 0))
+  };
+}
+
+function writeTextAtomic(filePath, text) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, text, "utf8");
+  fs.renameSync(tmp, filePath);
+}
+
+export function computeSnapshotChecksum({ schemaVersion, records, changelog }) {
+  const canonical = JSON.stringify({ schemaVersion, records, changelog });
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+function readAllChangelogEntries(changelogFile) {
+  if (!changelogFile || !fs.existsSync(changelogFile)) return [];
+  const raw = fs.readFileSync(changelogFile, "utf8").trim();
+  if (!raw) return [];
+  const out = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch (e) {}
+  }
+  return out;
+}
+
+export function exportSyntheticSnapshot({ graph, stateFile, changelogFile }) {
+  const state = loadSyntheticState({ graph, stateFile });
+  const records = state.records.map((r) => {
+    const clean = {};
+    for (const k of SNAPSHOT_RECORD_ALLOWED_FIELDS) {
+      if (r[k] !== undefined) clean[k] = r[k];
+    }
+    return clean;
+  });
+  const changelog = readAllChangelogEntries(changelogFile);
+  const schemaVersion = SNAPSHOT_SCHEMA_VERSION;
+  const checksum = computeSnapshotChecksum({ schemaVersion, records, changelog });
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    schemaVersion,
+    exportedAt: new Date().toISOString(),
+    recordCount: records.length,
+    changelogCount: changelog.length,
+    checksum,
+    records,
+    changelog
+  };
+}
+
+export function importSyntheticSnapshot({
+  graph,
+  stateFile,
+  changelogFile,
+  snapshot,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+    return { ok: false, status: 400, error: "snapshot must be a JSON object" };
+  }
+  if (snapshot.schemaVersion !== SNAPSHOT_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      status: 400,
+      error: "unsupported_schema_version",
+      expected: SNAPSHOT_SCHEMA_VERSION,
+      received: snapshot.schemaVersion ?? null
+    };
+  }
+  if (!Array.isArray(snapshot.records) || snapshot.records.length < 1 || snapshot.records.length > MAX_IMPORT_RECORDS) {
+    return { ok: false, status: 400, error: `records must be an array of 1..${MAX_IMPORT_RECORDS} items` };
+  }
+  if (!Array.isArray(snapshot.changelog) || snapshot.changelog.length > MAX_IMPORT_CHANGELOG) {
+    return { ok: false, status: 400, error: `changelog must be an array of 0..${MAX_IMPORT_CHANGELOG} items` };
+  }
+  if (typeof snapshot.checksum !== "string" || !/^[0-9a-f]{64}$/i.test(snapshot.checksum.trim())) {
+    return { ok: false, status: 400, error: "invalid_checksum_format" };
+  }
+
+  const expectedChecksum = computeSnapshotChecksum({
+    schemaVersion: snapshot.schemaVersion,
+    records: snapshot.records,
+    changelog: snapshot.changelog
+  });
+  if (snapshot.checksum.trim().toLowerCase() !== expectedChecksum) {
+    return { ok: false, status: 400, error: "checksum_mismatch" };
+  }
+
+  const allowedSet = new Set(SNAPSHOT_RECORD_ALLOWED_FIELDS);
+  const cleanRecords = [];
+  for (let i = 0; i < snapshot.records.length; i++) {
+    const r = snapshot.records[i];
+    if (!r || typeof r !== "object" || Array.isArray(r)) {
+      return { ok: false, status: 400, error: "invalid_record", index: i };
+    }
+    const unknown = Object.keys(r).filter((k) => !allowedSet.has(k));
+    if (unknown.length > 0) {
+      return { ok: false, status: 400, error: "unknown_record_field", index: i, fields: unknown };
+    }
+    if (typeof r.clientId !== "string" || !r.clientId.trim().startsWith("client-")) {
+      return { ok: false, status: 400, error: "invalid_client_id", index: i };
+    }
+    if (typeof r.label !== "string" || !r.label.trim()) {
+      return { ok: false, status: 400, error: "invalid_label", index: i };
+    }
+    if (r.notes !== undefined && r.notes !== null) {
+      if (typeof r.notes !== "string" || r.notes.length > MAX_PATCH_NOTES_LEN) {
+        return { ok: false, status: 400, error: "invalid_notes", index: i };
+      }
+      const priv = scanPrivacy(r.notes);
+      if (!priv.clean) return { ok: false, status: 422, error: "privacy_refused", index: i, patterns: priv.patterns };
+    }
+    cleanRecords.push({
+      clientId: r.clientId.trim(),
+      label: r.label.trim(),
+      status: typeof r.status === "string" ? r.status : "active",
+      lastVerified: r.lastVerified ?? null,
+      factCount: Number.isFinite(Number(r.factCount)) ? Number(r.factCount) : 0,
+      hasCompliance: Boolean(r.hasCompliance),
+      hasOperationalNote: Boolean(r.hasOperationalNote),
+      isLegacyStack: Boolean(r.isLegacyStack),
+      ...(r.complianceReviewed !== undefined ? { complianceReviewed: Boolean(r.complianceReviewed) } : {}),
+      ...(r.migrationPlanConfirmed !== undefined ? { migrationPlanConfirmed: Boolean(r.migrationPlanConfirmed) } : {}),
+      ...(r.notes !== undefined ? { notes: r.notes } : {}),
+      updates: Array.isArray(r.updates) ? r.updates : []
+    });
+  }
+
+  for (let i = 0; i < snapshot.changelog.length; i++) {
+    const entry = snapshot.changelog[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return { ok: false, status: 400, error: "invalid_changelog_entry", index: i };
+    }
+  }
+
+  const beforeSummary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays, asOf });
+
+  const newState = {
+    version: 1,
+    source: "synthetic-msp-copy",
+    importedAt: new Date().toISOString(),
+    records: cleanRecords
+  };
+  if (stateFile) {
+    writeJsonAtomic(stateFile, newState);
+  }
+
+  const importLogEntry = {
+    at: newState.importedAt,
+    source: "synthetic-msp-copy",
+    action: "import",
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    recordCount: cleanRecords.length,
+    importedChecksum: expectedChecksum,
+    before: { fresh: beforeSummary.fresh, stale: beforeSummary.stale, openQuestions: beforeSummary.openQuestions }
+  };
+
+  if (changelogFile) {
+    const allEntries = [...snapshot.changelog, importLogEntry];
+    writeTextAtomic(changelogFile, allEntries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  }
+
+  const afterSummary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays, asOf });
+  importLogEntry.after = { fresh: afterSummary.fresh, stale: afterSummary.stale, openQuestions: afterSummary.openQuestions };
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    recordCount: cleanRecords.length,
+    checksum: expectedChecksum,
+    beforeSummary,
+    afterSummary,
+    logEntry: importLogEntry
+  };
+}
+
+export function getSyntheticMeta({
+  graph,
+  graphRawBuffer,
+  stateFile,
+  changelogFile,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  let stateSource = "seed";
+  if (stateFile && fs.existsSync(stateFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      if (parsed && Array.isArray(parsed.records)) stateSource = "local-file";
+    } catch (e) {}
+  }
+
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
+  const seedBuf = Buffer.isBuffer(graphRawBuffer)
+    ? graphRawBuffer
+    : Buffer.from(JSON.stringify(graph || {}), "utf8");
+  const seedDatasetHash = createHash("sha256").update(seedBuf).digest("hex");
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    windowDays: w,
+    asOf: d,
+    stateSource,
+    seedDatasetHash,
+    counts: {
+      totalRecords: summary.totalRecords,
+      fresh: summary.fresh,
+      stale: summary.stale,
+      missingInfo: summary.missingInfo,
+      openQuestions: summary.openQuestions,
+      changelogTotal: summary.changelogTotal
+    }
   };
 }
