@@ -94,3 +94,12 @@ test('original portal first impression: Domains/Relations open, graph frames ear
   assert.match(u, /S\.userMovedCamera = true; stopRotation\(\)/);
   assert.match(u, /if \(s\.earlyFitTimer\) clearTimeout\(s\.earlyFitTimer\)/);
 });
+
+test('File this and attachment filing save locally, never ask for a token', () => {
+  assert.ok(!/Filing needs your GitHub token/.test(app), 'no token filing prompt');
+  assert.match(app, /function downloadLocal\(name, text, type\)/);
+  assert.match(app, /second-brain-filed-' \+ rec\.id \+ '\.md'/);
+  assert.match(app, /kind: 'synthetic-local-filing'/);
+  assert.match(app, /Saved on this device\. Nothing was sent anywhere\./);
+  assert.ok(!/Attach files to file into the brain/.test(html), 'attach copy is local truth');
+});

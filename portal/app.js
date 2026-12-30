@@ -8562,7 +8562,16 @@ function expandQueryVariants(q, groups) {
   };
 
   // ---- attachments: the Dump panel's validator and limits, reused as they are
-  const FILE_TOKEN_WORDS = 'Filing needs your GitHub token — add it in Settings. Asking works without it.';
+  // Local synthetic mode: filing saves a file on this device. No token, no upload.
+  const FILE_LOCAL_WORDS = 'Saved on this device. Nothing was sent anywhere.';
+  function downloadLocal(name, text, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/markdown' }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return name;
+  }
   askBar.attachments = [];
   askBar.fileSession = null;
   askBar.filingThis = {};
@@ -8571,10 +8580,20 @@ function expandQueryVariants(q, groups) {
     return (async () => {
       if (!rec || !rec.id || rec.filedThis || askBar.filingThis[rec.id]) return;
       const gate = (words) => { askBar.openPanel(); askBar.setCaption(words, false); };
-      const token = getToken();
-      if (!token) { gate(FILE_TOKEN_WORDS); return; }
-      const fmt = tokenFormatError(token);
-      if (fmt) { gate('Saved token is invalid: ' + fmt); return; }
+      // Local synthetic mode: save this turn as a Markdown file on this device.
+      const quoteLines = (s) => String(s || '').split('\n').map((l) => '> ' + l).join('\n');
+      const filedParts = ['# Conversation filing (file-this)\n\nTurn at ' + new Date(rec.ts || Date.now()).toISOString() + '\n'];
+      if (rec.quote && (rec.quote.question || rec.quote.answer)) {
+        filedParts.push('\n## Context (quoted)\n\n' + quoteLines([rec.quote.question, rec.quote.answer].filter(Boolean).join('\n')) + '\n');
+      }
+      if (rec.question) filedParts.push('\n## Question\n\n' + quoteLines(rec.question) + '\n');
+      if (rec.answer) filedParts.push('\n## Answer\n\n' + quoteLines(rec.answer) + '\n');
+      downloadLocal('second-brain-filed-' + rec.id + '.md', filedParts.join(''));
+      rec.filedThis = true;
+      askBar.saveThread();
+      if (btn) { btn.disabled = true; btn.textContent = 'Filed'; }
+      gate(FILE_LOCAL_WORDS);
+      return;
       askBar.filingThis[rec.id] = true;
       if (btn) { btn.disabled = true; btn.textContent = 'Filing…'; }
       const q = (s) => String(s || '').split('\n').map((l) => '> ' + l).join('\n');
@@ -8732,10 +8751,21 @@ function expandQueryVariants(q, groups) {
     if (askBar.micStop) askBar.micStop();
     const input = $('#askbar-input');
     const gate = (words) => { askBar.openPanel(); askBar.setCaption(words, false); };
-    const token = getToken();
-    if (!token) { gate(FILE_TOKEN_WORDS); return; }
-    const fmt = tokenFormatError(token);
-    if (fmt) { gate('Saved token is invalid: ' + fmt); return; }
+    // Local synthetic mode: save note + attachment list as a JSON file here.
+    {
+      const text = String(input.value || '');
+      const files = askBar.attachments;
+      if (files.length > MAX_FILES) { gate('Too many files. The limit is ' + MAX_FILES + '.'); return; }
+      for (const f of files) { const err = validateFile(f.file); if (err) { gate(err); return; } }
+      const now = new Date(), pad = (n) => String(n).padStart(2, '0');
+      const day = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+      const body = { kind: 'synthetic-local-filing', savedAt: now.toISOString(), note: text.trim(), files: files.map((f) => ({ name: f.name, size: f.file.size })) };
+      downloadLocal('second-brain-filing-' + day + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.json', JSON.stringify(body, null, 2), 'application/json');
+      askBar.attachments = []; askBar.fileSession = null; input.value = '';
+      askBar.renderAttachments(); askBar.renderAttachErrors([]); askBar.onInput(); askBar.refresh();
+      gate(FILE_LOCAL_WORDS);
+      return;
+    }
     const text = String(input.value || '');
     const files = askBar.attachments;
     if (files.length > MAX_FILES) { gate('Too many files. The limit is ' + MAX_FILES + '.'); return; }
