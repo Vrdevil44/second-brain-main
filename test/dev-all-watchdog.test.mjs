@@ -107,6 +107,22 @@ test("dev-all watchdog automatically restarts crashed backend, logs recovery, re
   });
 
   try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("dev-all startup timeout")), 20000);
+      let out = "";
+      child.stdout.on("data", (c) => {
+        out += c.toString("utf8");
+        if (out.includes("Second Brain local demo READY:")) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`dev-all exited early with code ${code}`));
+      });
+    });
+
     const initialPids = await waitForFileJson(
       pidFile,
       (d) => d?.services?.backend && d?.services?.portal && d?.services?.orb

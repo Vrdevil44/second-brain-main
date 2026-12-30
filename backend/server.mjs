@@ -28,6 +28,7 @@ import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowT
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
 import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
 import { ONBOARDING_QUESTIONS, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, onboardClient, buildDocBrainGraph } from "./msp-doc-core.mjs";
+import { listProcedures, getProcedure, saveProcedure, inspectAccessibilityTree, replayProcedure, readScreenHandsAudit } from "./screen-hands.mjs";
 
 const mspWriteLimiter = createWriteRateLimiter();
 
@@ -36,6 +37,8 @@ const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.
 const SYNTHETIC_CHANGELOG_FILE = process.env.BRAIN_SYNTHETIC_CHANGELOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-changelog.jsonl");
 const SYNTHETIC_DUMPS_FILE = process.env.BRAIN_SYNTHETIC_DUMPS_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-dumps.jsonl");
 const DOC_STORE_FILE = process.env.BRAIN_DOC_STORE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/msp-doc-store.json");
+const SCREEN_HANDS_PROCEDURES_FILE = process.env.BRAIN_SCREEN_HANDS_PROCEDURES_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/screen-hands-procedures.json");
+const SCREEN_HANDS_AUDIT_FILE = process.env.BRAIN_SCREEN_HANDS_AUDIT_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/screen-hands-audit.jsonl");
 const APP_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8")).version || null; } catch (e) { return null; }
 })();
@@ -1239,7 +1242,7 @@ async function historyCatchupLine(baseBuf) {
 const server = http.createServer((req, res) => {
   let path = "/";
   try { path = new URL(req.url, "http://x").pathname; } catch (e) {}
-  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/");
+  const isMspPath = path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/");
   const reqStartMs = isMspPath ? Date.now() : 0;
   const reqId = isMspPath ? makeRequestId(req.headers["x-request-id"]) : "";
   if (isMspPath) {
@@ -1261,7 +1264,7 @@ const server = http.createServer((req, res) => {
   if (path === "/api/window-session" && windowOpen()) return portalWindowSession(req, res);
   if (req.method === "OPTIONS") {
     // Scoped CORS for /api/msp/*: local orb origin only, never wildcard '*'.
-    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/")) {
+    if (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/")) {
       const origin = mspCorsOrigin(req);
       if (!origin) {
         res.writeHead(403, mspSecurityHeaders(reqId, { "Content-Type": "application/json", "Vary": "Origin" }));
@@ -1290,14 +1293,14 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/")
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path.startsWith("/api/msp/records/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/")
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
   // Gated routes echo an allowlisted Origin when auth is on; wildcard only in legacy mode.
   // /api/msp/* is ALWAYS scoped to local orb origins (never wildcard '*') + security headers.
   const acao = authEnabled() ? corsEcho(req) : "*";
-  const corsH = (path.startsWith("/api/msp/") || path.startsWith("/api/doc/"))
+  const corsH = (path.startsWith("/api/msp/") || path.startsWith("/api/doc/") || path.startsWith("/api/screen-hands/"))
     ? mspSecurityHeaders(reqId, mspCorsHeaders(req))
     : (acao ? { "Access-Control-Allow-Origin": acao, "Vary": "Origin" } : { "Vary": "Origin" });
   if (path === "/api/live-state" || path === "/live-state") {
@@ -1768,6 +1771,81 @@ const server = http.createServer((req, res) => {
       res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET, PATCH" }, corsH));
       return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" }));
     }
+  } else if (path.startsWith("/api/screen-hands/")) {
+    const sendJson = (out) => {
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    };
+    const withWriteGuard = (handler) => {
+      const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+      if (!authCheck.ok) return sendJson({ ok: false, status: 401, error: authCheck.error });
+      const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+      if (!rl.ok) {
+        res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+      }
+      const MAX_BODY_BYTES = 16384;
+      const chunks = []; let size = 0; let tooLarge = false;
+      req.on("data", (c) => {
+        if (tooLarge) return;
+        size += c.length;
+        if (size > MAX_BODY_BYTES) {
+          tooLarge = true;
+          sendJson({ ok: false, status: 413, error: "payload_too_large", maxBytes: MAX_BODY_BYTES });
+          req.resume();
+        } else {
+          chunks.push(c);
+        }
+      });
+      req.on("end", async () => {
+        if (tooLarge) return;
+        let data = null;
+        try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) {}
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+          return sendJson({ ok: false, status: 400, error: "invalid JSON body" });
+        }
+        sendJson(await handler(data));
+      });
+    };
+
+    const sp = new URL(req.url, "http://x").searchParams;
+    const parts = path.slice("/api/screen-hands/".length).split("/").map((p) => decodeURIComponent(p));
+
+    if (parts[0] === "procedures" && parts.length === 1) {
+      if (req.method === "GET") return sendJson(listProcedures({ storeFile: SCREEN_HANDS_PROCEDURES_FILE }));
+      if (req.method === "POST") return withWriteGuard((body) => saveProcedure({ storeFile: SCREEN_HANDS_PROCEDURES_FILE, body }));
+      return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+    }
+    if (parts[0] === "procedures" && parts.length === 2) {
+      if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return sendJson(getProcedure({ storeFile: SCREEN_HANDS_PROCEDURES_FILE, procedureId: parts[1] }));
+    }
+    if (parts[0] === "audit" && parts.length === 1) {
+      if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return sendJson(readScreenHandsAudit({ auditFile: SCREEN_HANDS_AUDIT_FILE, limit: sp.has("limit") ? sp.get("limit") : undefined }));
+    }
+    if (parts[0] === "inspect" && parts.length === 1) {
+      if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      inspectAccessibilityTree({
+        windowTitle: sp.get("windowTitle") || "",
+        maxDepth: Math.min(4, Math.max(1, Number(sp.get("maxDepth")) || 1)),
+        maxElements: Math.min(80, Math.max(1, Number(sp.get("maxElements")) || 25)),
+        auditFile: SCREEN_HANDS_AUDIT_FILE
+      }).then(sendJson);
+      return;
+    }
+    if (parts[0] === "replay" && parts.length === 1) {
+      if (req.method !== "POST") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return withWriteGuard((body) => replayProcedure({
+        storeFile: SCREEN_HANDS_PROCEDURES_FILE,
+        auditFile: SCREEN_HANDS_AUDIT_FILE,
+        procedureId: body.procedureId,
+        params: body.params || {},
+        dryRun: body.dryRun !== false,
+        approvedRisks: Array.isArray(body.approvedRisks) ? body.approvedRisks : []
+      }));
+    }
+    return sendJson({ ok: false, status: 404, error: "unknown_screen_hands_route" });
   } else if (path.startsWith("/api/doc/")) {
     const sendJson = (out) => {
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
