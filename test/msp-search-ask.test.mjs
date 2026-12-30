@@ -6547,3 +6547,53 @@ test('73) ask reverse workload/share ordinal + Hinglish 81..100', (t) => {
   assert.match(ask('who is the second last city by average devices?').answer,
     /Second last location by average devices per client: Seattle, WA/);
 });
+
+test('74) ask reverse state/window share + bottom-N', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-reverse-state-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, reverse state-share ranked from the top ("second
+  // last manager by share of stale clients" named the bottom
+  // level, bare "last" named nobody), window-share reverse did
+  // the same, and bottom-N was ignored ("bottom 2 managers by
+  // devices" answered the most-devices headline). Expected
+  // levels derived read-only from graph.json by the QA seat:
+  // stale per manager Harpreet/Lucia 4 (40%), Kevin/Tom 1 (10%);
+  // manager devices ascending Harpreet 128, Lucia 187; cities
+  // Portland 7, Seattle 36, Fraser Valley 86; tech leads Chris
+  // 4, Aisha 58 of 863; workload Kevin/Tom 1 tied at bottom.
+  assert.match(ask('who is the second last manager by share of stale clients?').answer,
+    /Second last manager by share of stale clients: Harpreet Gill and Lucia Fernandez \(4 each, 40\.0% of stale clients; bottom level 1 held by Kevin Nakamura and Tom Becker\)\./);
+  assert.match(ask('who is the last manager by share of stale clients?').answer,
+    /Last manager by share of stale clients: Kevin Nakamura and Tom Becker \(1 each, 10\.0% of stale clients/);
+  assert.match(ask('dusra aakhri manager stale clients ke share mein kaun hai?').answer,
+    /Second last manager by share of stale clients: Harpreet Gill and Lucia Fernandez/);
+  assert.match(ask('who is the second last manager by share of missing-info clients?').answer,
+    /Second last manager by share of missing info clients: Kevin Nakamura \(1 each, 14\.3% of missing info clients; bottom level 0 held by Tom Becker\)\./);
+  assert.match(ask('who is the second last manager by share of clients not verified in 30 days?').answer,
+    /Second last manager by share of not verified in the last 30 days clients: Harpreet Gill and Lucia Fernandez \(40\.0% each, 4 of 10; bottom level 10\.0% held by Kevin Nakamura and Tom Becker\)\./);
+  assert.match(ask('show the bottom 2 managers by devices').answer,
+    /Bottom 2 managers by devices: Harpreet Gill 128 devices; Lucia Fernandez 187 devices\./);
+  assert.match(ask('sabse kam devices wale 2 manager dikhao').answer,
+    /Bottom 2 managers by devices: Harpreet Gill 128 devices; Lucia Fernandez 187 devices\./);
+  assert.match(ask('show the bottom 3 cities by devices').answer,
+    /Bottom 3 locations by total devices: Portland, OR 7; Seattle, WA 36; Fraser Valley, BC 86\./);
+  assert.match(ask('bottom 2 cities by share of total devices').answer,
+    /Bottom 2 locations by devices \(Portland, OR 7; Seattle, WA 36\) hold 43 of 863 devices combined \(5\.0% of all devices\)\./);
+  assert.match(ask('bottom 2 tech leads by share of total devices').answer,
+    /Bottom 2 tech leads by share of total devices: Chris Petrakis 4 devices \(0\.5% of all devices\); Aisha Bello 58 devices \(6\.7% of all devices\)\./);
+  assert.match(ask('list the last 2 managers by workload').answer,
+    /Bottom 2 managers by client count: Kevin Nakamura 1 \(CL-002 · Alder Manufacturing\); Tom Becker 1 \(CL-007 · Ahmed Medical Clinic\)\./);
+  assert.match(ask('bottom 1 manager by workload').answer,
+    /Bottom 1 managers by client count \(2 shown: tie at the cutoff\): Kevin Nakamura 1/);
+  // Guards: top ordinal, top-N and reverse workload unchanged.
+  assert.match(ask('who is the second manager by stale clients?').answer,
+    /Second distinct level by stale clients per manager: Kevin Nakamura and Tom Becker/);
+  assert.match(ask('top 2 managers by client count').answer,
+    /Top 2 managers by client count: Harpreet Gill 4/);
+  assert.match(ask('who is the second last manager by workload?').answer,
+    /Second last manager by workload: Harpreet Gill and Lucia Fernandez/);
+});
