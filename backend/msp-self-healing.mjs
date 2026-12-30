@@ -2572,7 +2572,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // "50-100 users") want the inclusive band, never a decision
       // record whose text mentions a user range.
       const betweenMatch = rawQ.match(/\bbetween\s+(\d[\d,]*)\s+and\s+(\d[\d,]*)/)
-        || rawQ.match(/\b(\d[\d,]*)\s+(?:aur|and|to)\s+(\d[\d,]*)\s+(?:ke\s+)?beech\b/)
+        || rawQ.match(/\b(\d[\d,]*)\s+(?:aur|and|to|se)\s+(\d[\d,]*)\s+(?:(?:users|devices)\s+)?(?:ke\s+)?beech\b/)
         || rawQ.match(/\b(\d[\d,]*)\s*[-–]\s*(\d[\d,]*)\s+(?:users|devices)\b/);
       // Ordinal asks ("second largest client by users", Hinglish
       // "dusra sabse bada client") want that rank position.
@@ -3486,7 +3486,7 @@ function sharePercent(count, total) {
 }
 function wantsPercentageAsk(tokens) {
   return tokens.some((t) =>
-    ["percentage", "percent", "proportion"].includes(t));
+    ["percentage", "percent", "proportion", "fraction"].includes(t));
 }
 
 // Negation of a person ("clients not managed by Lucia", "clients
@@ -4670,6 +4670,65 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const holdsTarget = (clientId, t) =>
     clientEdges.some((e) => e.source === clientId && e.target === t.id);
   const allClientIds = [...new Set(clientEdges.map((e) => e.source))];
+  // Two-target versus asks ("total users in Seattle vs Calgary,
+  // what is the difference?", Hinglish "Seattle aur Calgary ke
+  // users mein kitna farak hai?") want each side's total and the
+  // gap; before this the two targets ANDed and answered the empty
+  // intersection (0 clients, 0 users) as if no client sat in either
+  // place. Mention order decides which side is named first.
+  if (matchedTargets.length === 2 && footprintMetrics.length
+    && (has("vs", "versus", "difference"))
+    && !hasExclusionIntent(tokens)
+    && !qualifierState(qualifierTokensFor(tokens, cleanQ))) {
+    const mentionAt = (t) => Math.min(...targetTokensOf(t)
+      .map((x) => tokens.indexOf(x)).filter((i) => i >= 0));
+    const sides = [...matchedTargets]
+      .sort((a, b) => mentionAt(a) - mentionAt(b))
+      .map((t) => ({
+        target: t,
+        clientIds: allClientIds.filter((id) => holdsTarget(id, t))
+      }));
+    const footprintOf = (clientId) => {
+      const node = nodes.find((n) => n?.id === clientId);
+      for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) return {
+          users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, ""))
+        };
+      }
+      return { users: 0, devices: 0 };
+    };
+    const sentences = footprintMetrics.map((metric) => {
+      const totals = sides.map((s) => s.clientIds
+        .reduce((acc, id) => acc + footprintOf(id)[metric], 0));
+      const sidePart = sides.map((s, i) =>
+        `${s.target.label} ${totals[i]} (${s.clientIds.length} client${s.clientIds.length === 1 ? "" : "s"}${s.clientIds.length ? `: ${s.clientIds.map((id) => `${labelById.get(id) || id} ${footprintOf(id)[metric]}`).join("; ")}` : ""})`)
+        .join(", ");
+      const gap = totals[0] - totals[1];
+      const verdict = gap === 0
+        ? `no difference, both hold ${totals[0]} ${metric}`
+        : `${sides[gap > 0 ? 0 : 1].target.label} has ${Math.abs(gap)} more ${metric} than ${sides[gap > 0 ? 1 : 0].target.label} (${Math.max(...totals)} vs ${Math.min(...totals)})`;
+      return `Total ${metric}: ${sidePart}. Difference: ${verdict}.`;
+    });
+    const unionLabels = [...new Set(sides.flatMap((s) => s.clientIds))]
+      .map((id) => labelById.get(id) || id).sort();
+    return {
+      targetIds: sides.map((s) => s.target.id),
+      types: [...new Set(sides.map((s) => s.target.type))],
+      clientIds: unionLabels.map((l) => l.split(" ")[0]),
+      excludedIds: [],
+      unionTargets: true,
+      negatedTargetIds: [],
+      excludedPersonId: null,
+      excludedState: null,
+      unknownIds: [],
+      notInTargetIds: [],
+      state: null,
+      text: sentences.join(" ")
+    };
+  }
   let clientIds = allClientIds.filter((clientId) => orUnion
     ? matchedTargets.some((t) => holdsTarget(clientId, t))
     : matchedTargets.every((t) => holdsTarget(clientId, t)));
@@ -5888,6 +5947,51 @@ export function askSyntheticRecords({
       compare.sharedRelations = sharedByType.filter((s) => s.shared.length)
         .map((s) => ({ type: s.type, targetIds: s.shared }));
       compareAnswer = `${lead} ${compareAnswer}`;
+    }
+    // Pair-difference asks ("how many more users does CL-007 have
+    // than CL-002?", Hinglish "CL-007 ke paas CL-002 se kitne
+    // zyada users hain?", "difference in devices between CL-007
+    // and CL-002") want the numeric gap answered direct, not only
+    // the side-by-side lines to subtract by eye.
+    const pairMetrics = [
+      ...(rawTokens.some((t) => ["users", "user"].includes(t)) ? ["users"] : []),
+      ...(rawTokens.some((t) => ["devices", "device"].includes(t)) ? ["devices"] : [])
+    ];
+    const pairDifferenceIntent = matches.length === 2 && !commonIntent
+      && pairMetrics.length
+      && ((rawTokens.some((t) => ["more", "fewer", "less"].includes(t))
+          && rawTokens.includes("than"))
+        || rawTokens.some((t) => ["difference", "farak", "antar", "gap"].includes(t))
+        || (rawTokens.includes("kitne")
+          && rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t))));
+    if (pairDifferenceIntent) {
+      const footprintOf = (clientId) => {
+        const node = (graph?.nodes || []).find((n) => n?.id === clientId);
+        for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+          const m = String(f?.text || f || "")
+            .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+          if (m) return {
+            users: Number(m[1].replace(/,/g, "")),
+            devices: Number(m[2].replace(/,/g, ""))
+          };
+        }
+        return null;
+      };
+      const ordered = explicitIds
+        .map((id) => matches.find((m) =>
+          String(m.label).toUpperCase().startsWith(id)))
+        .filter(Boolean);
+      const pair = ordered.length === 2 ? ordered : matches;
+      const leads = pairMetrics.map((metric) => {
+        const a = footprintOf(pair[0].clientId);
+        const b = footprintOf(pair[1].clientId);
+        if (!a || !b) return null;
+        const gap = a[metric] - b[metric];
+        return gap === 0
+          ? `${pair[0].label} and ${pair[1].label} have the same number of ${metric} (${a[metric]} each).`
+          : `${pair[0].label} has ${Math.abs(gap)} ${gap > 0 ? "more" : "fewer"} ${metric} than ${pair[1].label} (${a[metric]} vs ${b[metric]} ${metric}).`;
+      }).filter(Boolean);
+      if (leads.length) compareAnswer = `${leads.join(" ")} ${compareAnswer}`;
     }
   }
 

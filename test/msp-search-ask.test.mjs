@@ -4661,3 +4661,53 @@ test('36) ask top-N combined share, twice-compare, closest-to-average and combin
   assert.match(ask('which client has the most users?').answer,
     /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
 });
+
+test('37) ask Hinglish between-range, pair difference, place fraction and place-vs-place answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-pair-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived: 40-100 users inclusive = CL-005 62, CL-004 43,
+  // CL-006 40 (boundary included, CL-009 39 excluded). The
+  // Hinglish "se ... ke beech" form answered a generic ranking.
+  assert.match(ask('40 se 100 users ke beech wale clients kaun se hain?').answer,
+    /Clients with between 40 and 100 users \(3 of 10\): CL-005 · MacLeod & Lindgren Engineering 62; CL-004 · Birchfieldline Hotel 43; CL-006 · Westbrook Wellness Clinic 40\./);
+  assert.match(ask('which clients have between 40 and 100 users?').answer,
+    /Clients with between 40 and 100 users \(3 of 10\)/);
+
+  // Pair difference: CL-007 187 vs CL-002 164 users = 23 more;
+  // devices 272 vs 276 = 4 fewer. Before, only side-by-side lines.
+  assert.match(ask('how many more users does CL-007 have than CL-002?').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002 · Alder Manufacturing \(187 vs 164 users\)\. Comparing CL-007 vs CL-002:/);
+  assert.match(ask('CL-007 ke paas CL-002 se kitne zyada users hain?').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002/);
+  assert.match(ask('how many fewer devices does CL-007 have than CL-002?').answer,
+    /^CL-007 · Ahmed Medical Clinic has 4 fewer devices than CL-002 · Alder Manufacturing \(272 vs 276 devices\)\./);
+
+  // Place fraction: Seattle devices 36 of 863 = 4.2%; Calgary
+  // users 207 of 565 = 36.6%. Before, only the raw total.
+  assert.match(ask('what fraction of total devices do Seattle clients hold?').answer,
+    /That is 4\.2% of all devices \(36 of 863 devices across 10 clients\)/);
+  assert.match(ask('what fraction of total users do Calgary clients hold?').answer,
+    /That is 36\.6% of all users \(207 of 565 users across 10 clients\)/);
+
+  // Place vs place: Seattle 21 vs Calgary 207 users, gap 186.
+  // Before, the targets ANDed to the empty intersection (0).
+  assert.match(ask('total users in Seattle vs Calgary, what is the difference?').answer,
+    /^Total users: Seattle, WA 21 \(1 client: CL-001 · Rossi Fabrication 21\), Calgary, AB 207 \(2 clients: CL-002 · Alder Manufacturing 164; CL-004 · Birchfieldline Hotel 43\)\. Difference: Calgary, AB has 186 more users than Seattle, WA \(207 vs 21\)\./);
+  assert.match(ask('Seattle aur Calgary ke users mein kitna farak hai?').answer,
+    /Difference: Calgary, AB has 186 more users than Seattle, WA \(207 vs 21\)/);
+
+  // Guards: combined places union, bare-and intersection, plain
+  // compare and largest-smallest difference unchanged.
+  assert.match(ask('what is the combined users of clients in Calgary and Seattle?').answer,
+    /Total users across those 3 clients: 228/);
+  assert.match(ask('which clients are in Seattle and Portland?').answer,
+    /Clients in Seattle, WA and in Portland, OR \(0\): none\./);
+  assert.match(ask('compare CL-001 and CL-003').answer,
+    /^Comparing CL-001 vs CL-003:/);
+  assert.match(ask('difference between the largest and smallest client by users?').answer,
+    /Difference between the largest and smallest client by users: 185 users/);
+});
