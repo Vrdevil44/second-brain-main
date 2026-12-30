@@ -4144,3 +4144,104 @@ test('27) ask top-N / smallest-N / ordinal / range / role-sum footprint question
   const threshold = ask('clients with more than 50 users');
   assert.match(threshold.answer, /Clients with more than 50 users \(3 of 10\)/);
 });
+
+test('28) ask devices-per-user ratio and each-manager/tech-lead workload answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-ratio-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json footprint facts + edges. Totals:
+  // 565 users, 863 devices, overall 863/565 = 1.53 devices per
+  // user, 565/863 = 0.65 users per device. Per-client ratio
+  // desc: CL-008 2.00, CL-010 2.00, CL-001 1.71, CL-002 1.68,
+  // CL-006 1.55, CL-009 1.49, CL-007 1.45, CL-004 1.44,
+  // CL-003 1.40, CL-005 1.32. Managers: Harpreet Gill 4,
+  // Lucia Fernandez 4, Kevin Nakamura 1, Tom Becker 1.
+  // Tech leads: Yuki Tanabe 4, Emily Sorensen 3, Aisha Bello 1,
+  // Chris Petrakis 1, Marcus Whitfield 1.
+
+  // Average ratio divides by users, never by client count:
+  // the old answer led with 86.3 devices per client.
+  const avg = ask('average devices per user');
+  assert.equal(avg.ok, true);
+  assert.equal(avg.aggregate.exclusive, true);
+  assert.equal(avg.matchedCount, 0);
+  assert.match(avg.answer, /Average devices per user: 1\.53 \(863 devices \/ 565 users across 10 clients\)/);
+  assert.doesNotMatch(avg.answer, /86\.3/);
+  assert.match(avg.answer,
+    /CL-008 · Juniper Machining 2\.00[\s\S]*CL-010 · Johansson Property Management 2\.00[\s\S]*CL-005 · MacLeod & Lindgren Engineering 1\.32/);
+  assert.doesNotMatch(avg.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Highest ratio is the tiny-client tie, not the raw device
+  // leader CL-002 (276 devices but only 1.68 per user).
+  const highest = ask('which client has the most devices per user?');
+  assert.equal(highest.aggregate.exclusive, true);
+  assert.equal(highest.matchedCount, 0);
+  assert.match(highest.answer,
+    /Highest devices per user: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(2\.00 devices per user each\)/);
+  assert.doesNotMatch(highest.answer, /Most devices: CL-002/);
+
+  const highestRatio = ask('which client has the highest devices per user ratio?');
+  assert.equal(highestRatio.aggregate.exclusive, true);
+  assert.equal(highestRatio.matchedCount, 0);
+  assert.match(highestRatio.answer, /Highest devices per user: CL-008/);
+
+  // Lowest ratio leads with CL-005 and lists ascending.
+  const lowest = ask('which client has the fewest devices per user?');
+  assert.equal(lowest.aggregate.exclusive, true);
+  assert.equal(lowest.matchedCount, 0);
+  assert.match(lowest.answer,
+    /Lowest devices per user: CL-005 · MacLeod & Lindgren Engineering \(1\.32 devices per user\)/);
+  assert.match(lowest.answer,
+    /CL-005 · MacLeod & Lindgren Engineering 1\.32[\s\S]*CL-008 · Juniper Machining 2\.00/);
+
+  // Inverse direction: users per device.
+  const inverse = ask('users per device');
+  assert.equal(inverse.aggregate.exclusive, true);
+  assert.equal(inverse.matchedCount, 0);
+  assert.match(inverse.answer, /Average users per device: 0\.65 \(565 users \/ 863 devices across 10 clients\)/);
+
+  // Each-manager workload distribution, not stray record matches.
+  const mgrEach = ask('how many clients does each manager handle?');
+  assert.equal(mgrEach.aggregate.exclusive, true);
+  assert.equal(mgrEach.matchedCount, 0);
+  assert.match(mgrEach.answer,
+    /Clients per manager: Harpreet Gill 4 \(CL-004 · Birchfieldline Hotel, CL-008 · Juniper Machining, CL-009 · Clearwaterline Chartered Accountants, CL-010 · Johansson Property Management\); Lucia Fernandez 4 \(CL-001 · Rossi Fabrication, CL-003 · Rossi Foundation, CL-005 · MacLeod & Lindgren Engineering, CL-006 · Westbrook Wellness Clinic\); Kevin Nakamura 1 \(CL-002 · Alder Manufacturing\); Tom Becker 1 \(CL-007 · Ahmed Medical Clinic\)/);
+  assert.doesNotMatch(mgrEach.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  const mgrWorkload = ask('manager workload');
+  assert.equal(mgrWorkload.aggregate.exclusive, true);
+  assert.equal(mgrWorkload.matchedCount, 0);
+  assert.match(mgrWorkload.answer, /Clients per manager: Harpreet Gill 4/);
+
+  const leadEach = ask('how many clients does each tech lead handle?');
+  assert.equal(leadEach.aggregate.exclusive, true);
+  assert.equal(leadEach.matchedCount, 0);
+  assert.match(leadEach.answer,
+    /Tech leads \(5\): Yuki Tanabe 4 \(CL-001 · Rossi Fabrication, CL-002 · Alder Manufacturing, CL-006 · Westbrook Wellness Clinic, CL-008 · Juniper Machining\); Emily Sorensen 3 \(CL-003 · Rossi Foundation, CL-005 · MacLeod & Lindgren Engineering, CL-007 · Ahmed Medical Clinic\)/);
+  assert.doesNotMatch(leadEach.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  const leadWorkload = ask('tech lead workload');
+  assert.equal(leadWorkload.aggregate.exclusive, true);
+  assert.equal(leadWorkload.matchedCount, 0);
+  assert.match(leadWorkload.answer, /Tech leads \(5\): Yuki Tanabe 4/);
+
+  // Hinglish each-manager form answers with the distribution.
+  const hinglish = ask('har manager ke paas kitne clients hain?');
+  assert.equal(hinglish.aggregate.exclusive, true);
+  assert.equal(hinglish.matchedCount, 0);
+  assert.match(hinglish.answer, /Clients per manager: Harpreet Gill 4/);
+  assert.match(hinglish.answer, /Lucia Fernandez 4/);
+
+  // Guards: plain per-client average and most-devices headline
+  // unchanged when no ratio is asked.
+  const perClient = ask('average devices per client');
+  assert.match(perClient.answer, /Average devices per client: 86\.3/);
+  const mostDevices = ask('which client has the most devices?');
+  assert.match(mostDevices.answer, /Most devices: CL-002 · Alder Manufacturing \(276 devices\)/);
+});

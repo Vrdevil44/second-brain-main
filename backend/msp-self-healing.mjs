@@ -1644,7 +1644,14 @@ const AGGREGATE_VOCAB = new Set([
   // of the vocabulary into a decision-record card.
   "bottom", "second", "third", "fourth", "fifth",
   "2nd", "3rd", "4th", "5th", "between", "range", "spread",
-  "ranked", "ranking"
+  "ranked", "ranking",
+  // Workload / ratio asks ("how many clients does each manager
+  // handle?", "manager workload", "devices per user ratio",
+  // "highest devices per user"): without these the ask fell out
+  // of the vocabulary into token noise, or the ratio ask got a
+  // per-client average with the wrong denominator.
+  "handle", "handles", "handling", "workload", "workloads",
+  "ratio", "ratios", "highest", "lowest"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1687,7 +1694,7 @@ const HINGLISH_TOKENS = new Map([
   ["chhota", "smallest"], ["chhoti", "smallest"], ["chhote", "smallest"],
   ["beech", "between"], ["dusra", "second"], ["dusre", "second"],
   ["teesra", "third"], ["hisaab", null], ["hisab", null],
-  ["kul", "total"], ["ausat", "average"],
+  ["har", "each"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   ["pratishat", "percentage"],
   ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
@@ -1881,7 +1888,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         meaningful.some((t) => ["lead", "leads"].includes(t))));
   const wantsManagerRanking = !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
-    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top"].includes(t))));
+    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top",
+      "handle", "handles", "handling", "workload", "workloads"].includes(t))));
   // Shared-role asks ("which clients share the same manager?", "clients
   // grouped by tech lead") want holders with 2+ clients grouped; token
   // search matched one stray record whose facts contain "same".
@@ -2260,8 +2268,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const median = clientCount % 2
         ? sortedCounts[mid]
         : (sortedCounts[mid - 1] + sortedCounts[mid]) / 2;
-      const wantsFewest = meaningful.some((t) => ["fewest", "least", "smallest"].includes(t));
-      const wantsMost = meaningful.some((t) => ["most", "biggest", "largest", "busiest"].includes(t));
+      const wantsFewest = meaningful.some((t) => ["fewest", "least", "smallest", "lowest"].includes(t));
+      const wantsMost = meaningful.some((t) => ["most", "biggest", "largest", "busiest", "highest"].includes(t));
       // Direct total/average/median asks ("how many users in total
       // across all clients?", "average users per client?", "kul kitne
       // users hain?") lead with that number; before, "across"/"average"
@@ -2356,7 +2364,44 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const cutoff = ranking[n - 1].count;
         return ranking.filter((r, i) => i < n || r.count === cutoff);
       };
-      if (betweenMatch) {
+      // Ratio asks ("average devices per user", "which client has
+      // the most devices per user?", "users per device") divide
+      // the two footprint counts; before, the denominator was
+      // silently the client count ("86.3 devices per client")
+      // or the raw device ranking answered a ratio question.
+      // Direction comes from the raw phrase; a manager/tech-lead
+      // word keeps the role-sum path below.
+      const ratioMatch = rawQ.match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+      const ratioPair = ratioMatch && ratioMatch[1][0] !== ratioMatch[2][0]
+        ? { num: ratioMatch[1].startsWith("device") ? "devices" : "users",
+            den: ratioMatch[2].startsWith("device") ? "devices" : "users" }
+        : null;
+      const wantsRatio = ratioPair !== null &&
+        !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+          "tech", "lead", "leads"].includes(t));
+      if (wantsRatio) {
+        const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
+        const rows = clientFootprintRanking
+          .filter((r) => r.users !== null && r.devices !== null && r[ratioPair.den] > 0)
+          .map((r) => ({ ...r, ratio: r[ratioPair.num] / r[ratioPair.den] }))
+          .sort((a, b) => (b.ratio - a.ratio)
+            || String(a.clientId).localeCompare(String(b.clientId)));
+        if (rows.length) {
+          const numTotal = rows.reduce((sum, r) => sum + r[ratioPair.num], 0);
+          const denTotal = rows.reduce((sum, r) => sum + r[ratioPair.den], 0);
+          const overall = numTotal / denTotal;
+          const unit = `${ratioPair.num} per ${ratioPair.den === "users" ? "user" : "device"}`;
+          const edgeRatio = wantsFewest ? rows[rows.length - 1].ratio : rows[0].ratio;
+          const edgeRows = rows.filter((r) => Math.abs(r.ratio - edgeRatio) < 1e-9);
+          const ratioHeadline = wantsMost || wantsFewest
+            ? `${wantsFewest ? "Lowest" : "Highest"} ${unit}: ${edgeRows.map((r) => r.label).join(" and ")} (${fmt(edgeRatio)} ${unit}${edgeRows.length > 1 ? " each" : ""}).`
+            : `Average ${unit}: ${fmt(overall)} (${numTotal} ${ratioPair.num} / ${denTotal} ${ratioPair.den} across ${rows.length} clients).`;
+          const ordered = wantsFewest ? [...rows].reverse() : rows;
+          parts.push(`${ratioHeadline} ${unit[0].toUpperCase()}${unit.slice(1)} by client: ${ordered.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`);
+        } else {
+          parts.push(`No client footprint facts record both users and devices yet, so no ${ratioPair.num}-per-${ratioPair.den === "users" ? "user" : "device"} ratio can be computed.`);
+        }
+      } else if (betweenMatch) {
         const lo = Math.min(Number(betweenMatch[1].replace(/,/g, "")),
           Number(betweenMatch[2].replace(/,/g, "")));
         const hi = Math.max(Number(betweenMatch[1].replace(/,/g, "")),
