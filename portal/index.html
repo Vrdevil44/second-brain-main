@@ -7,9 +7,12 @@
     Content Security Policy: scripts and styles only from this site, and the
     only network destinations allowed are this site (for graph.json) and the
     local synthetic MSP backend on 127.0.0.1:3000. No GitHub, no tailnet.
+    The three style-src hashes are the exact <style> blocks the vendored
+    3d-force-graph library injects for its tooltip; anything else inline
+    stays refused (no 'unsafe-inline').
   -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-0/4q5IwejFb2zgHlQwwtwmGHS8ZbXE1kmz/TkRFlZ7M=' 'sha256-4lIjf9U5mi7aONUVTDDP7JzyfXOtFyueHQaAl/MDJ5U='; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#07080d">
