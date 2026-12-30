@@ -32,19 +32,36 @@ import { listProcedures, getProcedure, saveProcedure, inspectAccessibilityTree, 
 import { probeBoxHealth, runBoxSyntheticRoundTrip } from "./box-bridge.mjs";
 import { MspEventBus } from "./msp-sse-bus.mjs";
 import { getKbMetrics, getKbFeed, getKbGrowth, getKbGrowthReplay, getKbProcesses } from "./kb-telemetry.mjs";
+import { getKbBoard, getKbLifecycle, getKbFacts, getKbActivity, getKbStanding, getKbStageEvents, getKbBuild, getKbGrowthExtended, mapEventTypeToKbStage } from "./kb-board.mjs";
 import { buildUnifiedBrainGraph } from "./graph-builder.mjs";
 import { listTotpEntries, registerTotpEntry, generateTotpCode, deleteTotpEntry } from "./totp-vault.mjs";
 import { getOutwardStatus, runOutwardCheck } from "./outward-window.mjs";
 
+let kbBeatCounter = 0;
 const mspWriteLimiter = createWriteRateLimiter();
 const mspEventBus = new MspEventBus({
   maxBuffer: 200,
   onEmit: (evt) => {
-    // Bridge every doc.* / msp.* / graph.* write to /api/stream SSE clients so the live portal updates in place.
+    kbBeatCounter += 1;
+    // Bridge every doc.* / msp.* / graph.* write to /api/stream SSE clients so the live portal and KB board update in place.
     if (typeof clients === "undefined" || !clients || clients.size === 0) return;
-    const frame = `event: graph\ndata: ${JSON.stringify(evt)}\n\n`;
+    const graphFrame = `event: graph\ndata: ${JSON.stringify(evt)}\n\n`;
+    const kbEvt = {
+      stage: mapEventTypeToKbStage(evt.type),
+      kind: evt.type,
+      at: evt.at,
+      count: kbBeatCounter,
+      beat: kbBeatCounter,
+      ...(evt.entityId ? { entityId: evt.entityId } : {})
+    };
+    const kbFrame = `event: kb\ndata: ${JSON.stringify(kbEvt)}\n\n`;
     for (const c of [...clients]) {
-      try { c.write(frame); } catch { clients.delete(c); }
+      try {
+        c.write(graphFrame);
+        c.write(kbFrame);
+      } catch {
+        clients.delete(c);
+      }
     }
   }
 });
@@ -2053,13 +2070,110 @@ const server = http.createServer((req, res) => {
         limit: sp.has("limit") ? sp.get("limit") : undefined
       }));
     }
-    if (path === "/api/kb/growth") {
-      return sendJson(getKbGrowth({
+    if (path === "/api/kb/board") {
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) return sendJson({ ok: false, status: 503, error: "synthetic graph unavailable" });
+        sendJson(getKbBoard({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
+          dumpsFile: SYNTHETIC_DUMPS_FILE,
+          docStoreFile: DOC_STORE_FILE,
+          proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
+          auditFile: SCREEN_HANDS_AUDIT_FILE,
+          outwardLogFile: OUTWARD_LOG_FILE,
+          range: sp.has("range") ? sp.get("range") : "21",
+          beat: kbBeatCounter,
+          windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
+          asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+        }));
+      });
+      return;
+    }
+    if (path === "/api/kb/lifecycle") {
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) return sendJson({ ok: false, status: 503, error: "synthetic graph unavailable" });
+        sendJson(getKbLifecycle({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
+          dumpsFile: SYNTHETIC_DUMPS_FILE,
+          docStoreFile: DOC_STORE_FILE,
+          auditFile: SCREEN_HANDS_AUDIT_FILE,
+          outwardLogFile: OUTWARD_LOG_FILE,
+          windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
+          asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+        }));
+      });
+      return;
+    }
+    if (path === "/api/kb/facts") {
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) return sendJson({ ok: false, status: 503, error: "synthetic graph unavailable" });
+        sendJson(getKbFacts({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
+          docStoreFile: DOC_STORE_FILE,
+          proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
+          windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
+          asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+        }));
+      });
+      return;
+    }
+    if (path === "/api/kb/activity") {
+      return sendJson(getKbActivity({
         changelogFile: SYNTHETIC_CHANGELOG_FILE,
         dumpsFile: SYNTHETIC_DUMPS_FILE,
         docStoreFile: DOC_STORE_FILE,
-        days: sp.has("days") ? sp.get("days") : undefined
+        auditFile: SCREEN_HANDS_AUDIT_FILE,
+        days: sp.has("days") ? sp.get("days") : 14
       }));
+    }
+    if (path === "/api/kb/standing") {
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) return sendJson({ ok: false, status: 503, error: "synthetic graph unavailable" });
+        sendJson(getKbStanding({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          docStoreFile: DOC_STORE_FILE,
+          windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
+          asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+        }));
+      });
+      return;
+    }
+    if (path === "/api/kb/build") {
+      return sendJson(getKbBuild());
+    }
+    if (path.startsWith("/api/kb/stage/") && path.endsWith("/events")) {
+      const stageId = decodeURIComponent(path.slice("/api/kb/stage/".length, -"/events".length));
+      return sendJson(getKbStageEvents({
+        stageId,
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        dumpsFile: SYNTHETIC_DUMPS_FILE,
+        docStoreFile: DOC_STORE_FILE,
+        auditFile: SCREEN_HANDS_AUDIT_FILE,
+        outwardLogFile: OUTWARD_LOG_FILE,
+        limit: sp.has("limit") ? sp.get("limit") : 10
+      }));
+    }
+    if (path === "/api/kb/growth") {
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) return sendJson({ ok: false, status: 503, error: "synthetic graph unavailable" });
+        sendJson(getKbGrowthExtended({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
+          dumpsFile: SYNTHETIC_DUMPS_FILE,
+          docStoreFile: DOC_STORE_FILE,
+          proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
+          range: sp.has("range") ? sp.get("range") : "21",
+          days: sp.has("days") ? sp.get("days") : undefined
+        }));
+      });
+      return;
     }
     if (path === "/api/kb/growth/replay") {
       return sendJson(getKbGrowthReplay({

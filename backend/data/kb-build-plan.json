@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "kb-build-plan.v1",
+  "updatedAt": "2026-12-30T00:00:00.000Z",
+  "phases": [
+    {
+      "id": "phase-0",
+      "name": "Phase 0: Synthetic Hygiene and Privacy Gate",
+      "status": "done",
+      "gate": "passed",
+      "owner": "Backend + Manager",
+      "completedItems": 4,
+      "totalItems": 4,
+      "summary": "Clean synthetic repository, knowledge-base.json blocked 404 on every port, PII scan zero hits."
+    },
+    {
+      "id": "phase-1",
+      "name": "Phase 1: Living Self-Healing MSP Loop",
+      "status": "done",
+      "gate": "passed",
+      "owner": "Backend",
+      "completedItems": 6,
+      "totalItems": 6,
+      "summary": "Staleness engine, missing-info questions, conversational updates, durable local state, single-source counts."
+    },
+    {
+      "id": "phase-2",
+      "name": "Phase 2: Documentation Core and Adaptive Onboarding",
+      "status": "done",
+      "gate": "passed",
+      "owner": "Backend + Portal",
+      "completedItems": 7,
+      "totalItems": 7,
+      "summary": "Organizations, 3-level documents, immutable revisions, vault-pointer passwords, 56 ITDock templates, pre-create preview."
+    },
+    {
+      "id": "phase-3",
+      "name": "Phase 3: One-World Mesh and Live Board",
+      "status": "running",
+      "gate": "in-progress",
+      "owner": "Portal + Backend",
+      "completedItems": 4,
+      "totalItems": 6,
+      "summary": "Unified graph hierarchy, live SSE pulses, Knowledge Base live board telemetry, 1-beat growth replay."
+    },
+    {
+      "id": "phase-4",
+      "name": "Phase 4: Screen Hands Record and Replay",
+      "status": "running",
+      "gate": "in-progress",
+      "owner": "Backend + Portal",
+      "completedItems": 4,
+      "totalItems": 5,
+      "summary": "Windows UIA accessibility-tree executor, safety gate, Esc kill switch, share-screen session recording."
+    },
+    {
+      "id": "phase-5",
+      "name": "Phase 5: Tailnet Box Hub and Local TOTP Vault",
+      "status": "planned",
+      "gate": "pending",
+      "owner": "Backend + Ops",
+      "completedItems": 2,
+      "totalItems": 5,
+      "summary": "Always-on Tailnet box sync, encrypted 3-2-1 backups, local-only TOTP vault, outward advisory checks."
+    },
+    {
+      "id": "phase-6",
+      "name": "Phase 6: Client Pilot Readiness and Security Review",
+      "status": "planned",
+      "gate": "pending",
+      "owner": "All Seats",
+      "completedItems": 0,
+      "totalItems": 4,
+      "summary": "Per-tenant isolation, MFA login, restore drill sign-off, external pentest before any real client data."
+    }
+  ]
+}
