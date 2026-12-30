@@ -796,6 +796,80 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.equal(locationsGuard.targetFilter, null);
   assert.equal(locationsGuard.aggregate.exclusive, true);
 
+  // Connections asks answer direct/exclusive from the client's graph
+  // edges: every relation type + target label, no token-search trail.
+  // CL-001 has exactly 6 outgoing edges in portal/graph.json.
+  for (const q of ['what is connected to CL-001?', 'CL-001 ke connections dikhao']) {
+    const conn = ask(q);
+    assert.equal(conn.ok, true, q);
+    assert.equal(conn.aggregate, null, q);
+    assert.equal(conn.clientRelation, null, q);
+    assert.equal(conn.targetFilter, null, q);
+    assert.equal(conn.matchedCount, 0, q);
+    assert.deepEqual(conn.connections, { clientIds: ['CL-001'], edgeCount: 6 }, q);
+    assert.match(conn.answer, /CL-001 · Rossi Fabrication/, q);
+    for (const pattern of [
+      /SERVED_BY.{0,4}Aldercrest Technology Group/,
+      /RUNS_STACK.{0,4}Decision Record DR-ARCH-02: Appliance Continuity/,
+      /MANAGED_BY.{0,4}Lucia Fernandez/,
+      /TECH_LEAD.{0,4}Yuki Tanabe/,
+      /LOCATED_IN.{0,4}Seattle, WA/,
+      /IN_INDUSTRY.{0,4}Manufacturing and distribution/
+    ]) assert.match(conn.answer, pattern, q);
+    assert.doesNotMatch(conn.answer,
+      /CL-003|Rossi Foundation|Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // "Rossi" matches both clients (CL-001 + CL-003), 6 edges each,
+  // so all 12 relation/target pairs are listed; the two shared
+  // targets (provider, manager) appear once per client.
+  const rossiConn = ask('show connections for Rossi Fabrication');
+  assert.equal(rossiConn.aggregate, null);
+  assert.equal(rossiConn.clientRelation, null);
+  assert.equal(rossiConn.targetFilter, null);
+  assert.equal(rossiConn.matchedCount, 0);
+  assert.deepEqual(rossiConn.connections,
+    { clientIds: ['CL-001', 'CL-003'], edgeCount: 12 });
+  assert.match(rossiConn.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(rossiConn.answer, /CL-003 · Rossi Foundation/);
+  for (const pattern of [
+    /RUNS_STACK.{0,4}Decision Record DR-ARCH-02: Appliance Continuity/,
+    /TECH_LEAD.{0,4}Yuki Tanabe/,
+    /LOCATED_IN.{0,4}Seattle, WA/,
+    /IN_INDUSTRY.{0,4}Manufacturing and distribution/,
+    /RUNS_STACK.{0,4}Decision Record DR-ARCH-08: Legacy Mixed/,
+    /TECH_LEAD.{0,4}Emily Sorensen/,
+    /LOCATED_IN.{0,4}Portland, OR/,
+    /IN_INDUSTRY.{0,4}Nonprofit\b/
+  ]) assert.match(rossiConn.answer, pattern);
+  assert.equal(
+    (rossiConn.answer.match(/SERVED_BY.{0,4}Aldercrest Technology Group/g) || []).length, 2);
+  assert.equal(
+    (rossiConn.answer.match(/MANAGED_BY.{0,4}Lucia Fernandez/g) || []).length, 2);
+  assert.doesNotMatch(rossiConn.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Guards: connections is null off this path, and the existing
+  // direct/aggregate paths are unchanged.
+  const connGuardManager = ask('who manages Rossi?');
+  assert.equal(connGuardManager.connections, null);
+  assert.deepEqual(connGuardManager.clientRelation,
+    { clientIds: ['CL-001', 'CL-003'], types: ['MANAGED_BY'] });
+  const connGuardTarget = ask('which clients are in Seattle?');
+  assert.equal(connGuardTarget.connections, null);
+  assert.deepEqual(connGuardTarget.targetFilter, {
+    targetIds: ['place-seattle-wa'],
+    types: ['LOCATED_IN'],
+    clientIds: ['CL-001'],
+    state: null
+  });
+  const connGuardAggregate = ask('how many clients are there?');
+  assert.equal(connGuardAggregate.connections, null);
+  assert.equal(connGuardAggregate.aggregate.totalRecords, 10);
+  const connGuardPlain = ask('Rossi');
+  assert.equal(connGuardPlain.connections, null);
+  assert.equal(connGuardPlain.matchedCount, 2);
+
   // Named-entity guard: a specific place or client in the question
   // keeps it off the aggregate path, even with aggregate wording nearby.
   assert.equal(ask('which clients are in Seattle?').aggregate, null);

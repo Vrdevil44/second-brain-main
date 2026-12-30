@@ -1638,6 +1638,7 @@ const HINGLISH_TOKENS = new Map([
   ["badlaav", "changes"], ["badlav", "changes"],
   ["haal", "status"], ["agla", "next"], ["pehle", "first"],
   ["log", "people"], ["jagah", "places"], ["sheher", "locations"],
+  ["juda", "connected"], ["jude", "connected"], ["sambandh", "connections"],
   ["bada", "biggest"], ["badi", "biggest"], ["chhota", "smallest"],
   ["chhoti", "smallest"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"],
@@ -2454,12 +2455,75 @@ export function askSyntheticRecords({
       }
     }
   }
+  // A connections ask ("what is connected to CL-001?", "show
+  // connections for Rossi Fabrication", "CL-001 ke connections
+  // dikhao") wants every graph edge touching that client, not the
+  // token-search record line it fell into before. A shared name
+  // answers for every client it matches (Rossi = CL-001 + CL-003),
+  // same scoping as the named relation asks above. Exclusive: the
+  // edge list stands alone, no "Matched N record(s)" trail.
+  let connections = null;
+  if (!compare && !personClients) {
+    const qTokens = normalizeAskTokens(search.q);
+    const wantsConnections = qTokens.some((t) =>
+      ["connected", "connection", "connections", "related", "linked", "links"].includes(t));
+    if (wantsConnections) {
+      const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+      const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+      const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+      let clients = [];
+      if (explicitId && matches.length === 1) {
+        clients = [{ id: matches[0].clientId, label: matches[0].label }];
+      } else if (!explicitId) {
+        const generic = new Set([
+          "management", "engineering", "clinic", "hotel", "foundation",
+          "manufacturing", "property", "medical", "wellness", "chartered",
+          "accountants", "machining", "group"
+        ]);
+        clients = nodes
+          .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+          .filter((n) => String(n.label || "").toLowerCase()
+            .split(/[^a-z0-9-]+/).filter(Boolean)
+            .some((t) => t.length >= 4 && !generic.has(t) && !/^cl-\d+$/.test(t) && qTokens.includes(t)))
+          .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
+          .sort((a, b) => a.label.localeCompare(b.label));
+        if (clients.length > 3) clients = [];
+      }
+      if (clients.length) {
+        const targetIds = [];
+        let edgeCount = 0;
+        const sentences = clients.map((client) => {
+          const parts = [];
+          for (const e of edges) {
+            if (e?.source === client.id) {
+              targetIds.push(e.target);
+              parts.push(`${e.type} ${labelById.get(e.target) || String(e.target)}`);
+            } else if (e?.target === client.id) {
+              targetIds.push(e.source);
+              parts.push(`${e.type} from ${labelById.get(e.source) || String(e.source)}`);
+            }
+          }
+          edgeCount += parts.length;
+          return parts.length
+            ? `${client.label} connections (${parts.length}): ${parts.join("; ")}.`
+            : `${client.label} has no connections recorded.`;
+        });
+        connections = {
+          clientIds: clients.map((c) => String(c.label).split(" ")[0]),
+          edgeCount,
+          text: sentences.join(" ")
+        };
+        matches = [];
+        nodeMatches = nodeMatches.filter((n) => targetIds.includes(n.id));
+      }
+    }
+  }
   const evaluatedRecords = runStalenessCheck({
     graph, stateFile, windowDays: search.windowDays, asOf: search.asOf
   }).records;
   // Named target filters are more specific than the aggregate roster:
   // "list clients in Seattle" must not return every client.
-  const targetFilter = (!compare && !personClients && !clientRelation && !explicitId)
+  const targetFilter = (!compare && !personClients && !clientRelation && !connections && !explicitId)
     ? buildTargetClientsAnswer(graph, search.q, evaluatedRecords)
     : null;
   if (targetFilter) {
@@ -2530,6 +2594,8 @@ export function askSyntheticRecords({
     answer = compareAnswer;
   } else if (personClients) {
     answer = personClients.text;
+  } else if (connections) {
+    answer = connections.text;
   } else if (clientRelation && !explicitId) {
     answer = clientRelation.text;
   } else if (targetFilter) {
@@ -2556,7 +2622,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if (aggregate?.exclusive && !compare && !personClients && !clientRelation && !targetFilter) {
+  if (aggregate?.exclusive && !compare && !personClients && !clientRelation && !connections && !targetFilter) {
     matches = [];
     nodeMatches = [];
   }
@@ -2579,6 +2645,9 @@ export function askSyntheticRecords({
     compare,
     clientRelation: clientRelation
       ? { clientIds: clientRelation.clientIds, types: clientRelation.types }
+      : null,
+    connections: connections
+      ? { clientIds: connections.clientIds, edgeCount: connections.edgeCount }
       : null,
     targetFilter: targetFilter
       ? {
