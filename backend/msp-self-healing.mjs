@@ -1720,7 +1720,14 @@ const AGGREGATE_VOCAB = new Set([
   // "standard" alone matched a stack record) or a generic
   // matched-record list that never stated the statistic.
   "deviation", "variance", "percentile", "percentiles",
-  "quartile", "quartiles", "interquartile", "iqr"
+  "quartile", "quartiles", "interquartile", "iqr",
+  // Seat-count synonym + named provinces/states with no demo
+  // clients ("average seats per client", "clients in Ontario"):
+  // without these the asks fell out of the vocabulary into token
+  // noise or a no-match instead of the users metric / an honest
+  // zero-client region answer.
+  "seat", "seats", "ontario", "manitoba", "saskatchewan",
+  "quebec", "california", "texas", "new", "york"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1799,6 +1806,10 @@ function normalizeAskTokens(cleanQ) {
       // "missing information" form instead of falling out of the
       // aggregate vocabulary into token noise.
       if (t === "missing-info") return ["missing", "info"];
+      // "seats" is how MSPs count licensed users ("average seats
+      // per client", "largest seat count"); the footprint facts
+      // record users, so map the synonym onto that metric.
+      if (t === "seat" || t === "seats") return ["users"];
       return [t];
     })
     .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
@@ -2200,9 +2211,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsSharedRole =
     meaningful.some((t) => ["share", "shared", "sharing", "same",
       "grouped", "group", "groups", "together"].includes(t));
-  const wantsSharedManager = !stateGroupFootprintAsk && !wantsRolePair && wantsSharedRole &&
+  // Sharing BOTH roles ("clients that share the same manager and
+  // the same tech lead") wants pair groups of 2+, not the manager
+  // list alone that used to answer and drop the tech-lead half.
+  const wantsSharedPair = !stateGroupFootprintAsk && !wantsRolePair && wantsSharedRole &&
+    meaningful.some((t) => ["manager", "managers"].includes(t)) &&
+    meaningful.includes("tech") &&
+    meaningful.some((t) => ["lead", "leads"].includes(t));
+  const wantsSharedManager = !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
     meaningful.some((t) => ["manager", "managers"].includes(t));
-  const wantsSharedTechLead = !stateGroupFootprintAsk && !wantsRolePair && wantsSharedRole &&
+  const wantsSharedTechLead = !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
   // Record-age asks ("average age of records?", "median record age")
@@ -2338,6 +2356,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     } else {
       parts.push("No client has both a manager and a tech lead recorded, so no pairings exist yet.");
     }
+  }
+  if (wantsSharedPair) {
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const roleOf = (type) => new Map(edges
+      .filter((e) => e?.type === type)
+      .map((e) => [e.source, labelById.get(e.target) || String(e.target)]));
+    const managers = roleOf("MANAGED_BY");
+    const leads = roleOf("TECH_LEAD");
+    const byPair = new Map();
+    for (const [clientId, manager] of managers) {
+      const lead = leads.get(clientId);
+      if (!lead) continue;
+      const key = `${manager} + ${lead}`;
+      if (!byPair.has(key)) byPair.set(key, []);
+      byPair.get(key).push(labelById.get(clientId) || clientId);
+    }
+    const shared = [...byPair.entries()]
+      .map(([pair, clients]) => ({ pair, count: clients.length, clients: clients.sort() }))
+      .filter((r) => r.count > 1)
+      .sort((a, b) => (b.count - a.count) || a.pair.localeCompare(b.pair));
+    parts.push(shared.length
+      ? `Clients sharing both a manager and a tech lead: ${shared.map((r) => `${r.pair} (${r.count}): ${r.clients.join(", ")}`).join("; ")}.`
+      : "No two clients share both the same manager and the same tech lead.");
   }
   let relationTypes = null;
   if (wantsRelationTypes) {
@@ -3527,7 +3568,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -5568,6 +5609,23 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         hit: has("washington", "wa") },
       { label: "Oregon (OR)", suffixes: ["OR"],
         hit: has("oregon") },
+      // Named provinces/states with no demo clients still deserve
+      // an honest zero ("clients in Ontario" answered no-match
+      // before, as if the region were unknown).
+      { label: "Ontario (ON)", suffixes: ["ON"],
+        hit: has("ontario") },
+      { label: "Manitoba (MB)", suffixes: ["MB"],
+        hit: has("manitoba") },
+      { label: "Saskatchewan (SK)", suffixes: ["SK"],
+        hit: has("saskatchewan") },
+      { label: "Quebec (QC)", suffixes: ["QC"],
+        hit: has("quebec") },
+      { label: "California (CA)", suffixes: ["CA"],
+        hit: has("california") },
+      { label: "Texas (TX)", suffixes: ["TX"],
+        hit: has("texas") },
+      { label: "New York (NY)", suffixes: ["NY"],
+        hit: joinedTokens.includes(" new york ") },
       { label: "Canada", suffixes: ["BC", "AB"],
         hit: has("canada", "canadian") },
       { label: "the US", suffixes: ["WA", "OR"],
@@ -5622,7 +5680,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             : regionState
               ? `${regionLabels.length} of ${regionTotal}`
               : `${regionLabels.length}`;
-        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients ${regionNegated ? "not " : ""}in ${regionName} (${placePart})`;
+        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients ${regionNegated ? "not " : ""}in ${regionName}${placePart ? ` (${placePart})` : ""}`;
         const listPart = regionLabels.length
           ? `${subject} (${countPart}): ${regionLabels.join("; ")}.`
           : `${subject} (${countPart}): none.`;

@@ -5256,3 +5256,42 @@ test('45) ask state-scoped footprint share, ordinal and combined-state group for
   assert.match(ask('which city has the most users?').answer,
     /Most users by location: Metro Vancouver, BC \(268 users total across 4 clients\)\./);
 });
+
+test('46) ask seat synonym, zero-client region and shared manager+tech-lead pair answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-seats-region-pair-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // "seats" is the MSP word for licensed users; before, the seat
+  // forms fell into token noise (565 users / 10 clients = 56.5,
+  // largest CL-007 at 187 users).
+  assert.match(ask('Average seats per client kitne hain?').answer,
+    /Average users per client: 56\.5 \(565 users total across 10 clients, median 39\.5\)/);
+  assert.match(ask('Which client has the largest seat count?').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
+
+  // Named province with no demo clients: honest zero, not no-match.
+  assert.match(ask('List all clients in Ontario').answer,
+    /Clients in Ontario \(ON\) \(0\): none\./);
+  assert.match(ask('Clients in Ontario kitne hain?').answer,
+    /Clients in Ontario \(ON\) \(0\): none\./);
+  assert.match(ask('Which clients are in California?').answer,
+    /Clients in California \(CA\) \(0\): none\./);
+
+  // Sharing BOTH roles groups by pair; before, only the manager
+  // half answered. Two pairs hold 2 clients each.
+  assert.match(ask('Which clients share both the same manager and the same tech lead?').answer,
+    /Clients sharing both a manager and a tech lead: Lucia Fernandez \+ Emily Sorensen \(2\): CL-003 · Rossi Foundation, CL-005 · MacLeod & Lindgren Engineering; Lucia Fernandez \+ Yuki Tanabe \(2\): CL-001 · Rossi Fabrication, CL-006 · Westbrook Wellness Clinic\./);
+  assert.match(ask('Do any two clients share the same manager and tech lead?').answer,
+    /Clients sharing both a manager and a tech lead:/);
+
+  // Guards: single-role sharing, region list and users average unchanged.
+  assert.match(ask('Which clients share the same manager?').answer,
+    /Clients sharing a manager:/);
+  assert.match(ask('List all clients in BC').answer,
+    /Clients in BC \(Fraser Valley, BC; Metro Vancouver, BC\) \(6\):/);
+  assert.match(ask('Average users per client?').answer,
+    /Average users per client: 56\.5/);
+});
