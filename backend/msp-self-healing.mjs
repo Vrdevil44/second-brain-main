@@ -1645,9 +1645,9 @@ const AGGREGATE_VOCAB = new Set([
   // of the vocabulary into a decision-record card.
   "bottom", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
   "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
-  "eighteenth", "nineteenth", "twentieth",
+  "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth",
   "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th", "13th",
-  "14th", "15th", "16th", "17th", "18th", "19th", "20th", "between", "range", "spread",
+  "14th", "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "between", "range", "spread",
   "ranked", "ranking",
   // Workload / ratio asks ("how many clients does each manager
   // handle?", "manager workload", "devices per user ratio",
@@ -1819,6 +1819,16 @@ const HINGLISH_TOKENS = new Map([
   ["atharahva", "eighteenth"], ["atharahvi", "eighteenth"],
   ["unneesva", "nineteenth"], ["unneesvi", "nineteenth"],
   ["beesva", "twentieth"], ["beesvi", "twentieth"],
+  ["ikkisva", "twenty-first"], ["ikkisvi", "twenty-first"],
+  ["baaisva", "twenty-second"], ["baaisvi", "twenty-second"],
+  ["teisva", "twenty-third"], ["teisvi", "twenty-third"],
+  ["chaubeesva", "twenty-fourth"], ["chaubeesvi", "twenty-fourth"],
+  ["pachcheesva", "twenty-fifth"], ["pachcheesvi", "twenty-fifth"],
+  ["chhabbeesva", "twenty-sixth"], ["chhabbeesvi", "twenty-sixth"],
+  ["sattaisva", "twenty-seventh"], ["sattaisvi", "twenty-seventh"],
+  ["atthaisva", "twenty-eighth"], ["atthaisvi", "twenty-eighth"],
+  ["unteesva", "twenty-ninth"], ["unteesvi", "twenty-ninth"],
+  ["teesva", "thirtieth"], ["teesvi", "thirtieth"],
   // Call-queue Hinglish ("dusre number par kisko call karun?",
   // "aakhri number par kisko call karun?", "pehle number par
   // kisko call karun?"): kisko/karun/aakhri fell out of the
@@ -1862,7 +1872,12 @@ function normalizeAskTokens(cleanQ) {
   // splitting so it lands on the fresh state instead of falling
   // out of the aggregate vocabulary into a stray node card.
   const phraseFixed = cleanQ.toLowerCase()
-    .replace(/\bup[-\s]to[-\s]date\b/g, "fresh");
+    .replace(/\bup[-\s]to[-\s]date\b/g, "fresh")
+    // Compound ordinals ("twenty first city") collapse onto the
+    // hyphenated token so they rank like "twenty-first" instead
+    // of the bare "first" hijacking the ask into call-first.
+    .replace(/\btwenty[-\s](first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)\b/g,
+      "twenty-$1");
   return phraseFixed.split(/[^a-z0-9-]+/).filter(Boolean)
     // "devices-to-users ratio" is one hyphenated token; expand it
     // so the ratio intent sees both metrics like "devices per user".
@@ -2024,7 +2039,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // vocabulary into topic cards.
   const CALL_ORDINALS = { first: 1, next: 1, priority: 1,
     second: 2, "2nd": 2, third: 3, "3rd": 3, fourth: 4,
-    "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+    "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
   const callOrdinalWord = meaningful.find((t) => CALL_ORDINALS[t]);
   // Tail form ("who should I call last?", "which client should
   // I contact last?", Hinglish "aakhri number par kisko call
@@ -2162,17 +2177,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
         "twelfth", "thirteenth", "fourteenth", "fifteenth",
         "sixteenth", "seventeenth", "eighteenth", "nineteenth",
-        "twentieth", "2nd", "3rd", "4th", "5th", "6th", "7th",
+        "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "2nd", "3rd", "4th", "5th", "6th", "7th",
         "8th", "9th", "10th", "11th", "12th", "13th", "14th",
-        "15th", "16th", "17th", "18th", "19th", "20th"].includes(t))) &&
+        "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th"].includes(t))) &&
     meaningful.some((t) => ["most", "fewest", "least", "each", "per",
       "many", "highest", "lowest", "percentage", "percent",
       "proportion", "by", "grouped", "top", "share",
       "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
       "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
-      "seventeenth", "eighteenth", "nineteenth", "twentieth",
+      "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth",
       "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th",
-      "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th"].includes(t)) &&
+      "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th"].includes(t)) &&
     !meaningful.some((t) => ["users", "user", "devices", "device",
       "questions", "question", "oldest", "newest", "attention",
       "changed", "changes", "change", "update", "updates",
@@ -2199,9 +2214,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "proportion", "largest", "highest", "lowest", "second",
       "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
       "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
-      "seventeenth", "eighteenth", "nineteenth", "twentieth", "2nd", "3rd", "4th", "5th",
+      "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "2nd", "3rd", "4th", "5th",
       "6th", "7th", "8th", "9th", "10th", "11th", "12th", "13th", "14th", "15th", "16th",
-      "17th", "18th", "19th", "20th"].includes(t))
+      "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th"].includes(t))
     ? stateGroupKinds[0] : null;
   if (stateGroupAsk && evaluatedRecords.length) {
     const state = aggregateStates;
@@ -2287,7 +2302,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // "second manager by stale clients" named the tied top
       // level (Harpreet/Lucia, 4 each) as second.
       const COUNT_ORDINALS = { second: 2, "2nd": 2, third: 3,
-        "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+        "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
       const ordinalWord = meaningful.find((t) => COUNT_ORDINALS[t]);
       const ordinal = ordinalWord ? COUNT_ORDINALS[ordinalWord] : null;
       const levels = [...new Set(rows.map((r) => r.count))]
@@ -2295,7 +2310,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const ordinalHeadline = ordinal
         ? (() => {
             const word = ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
-              ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"][parseInt(d, 10)]);
+              ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][parseInt(d, 10)]);
             const cap = `${word[0].toUpperCase()}${word.slice(1)}`;
             if (ordinal > levels.length) {
               return `${cap} distinct level by ${stateLabel} clients per ${stateGroupAsk.noun}: none, there ${levels.length === 1 ? "is only 1 distinct level" : `are only ${levels.length} distinct levels`} (${levels.join(", ")}).`;
@@ -2366,9 +2381,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "share", "percentage", "percent", "proportion", "fraction",
       "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
       "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
-      "seventeenth", "eighteenth", "nineteenth", "twentieth",
+      "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth",
       "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th",
-      "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th"]
+      "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th"]
       .includes(t)) &&
     !meaningful.some((t) => ["questions", "question", "oldest",
       "newest", "attention", "changed", "changes", "change",
@@ -2546,7 +2561,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     // ignored and only the full share list answered, so the
     // tied top level read as the answer to "second".
     const WINDOW_SHARE_ORDINALS = { second: 2, "2nd": 2,
-      third: 3, "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+      third: 3, "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
     const ordinalWord = meaningful.find((t) =>
       WINDOW_SHARE_ORDINALS[t]);
     const ordinal = ordinalWord
@@ -2563,7 +2578,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           "tenth", "eleventh", "twelfth", "thirteenth",
           "fourteenth", "fifteenth", "sixteenth",
           "seventeenth", "eighteenth", "nineteenth",
-          "twentieth"][parseInt(d, 10)]);
+          "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][parseInt(d, 10)]);
       const cap = `${word[0].toUpperCase()}${word.slice(1)}`;
       if (ordinal <= levels.length) {
         const level = levels[ordinal - 1];
@@ -3256,7 +3271,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // ordinal branch; before, list position picked inside a
       // tie and a tied pair read as two different ranks.
       const GROUP_ORDINALS = { second: 2, "2nd": 2, third: 3,
-        "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+        "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
       const ordinalWord = meaningful.find((t) => GROUP_ORDINALS[t]);
       const ordinal = ordinalWord ? GROUP_ORDINALS[ordinalWord] : null;
       const ranked = wantsFewest ? [...rows].reverse() : rows;
@@ -3269,7 +3284,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const ordinalHeadline = ordinal
         ? (() => {
             const word = ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
-              ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"][parseInt(d, 10)]);
+              ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][parseInt(d, 10)]);
             const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
             if (!ordinalPick) {
               return `${capWord} ${stateGroupFootprintAsk.noun} by ${metric} in ${stateLabel} clients: none, there are only ${ordinalLevels.length} distinct levels (${ordinalLevels.join(", ")}).`;
@@ -3408,7 +3423,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // fifth compliance framework both 62 devices, PCI named
       // fourth and PIPEDA fifth as if they differed).
       const GROUP_ORDINALS = { second: 2, "2nd": 2, third: 3, "3rd": 3,
-        fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+        fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
       const groupOrdinalWord = meaningful.find((t) => GROUP_ORDINALS[t]);
       const groupOrdinal = groupOrdinalWord ? GROUP_ORDINALS[groupOrdinalWord] : null;
       let headline = "";
@@ -3416,7 +3431,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const ranked = wantsFewestSum ? [...rankedSums].reverse() : rankedSums;
         const levels = [...new Set(ranked.map(groupValue))];
         const word = groupOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
-          ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"][parseInt(d, 10)]);
+          ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][parseInt(d, 10)]);
         const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
         if (groupOrdinal <= levels.length) {
           const level = levels[groupOrdinal - 1];
@@ -3475,14 +3490,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     // are distinct client counts, so a tie at second place does
     // not invent a third-place group out of the same count.
     const MODE_ORDINALS = { second: 2, "2nd": 2, third: 3, "3rd": 3,
-      fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+      fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
     const modeOrdinalWord = meaningful.find((t) => MODE_ORDINALS[t]);
     const modeOrdinal = modeOrdinalWord ? MODE_ORDINALS[modeOrdinalWord] : null;
     if (modeOrdinal && (wantsMost || wantsFewest)) {
       const levels = [...new Set(ranking.map((r) => r.count))]
         .sort((a, b) => wantsFewest ? a - b : b - a);
       const word = modeOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
-        ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"][parseInt(d, 10)]);
+        ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][parseInt(d, 10)]);
       if (modeOrdinal <= levels.length) {
         const levelCount = levels[modeOrdinal - 1];
         const leaders = ranking.filter((r) => r.count === levelCount)
@@ -3635,7 +3650,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // Ordinal asks ("second largest client by users", Hinglish
       // "dusra sabse bada client") want that rank position.
       const ORDINALS = { second: 2, "2nd": 2, third: 3, "3rd": 3,
-        fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+        fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
       const ordinalWord = meaningful.find((t) => ORDINALS[t]);
       const ordinal = ordinalWord ? ORDINALS[ordinalWord] : null;
       // Slice asks ("top 3 clients by users", "smallest 3",
@@ -4014,7 +4029,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           // was ignored and the most-devices headline answered
           // a second-place ask.
           const ROLE_ORDINALS = { second: 2, "2nd": 2, third: 3,
-            "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+            "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
           const roleOrdinalWord = meaningful.find((t) => ROLE_ORDINALS[t]);
           const roleOrdinal = roleOrdinalWord
             ? ROLE_ORDINALS[roleOrdinalWord] : null;
@@ -4023,7 +4038,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             const valueOf = (h) => wantsFootprintAverage ? h.average : h.sum;
             const levels = [...new Set(ordered.map(valueOf))];
             const word = roleOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
-              ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"][parseInt(d, 10)]);
+              ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][parseInt(d, 10)]);
             const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
             if (roleOrdinal <= levels.length) {
               const level = levels[roleOrdinal - 1];
@@ -4066,7 +4081,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       } else if (ordinal && ordinal <= clientCount) {
         const ranked = wantsFewest ? ascending : clientFootprintRanking;
         const pick = ranked[ordinal - 1];
-        const word = ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) => ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"][parseInt(d, 10)]);
+        const word = ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) => ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][parseInt(d, 10)]);
         parts.push(`${word[0].toUpperCase()}${word.slice(1)} ${wantsFewest ? "smallest" : "largest"} client by ${footprintMetric}: ${pick.label} (${pick.count} ${footprintMetric}, rank ${ordinal} of ${clientCount} clients, ${total} ${footprintMetric} total).`);
       } else if (wantsRange) {
         const smallest = ascending[0];
@@ -4515,7 +4530,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         // Ordinal form: that distinct count level, ties named
         // together (top tied at 4, so second-most is the 1 level).
         const GROUP_ORDINALS = { second: 2, "2nd": 2, third: 3,
-          "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20 };
+          "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
         const ordinalWord = meaningful.find((t) =>
           GROUP_ORDINALS[t]);
         let ordinalHeadline = "";
@@ -4541,7 +4556,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const positionWord = wantsCallLast &&
           callQueuePosition === flagged.length
         ? "last"
-        : ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"][callQueuePosition] || "first";
+        : ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth"][callQueuePosition] || "first";
       const pick = flagged[callQueuePosition - 1];
       // Fresh-scoped call asks ("who should I call first among
       // fresh clients?", Hinglish "fresh client ko pehle call

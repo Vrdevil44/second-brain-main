@@ -6304,3 +6304,37 @@ test('67) ask ordinal vocabulary eleventh..twentieth + state-group ordinal witho
   assert.match(ask('stale clients mein dusra manager kaun hai?').answer,
     /Second distinct level by stale clients per manager: Kevin Nakamura and Tom Becker \(1 each; top level 4 held by Harpreet Gill and Lucia Fernandez\)\./);
 });
+
+test('68) ask ordinal vocabulary twenty-first..thirtieth (compound, digit, Hinglish)', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-ordinal-21-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, twenty-first/21st/ikkisva fell out of the vocabulary
+  // into a generic match list (or an unscoped most headline),
+  // while eleventh..twentieth answered honest-none. Expected
+  // levels derived read-only from graph.json by the QA seat.
+  assert.match(ask('who is the twenty-first city by devices?').answer,
+    /Twenty-first distinct level by total devices per location: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('who is the twenty first city by devices?').answer,
+    /Twenty-first distinct level by total devices per location: none, there are only 5 distinct levels/);
+  assert.match(ask('who is the 21st manager by devices?').answer,
+    /Twenty-first distinct level by devices per manager: none, there are only 4 distinct levels \(276, 272, 187, 128\)\./);
+  assert.match(ask('who is the twenty-second industry by devices?').answer,
+    /Twenty-second distinct level by total devices per industry: none, there are only 7 distinct levels \(334, 316, 82, 62, 58, 7, 4\)\./);
+  assert.match(ask('who is the thirtieth stack by devices?').answer,
+    /Thirtieth distinct level by total devices per stack archetype: none, there are only 5 distinct levels \(374, 334, 86, 65, 4\)\./);
+  for (const q of ['who is the twenty-first client in the queue?',
+    'queue mein ikkisva client kaun hai?',
+    'who should I call twenty-first?']) {
+    assert.match(ask(q).answer,
+      /Call twenty-first: nobody, the flagged queue has only 10 records, so there is no twenty-first in queue\./);
+  }
+  // Guards: in-range ordinals unchanged, teesra stays third.
+  assert.match(ask('who is the tenth client in the queue?').answer,
+    /Call tenth: CL-010 · Johansson Property Management, tenth in the flagged queue/);
+  assert.match(ask('stale mein teesra compliance kaun hai?').answer,
+    /Third distinct level by stale clients per compliance framework: none, there are only 2 distinct levels \(2, 1\)\./);
+});
