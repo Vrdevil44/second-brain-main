@@ -3031,7 +3031,7 @@ function expandQueryVariants(q, groups) {
   });
 
   function refreshTokenWarning() {
-    $('#dump-token-warning').hidden = !!getToken();
+    $('#dump-token-warning').hidden = true; // synthetic local mode: Dump needs no token, nothing is uploaded
   }
 
   // ---- Text counter -----------------------------------------------------------
@@ -3341,7 +3341,7 @@ function expandQueryVariants(q, groups) {
     const btn = $('#dump-submit');
     btn.disabled = on;
     btn.classList.toggle('loading', on);
-    btn.querySelector('.label').textContent = on ? 'Sending…' : (dump.session ? 'Retry' : 'Send to brain');
+    btn.querySelector('.label').textContent = on ? 'Saving…' : (dump.session ? 'Retry' : 'Save dump');
     $('#dump-clear').disabled = on;
     $('#close-dump').disabled = on;
     textEl.readOnly = on;
@@ -3463,7 +3463,7 @@ function expandQueryVariants(q, groups) {
     renderFiles();
     renderFileErrors([]);
     clearSubmitError();
-    $('#dump-submit .label').textContent = 'Send to brain';
+    $('#dump-submit .label').textContent = 'Save dump';
     $('#dump-success').hidden = true;
     $('#dump-form-wrap').hidden = false;
   }

@@ -50,3 +50,10 @@ test('demo vitals show real synthetic facts, LOCAL chip, no stale sync age', () 
   assert.match(v, /Local demo · synthetic data/);
   assert.match(v, /v\.demo && typeof v\.facts/);
 });
+
+test('Dump panel copy is truthful in local synthetic mode', () => {
+  assert.ok(!/private repo|daily-dump|Dumping needs a GitHub token/.test(html), 'no stale private-repo dump copy');
+  assert.match(html, /Nothing is sent anywhere/);
+  assert.match(app, /\$\('#dump-token-warning'\)\.hidden = true;/);
+  assert.match(html, /Save dump/);
+});
