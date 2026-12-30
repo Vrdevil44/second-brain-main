@@ -85,16 +85,25 @@
     return el('div', { class: 'dx-card' }, el('h2', { text: 'Onboard a new client' }), el('p', { class: 'dx-muted', text: 'Answer a few questions. The expected structure is created at once as drafts: documents at three levels, password pointers (no secrets), configuration skeletons. You then review and edit everything.' }), form, el('div', { class: 'dx-card dx-inner' }, preview), el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: go2, text: 'Create the structure' }), el('button', { type: 'button', class: 'dx-btn', onclick: () => go({ tab: 'orgs' }), text: 'Cancel' })));
   }
 
+  const CTYPES = [['hardware', 'Hardware'], ['networking', 'Networking'], ['apps', 'Apps and services'], ['backup', 'Backup']];
+  const ctypeOf = (g) => { const t = ((g.type || '') + ' ' + (g.name || '')).toLowerCase(); return /backup|veeam|cove|dropsuite/.test(t) ? 'backup' : /firewall|switch|router|wireless|wifi|vpn|network|lan|wan|dns|dhcp/.test(t) ? 'networking' : /server|workstation|laptop|printer|ups|host|hardware|device/.test(t) ? 'hardware' : 'apps'; };
   async function renderOrg() {
     const o = await api('/orgs/' + encodeURIComponent(view.orgId)); const org = o.organization; const c = o.counts;
     const subs = [['documents', 'Documents', c.documents], ['passwords', 'Passwords', c.passwords], ['configurations', 'Configurations', c.configurations], ['questions', 'To review', (o.openQuestions || []).length]];
-    const tabs = el('div', { class: 'dx-subtabs' }, subs.map(([k, label, n]) => el('button', { type: 'button', class: view.sub === k ? 'on' : '', onclick: () => go({ sub: k }), text: label + ' · ' + n })));
+    const navBtn = (k, label, n, patch) => el('button', { type: 'button', class: 'dx-nav' + (view.sub === k && (patch.cat || null) === (view.cat || null) && (patch.ctype || null) === (view.ctype || null) ? ' on' : ''), onclick: () => go({ sub: k, cat: null, ctype: null, ...patch }), text: label + (n == null ? '' : ' · ' + n) });
+    const cats = window.DOC_PACK.categories;
+    const side = el('nav', { class: 'dx-side', 'aria-label': 'Client sections' },
+      el('div', { class: 'dx-navhead', text: 'Documentation' }), navBtn('documents', 'All documents', c.documents, {}), ...(view.sub === 'documents' ? cats.map((x) => navBtn('documents', x.name, null, { cat: x.id })) : []),
+      el('div', { class: 'dx-navhead', text: 'Records' }), navBtn('passwords', 'Passwords (vault pointers)', c.passwords, {}), navBtn('configurations', 'Configurations', c.configurations, {}),
+      ...(view.sub === 'configurations' ? CTYPES.map(([k, label]) => navBtn('configurations', label, null, { ctype: k })) : []),
+      el('div', { class: 'dx-navhead', text: 'Review' }), navBtn('questions', 'To review', (o.openQuestions || []).length, {}));
+    const tabs = null;
     let content;
     if (view.sub === 'documents') {
       const lv = el('div', { class: 'dx-subtabs' }, LEVELS.map(([k, label]) => el('button', { type: 'button', class: view.level === k ? 'on' : '', onclick: () => go({ level: k }), text: label })));
       const { documents } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/documents' + (view.level ? '?level=' + view.level : ''));
       content = el('div', {}, lv, el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Document', 'Level', 'Domain', 'Version', 'State'].map((h) => el('th', { text: h })))),
-        el('tbody', {}, documents.map((d) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ docId: d.docId }), onkeydown: (e) => { if (e.key === 'Enter') go({ docId: d.docId }); } }, el('td', { text: d.title }), el('td', { text: d.level }), el('td', { text: d.domain }), el('td', { text: 'v' + d.version }), el('td', {}, stPill(d.status), d.contentSource && d.contentSource.includes('placeholder') ? pill('missing', 'placeholder') : null))))));
+        el('tbody', {}, documents.filter((d) => !view.cat || window.DOC_PACK.pick(d).cat.id === view.cat).map((d) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ docId: d.docId }), onkeydown: (e) => { if (e.key === 'Enter') go({ docId: d.docId }); } }, el('td', { text: d.title }), el('td', { text: d.level }), el('td', { text: d.domain }), el('td', { text: 'v' + d.version }), el('td', {}, stPill(d.status), d.contentSource && d.contentSource.includes('placeholder') ? pill('missing', 'placeholder') : null))))));
     } else if (view.sub === 'passwords') {
       const { passwords } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/passwords');
       content = el('div', {}, el('p', { class: 'dx-muted', text: 'Pointers to the vault only. A secret is never stored or shown here.' }), el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Name', 'Category', 'Vault', 'Reference', 'MFA', 'Last rotated'].map((h) => el('th', { text: h })))),
@@ -102,12 +111,12 @@
     } else if (view.sub === 'configurations') {
       const { configurations } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/configurations');
       content = el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Name', 'Type', 'Vendor / model', 'Environment', 'Status'].map((h) => el('th', { text: h })))),
-        el('tbody', {}, configurations.map((g) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ cfgId: g.cfgId }), onkeydown: (e) => { if (e.key === 'Enter') go({ cfgId: g.cfgId }); } }, el('td', { text: g.name }), el('td', { text: g.type }), el('td', { text: [g.vendor, g.model].filter(Boolean).join(' ') || '(not filled in)' }), el('td', { text: g.environment }), el('td', {}, stPill(g.status))))));
+        el('tbody', {}, configurations.filter((g) => !view.ctype || ctypeOf(g) === view.ctype).map((g) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ cfgId: g.cfgId }), onkeydown: (e) => { if (e.key === 'Enter') go({ cfgId: g.cfgId }); } }, el('td', { text: g.name }), el('td', { text: g.type }), el('td', { text: [g.vendor, g.model].filter(Boolean).join(' ') || '(not filled in)' }), el('td', { text: g.environment }), el('td', {}, stPill(g.status))))));
     } else {
       content = el('div', {}, (o.openQuestions || []).length ? (o.openQuestions).map((q) => el('div', { class: 'dx-card dx-inner' }, el('a', { onclick: () => { if (q.targetType === 'document') go({ docId: q.targetId }); }, text: q.question }), el('div', { class: 'dx-muted', text: q.level + ' · ' + q.domain }))) : el('p', { class: 'dx-muted', text: 'Nothing waiting for review.' }));
     }
     return el('div', {}, el('div', { class: 'dx-crumbs' }, el('a', { onclick: () => go({ orgId: null }), text: 'Organizations' }), ' / ' + org.name),
-      el('div', { class: 'dx-card' }, el('h2', { text: org.name }), el('div', { class: 'dx-muted', text: org.identityModel + ' identity · ' + org.userCount + ' users · MFA ' + org.mfaProvider + ' · backup ' + org.backupPlatform + ' · domains: ' + org.domains.join(', ') }), pill('fresh', c.verifiedDocs + ' verified'), pill('missing', c.draftDocs + ' draft')), tabs, content);
+      el('div', { class: 'dx-card' }, el('h2', { text: org.name }), el('div', { class: 'dx-muted', text: org.identityModel + ' identity · ' + org.userCount + ' users · MFA ' + org.mfaProvider + ' · backup ' + org.backupPlatform + ' · domains: ' + org.domains.join(', ') }), pill('fresh', c.verifiedDocs + ' verified'), pill('missing', c.draftDocs + ' draft')), el('div', { class: 'dx-orgwrap' }, side, el('div', { class: 'dx-orgmain' }, content)));
   }
 
   const back = (key) => () => go({ [key]: null });

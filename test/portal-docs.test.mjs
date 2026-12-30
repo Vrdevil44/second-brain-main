@@ -28,3 +28,9 @@ test('docs page is honest when the backend is down and about placeholder guides'
 test('the old static fixture is gone', () => {
   assert.equal(existsSync('portal/docs-data.json'), false);
 });
+
+test('org page has a grouped sidebar (documents by category, records, review)', () => {
+  const js = readFileSync('portal/docs.js', 'utf8');
+  assert.match(js, /dx-side/); assert.match(js, /Documentation/); assert.match(js, /Records/);
+  assert.match(js, /DOC_PACK\.categories/);
+});

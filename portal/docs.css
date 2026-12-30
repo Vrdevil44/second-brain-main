@@ -65,3 +65,11 @@ table.dx-table { width: 100%; border-collapse: collapse; }
 .dx-form input.vault { font-family: ui-monospace, Consolas, monospace; color: var(--purple); }
 .dx-steps { padding-left: 20px; } .dx-steps li { margin: 6px 0; }
 .dx-check { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+
+.dx-orgwrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 12px; }
+.dx-side { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 8px; }
+.dx-navhead { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3, #7d8794); margin: 12px 8px 4px; }
+.dx-nav { text-align: left; background: transparent; border: 1px solid transparent; color: var(--text-2, #b5bdc8); padding: 6px 10px; border-radius: 8px; font: inherit; cursor: pointer; }
+.dx-nav:hover { background: rgba(255,255,255,.04); }
+.dx-nav.on { border-color: rgba(63,224,207,.5); color: #9ff3ea; background: rgba(63,224,207,.08); }
+@media (max-width: 760px) { .dx-orgwrap { grid-template-columns: 1fr; } .dx-side { position: static; } }
