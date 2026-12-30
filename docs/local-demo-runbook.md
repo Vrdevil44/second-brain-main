@@ -11,7 +11,7 @@ Run everything locally on loopback (`127.0.0.1`) using **synthetic MSP data only
 Requires **Node.js 24+** from `c:\Users\vrdik\Desktop\Max\second-brain-main`:
 
 ```powershell
-# Start Living Brain Orb (4173) + Backend API (3000) + Legacy Portal (4174) with health checks:
+# Start Second Brain Portal, original 3D graph (4173) + Backend API (3000) + Orb theme reference (4174) with health checks:
 npm.cmd run dev:all
 
 # Or reset synthetic working copy first and start all three:
@@ -20,9 +20,9 @@ npm.cmd run dev:reset
 
 *(If `ui/orb/dist` has not been built yet, `dev:all` exits cleanly with the build command: `cd ui/orb && npm install && npm run build`.)*
 
-- **Living Brain Orb (new):** **`http://127.0.0.1:4173`**
+- **Second Brain Portal (main, original 3D graph):** **`http://127.0.0.1:4173`**
 - **Synthetic MSP Backend API:** **`http://127.0.0.1:3000`**
-- **Legacy 3D Portal:** **`http://127.0.0.1:4174`**
+- **Orb (secondary theme reference only):** **`http://127.0.0.1:4174`**
 
 Press **`Ctrl+C`** to stop all three servers cleanly and free all ports.
 
@@ -43,7 +43,7 @@ curl.exe -s "http://127.0.0.1:3000/api/msp/questions?windowDays=30&asOf=2026-12-
 '{"clientId":"client-cl-001","answer":"Verified 21 users, 36 devices, ARCH-02 healthy, no compliance obligations apply.","windowDays":30,"asOf":"2026-12-29"}' | `
   curl.exe -s -X POST -H "Content-Type: application/json" --data-binary "@-" "http://127.0.0.1:3000/api/msp/answer"
 
-# 4) Summary & Orb Graph bridge (after): expect HTTP 200 | fresh=1, stale=9, openQuestions=9, changelogTotal=1 (graph & summary match 1:1)
+# 4) Summary & Portal Graph bridge (after): expect HTTP 200 | fresh=1, stale=9, openQuestions=9, changelogTotal=1 (graph & summary match 1:1)
 curl.exe -s "http://127.0.0.1:3000/api/msp/summary?windowDays=30&asOf=2026-12-29"
 curl.exe -s "http://127.0.0.1:3000/api/msp/graph?windowDays=30&asOf=2026-12-29"
 
