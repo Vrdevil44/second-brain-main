@@ -396,6 +396,32 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     /Most relations: tie between CL-004 .* \(8 each\)\. Relations per client:/);
   assert.match(ask('how many facts per client?').answer, /Facts per client: CL-004/);
 
+  // Verification asks list the re-verification queue itself, oldest
+  // first, without the generic attention list or a no-match.
+  for (const q of ['which records need verification?', 'what needs verification?']) {
+    const verify = ask(q);
+    assert.equal(verify.aggregate.exclusive, true, q);
+    assert.match(verify.answer, /Needs verification \(10, oldest first\): CL-001/, q);
+    assert.doesNotMatch(verify.answer, /Needs attention|Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Everything / know asks return overview totals only, no stray
+  // node/record token matches trailing behind.
+  for (const q of ['show me everything', 'what do you know?']) {
+    const everything = ask(q);
+    assert.equal(everything.aggregate.exclusive, true, q);
+    assert.match(everything.answer, /45 things, 81 facts, 90 relations\. Domains: topics 12/, q);
+    assert.doesNotMatch(everything.answer, /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // Summary-of-clients returns totals plus the client roster.
+  const clientSummary = ask('give me a summary of clients');
+  assert.equal(clientSummary.aggregate.exclusive, true);
+  assert.match(clientSummary.answer, /10 client records \(0 fresh, 10 stale/);
+  assert.match(clientSummary.answer, /Clients \(10\): CL-001 \u00b7 Rossi Fabrication; CL-002/);
+  assert.match(clientSummary.answer, /CL-010 \u00b7 Johansson Property Management\./);
+  assert.doesNotMatch(clientSummary.answer, /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

@@ -1601,7 +1601,8 @@ const AGGREGATE_VOCAB = new Set([
   "has", "graph", "overview", "summary", "status", "old", "data",
   "last", "updated", "was", "this", "freshness", "not", "without",
   "any", "anything", "every", "have", "complete", "incomplete",
-  "tech", "lead", "leads"
+  "tech", "lead", "leads", "verification", "verify", "everything",
+  "know", "give"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1632,14 +1633,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // Attention / oldest / open-question asks are about the flagged queue,
   // oldest first (unverified first). Exclusive: the token search matches
   // for words like "attention" are noise, not records the user named.
-  const wantsAttention = meaningful.some((t) =>
+  // "which records need verification?" / "what needs verification?" want
+  // the re-verification queue itself (stale or never verified, oldest
+  // first); token search answered no-match. Exclusive, and it replaces
+  // the generic attention list "needs" would otherwise also print.
+  const wantsVerification = meaningful.some((t) => ["verification", "verify"].includes(t));
+  const wantsAttention = !wantsVerification && meaningful.some((t) =>
     ["attention", "overdue", "urgent", "priority", "pending", "unanswered",
      "waiting", "flagged", "action", "actions", "next"].includes(t));
   const wantsQuestions = meaningful.includes("questions") || meaningful.includes("question");
   const wantsOldest = meaningful.includes("oldest");
   // "list all clients" wants the roster itself, not token matches on "all".
   const wantsClientList =
-    meaningful.some((t) => ["list", "all"].includes(t)) &&
+    meaningful.some((t) => ["list", "all", "summary"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
     !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale", "without", "tech", "lead", "complete", "incomplete", "unverified"].includes(t));
   // "what changed recently?" / "show me the changelog" is about the
@@ -1704,7 +1710,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "show me the graph" / "graph overview" / "status summary" want the
   // totals + domain breakdown already in parts, not a no-match.
   const wantsOverview =
-    meaningful.some((t) => ["graph", "overview", "summary", "status"].includes(t)) &&
+    meaningful.some((t) => ["graph", "overview", "summary", "status",
+      "everything", "know"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "missing", "questions", "question", "attention", "oldest", "newest",
       "changed", "changes", "change", "changelog"].includes(t));
@@ -1857,7 +1864,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         : `Most ${clientSizeMetric}: ${leaders[0]} (${edgeCount}).`;
     parts.push(`${headline} ${clientSizeMetric[0].toUpperCase()}${clientSizeMetric.slice(1)} per client: ${clientSizeRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsVerification;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1961,6 +1968,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(unverified.length
         ? `Unverified records (${unverified.length}): ${unverified.map((r) => r.label).join("; ")}.`
         : `No records are unverified: every record has a verified date (${oldestFirst.length} of ${oldestFirst.length}).`);
+    }
+    if (wantsVerification) {
+      const queue = oldestFirst.filter((r) => r.ageDays === null || r.status !== "fresh");
+      parts.push(queue.length
+        ? `Needs verification (${queue.length}, oldest first): ${queue.map(describe).join("; ")}.`
+        : "Nothing needs verification: every record is fresh.");
     }
   }
   return {
