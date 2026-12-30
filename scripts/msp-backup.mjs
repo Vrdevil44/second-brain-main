@@ -29,10 +29,67 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_GRAPH_PATH = path.join(ROOT, 'portal', 'graph.json');
 const DEFAULT_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || path.join(ROOT, '.brain', 'synthetic-msp-state.json');
 const DEFAULT_CHANGELOG_FILE = process.env.BRAIN_SYNTHETIC_CHANGELOG_FILE || path.join(ROOT, '.brain', 'synthetic-msp-changelog.jsonl');
+const DEFAULT_DOC_STORE_FILE = process.env.BRAIN_DOC_STORE_FILE || path.join(ROOT, '.brain', 'msp-doc-store.json');
+const DEFAULT_V2_EVENTS_FILE = process.env.BRAIN_V2_EVENTS_FILE || path.join(ROOT, '.brain', 'v2-events.jsonl');
+const DEFAULT_SETTINGS_FILE = process.env.BRAIN_SETTINGS_FILE || path.join(ROOT, '.brain', 'settings.json');
+const DEFAULT_BACKUP_LOG_FILE = process.env.BRAIN_BACKUP_LOG_FILE || path.join(ROOT, '.brain', 'backup-events.jsonl');
 const DEFAULT_BACKUP_DIR = process.env.MSP_BACKUP_DIR || path.join(ROOT, 'backups');
 const DEFAULT_KEEP = Math.max(1, Number(process.env.MSP_BACKUP_KEEP) || 5);
 
 const sha256Buf = (buf) => createHash('sha256').update(buf).digest('hex');
+
+function appendBackupEvent(logFile, entry) {
+  if (!logFile) return;
+  try {
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n', 'utf8');
+  } catch {}
+}
+
+export function readBackupEvents({ backupEventLogFile = DEFAULT_BACKUP_LOG_FILE, limit = 50 } = {}) {
+  const cap = Math.max(1, Math.min(200, Number(limit) || 50));
+  if (!backupEventLogFile || !fs.existsSync(backupEventLogFile)) {
+    return { ok: true, total: 0, count: 0, entries: [] };
+  }
+  const all = fs.readFileSync(backupEventLogFile, 'utf8')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+    .filter(Boolean)
+    .reverse();
+  return { ok: true, total: all.length, count: Math.min(all.length, cap), entries: all.slice(0, cap) };
+}
+
+function inspectCompanions({ docStoreFile, v2EventsFile, settingsFile }) {
+  const companions = { totpVaultExcluded: true };
+  if (docStoreFile && fs.existsSync(docStoreFile)) {
+    try {
+      const buf = fs.readFileSync(docStoreFile);
+      const doc = JSON.parse(buf.toString('utf8'));
+      companions.docCore = {
+        sha256: sha256Buf(buf),
+        organizations: Array.isArray(doc.organizations) ? doc.organizations.length : 0,
+        documents: Array.isArray(doc.documents) ? doc.documents.length : 0,
+        revisions: Array.isArray(doc.revisions) ? doc.revisions.length : 0
+      };
+    } catch {}
+  }
+  if (v2EventsFile && fs.existsSync(v2EventsFile)) {
+    try {
+      const buf = fs.readFileSync(v2EventsFile);
+      const lines = buf.toString('utf8').split('\n').filter((l) => l.trim()).length;
+      companions.v2Events = { sha256: sha256Buf(buf), eventCount: lines };
+    } catch {}
+  }
+  if (settingsFile && fs.existsSync(settingsFile)) {
+    try {
+      const buf = fs.readFileSync(settingsFile);
+      companions.settings = { sha256: sha256Buf(buf) };
+    } catch {}
+  }
+  return companions;
+}
 
 function formatStamp(now = new Date()) {
   const iso = new Date(now).toISOString();
@@ -52,6 +109,10 @@ export function createBackup({
   graphPath = DEFAULT_GRAPH_PATH,
   stateFile = DEFAULT_STATE_FILE,
   changelogFile = DEFAULT_CHANGELOG_FILE,
+  docStoreFile = DEFAULT_DOC_STORE_FILE,
+  v2EventsFile = DEFAULT_V2_EVENTS_FILE,
+  settingsFile = DEFAULT_SETTINGS_FILE,
+  backupEventLogFile = DEFAULT_BACKUP_LOG_FILE,
   backupDir = DEFAULT_BACKUP_DIR,
   keep = DEFAULT_KEEP,
   now = new Date(),
@@ -59,6 +120,7 @@ export function createBackup({
 } = {}) {
   const graph = JSON.parse(fs.readFileSync(graphPath, 'utf8'));
   const snapshot = exportSyntheticSnapshot({ graph, stateFile, changelogFile });
+  snapshot.companions = inspectCompanions({ docStoreFile, v2EventsFile, settingsFile });
 
   fs.mkdirSync(backupDir, { recursive: true });
   const suffix = tag ? `-${tag}` : '';
@@ -104,6 +166,16 @@ export function createBackup({
     rotated.push(oldName);
   }
 
+  appendBackupEvent(backupEventLogFile, {
+    action: 'backup_created',
+    filename,
+    fileSha256: fileSha,
+    payloadChecksum: parsed.checksum,
+    recordCount: parsed.recordCount,
+    changelogCount: parsed.changelogCount,
+    companions: parsed.companions || {}
+  });
+
   return {
     ok: true,
     filename,
@@ -113,6 +185,7 @@ export function createBackup({
     payloadChecksum: parsed.checksum,
     recordCount: parsed.recordCount,
     changelogCount: parsed.changelogCount,
+    companions: parsed.companions || {},
     keptCount: Math.min(all.length, cap),
     rotated
   };
@@ -121,6 +194,7 @@ export function createBackup({
 export function runRestoreDrill({
   backupFile = null,
   backupDir = DEFAULT_BACKUP_DIR,
+  backupEventLogFile = DEFAULT_BACKUP_LOG_FILE,
   graphPath = DEFAULT_GRAPH_PATH,
   targetStateFile = null,
   targetChangelogFile = null,
@@ -209,8 +283,22 @@ export function runRestoreDrill({
     const changelogSurvived = log.total === expectedLogCount && log.entries[0]?.action === 'import';
 
     if (!reconciled || !changelogSurvived) {
+      appendBackupEvent(backupEventLogFile, {
+        action: 'restore_drill_failed',
+        filename: path.basename(target),
+        error: 'reconciliation_failed'
+      });
       return { ok: false, error: 'reconciliation_failed', reconciled, changelogSurvived };
     }
+
+    appendBackupEvent(backupEventLogFile, {
+      action: 'restore_drill_ok',
+      filename: path.basename(target),
+      fileSha256: actualFileSha,
+      payloadChecksum: imp.checksum,
+      reconciled,
+      changelogSurvived
+    });
 
     return {
       ok: true,

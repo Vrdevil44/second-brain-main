@@ -237,6 +237,7 @@ export async function replayProcedure({
   params = {},
   dryRun = true,
   approvedRisks = [],
+  onStep = null,
   runner = runUiaCommand
 } = {}) {
   const store = loadProcedures(storeFile);
@@ -280,6 +281,13 @@ export async function replayProcedure({
   }
 
   // Write temp steps file for single tight local UIA batch loop
+  const emitStep = (payload) => {
+    if (typeof onStep === "function") {
+      try { onStep(payload); } catch {}
+    }
+  };
+  emitStep({ phase: "start", procedureId, stepIndex: 0, stepsTotal: resolvedSteps.length, dryRun: dryRun !== false });
+
   const tmpFile = path.join(os.tmpdir(), `screen-hands-steps-${process.pid}-${Date.now()}.json`);
   fs.writeFileSync(tmpFile, JSON.stringify(resolvedSteps), "utf8");
   let execOut;
@@ -291,6 +299,31 @@ export async function replayProcedure({
   } finally {
     try { fs.unlinkSync(tmpFile); } catch {}
   }
+
+  const stepResults = Array.isArray(execOut?.results) && execOut.results.length ? execOut.results : resolvedSteps;
+  for (let i = 0; i < resolvedSteps.length; i++) {
+    const s = resolvedSteps[i];
+    const r = stepResults[i] || {};
+    emitStep({
+      phase: "step",
+      procedureId,
+      stepIndex: i,
+      stepsTotal: resolvedSteps.length,
+      op: s.op,
+      target: s.target,
+      ok: r.ok !== undefined ? Boolean(r.ok) : Boolean(execOut && execOut.ok),
+      dryRun: dryRun !== false
+    });
+  }
+  emitStep({
+    phase: "done",
+    procedureId,
+    stepsTotal: resolvedSteps.length,
+    ok: Boolean(execOut && execOut.ok),
+    abortedByEsc: Boolean(execOut && execOut.abortedByEsc),
+    elapsedMs: execOut?.elapsedMs || 0,
+    dryRun: dryRun !== false
+  });
 
   if (execOut && execOut.ok && !execOut.abortedByEsc && storeFile) {
     proc.lastVerified = new Date().toISOString();

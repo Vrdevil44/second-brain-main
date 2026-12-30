@@ -2069,7 +2069,10 @@ const server = http.createServer((req, res) => {
           procedureId: body.procedureId,
           params: body.params || {},
           dryRun: body.dryRun !== false,
-          approvedRisks: Array.isArray(body.approvedRisks) ? body.approvedRisks : []
+          approvedRisks: Array.isArray(body.approvedRisks) ? body.approvedRisks : [],
+          onStep: (ev) => {
+            mspEventBus.emit("screen_hands.step", { source: "screen-hands", entityId: body.procedureId, action: ev.phase, meta: ev });
+          }
         });
         if (out.ok) mspEventBus.emit("screen_hands.replay", { entityId: body.procedureId, action: "replay", meta: { dryRun: out.dryRun } });
         return out;
