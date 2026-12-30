@@ -1,4 +1,5 @@
 import type { DataSource } from './DataSource';
+import { localDate } from '../ui/ago';
 import { validatePatch } from './validate';
 import { answeredFrom, MspAuth, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseHealth, parseRecord, parseRecordList, parseSummary, type MspSummary } from './msp';
 import type { Answered, BrainState, ExportFile, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
@@ -124,7 +125,7 @@ export class LiveSource implements DataSource {
     const r = await this.call('/api/msp/export');
     const b = r.body as Record<string, unknown> | null;
     if (r.status !== 200 || !b || b['ok'] !== true || typeof b['source'] !== 'string' || !Array.isArray(b['records'])) throw new MspDown(`export http ${r.status}`);
-    const day = typeof b['exportedAt'] === 'string' ? b['exportedAt'].slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const day = typeof b['exportedAt'] === 'string' && Number.isFinite(Date.parse(b['exportedAt'])) ? localDate(new Date(b['exportedAt'])) : localDate();
     return { filename: `synthetic-export-${day}.json`, json: JSON.stringify(b, null, 2), origin: 'live', recordCount: b['records'].length };
   }
   async feedFact(): Promise<Fact | null> { return null; }

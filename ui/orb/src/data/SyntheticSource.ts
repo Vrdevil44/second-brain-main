@@ -1,4 +1,5 @@
 import { validatePatch } from './validate';
+import { localDate } from '../ui/ago';
 import type { DataSource } from './DataSource';
 import type { Answered, Ask, BrainState, Edge, ExportFile, Fact, FactState, HistoryItem, Region, RecordDetail, RecordPatch, RecordStatus, Health } from './types';
 
@@ -134,7 +135,7 @@ export class SyntheticSource implements DataSource {
     const v = this.view(f), x = this.extras.get(f.id);
     return {
       factId: f.id, label: f.key, state: v.state === 'fresh' ? 'fresh' : v.state === 'missing' ? 'missing' : 'stale', ageDays: v.daysSinceVerified,
-      lastVerified: f.lastVerified.slice(0, 10), status: x?.status ?? 'active', complianceReviewed: x?.complianceReviewed ?? true, migrationPlanConfirmed: x?.migrationPlanConfirmed ?? true,
+      lastVerified: localDate(new Date(f.lastVerified)), status: x?.status ?? 'active', complianceReviewed: x?.complianceReviewed ?? true, migrationPlanConfirmed: x?.migrationPlanConfirmed ?? true,
       notes: x?.notes ?? null, domain: x?.domain ?? 'projects', question: this.asks.find((a) => a.factId === f.id)?.question ?? null,
     };
   }
@@ -150,7 +151,7 @@ export class SyntheticSource implements DataSource {
     if (!v.ok) throw new Error(v.message);
     const cur = this.extras.get(f.id) ?? { notes: null, domain: 'projects', status: 'active' as RecordStatus, complianceReviewed: true, migrationPlanConfirmed: true };
     const p = v.patch;
-    if (p.lastVerified) f.lastVerified = new Date(`${p.lastVerified}T00:00:00Z`).toISOString();
+    if (p.lastVerified) { const [y, m, d] = p.lastVerified.split('-').map(Number) as [number, number, number]; f.lastVerified = new Date(y, m - 1, d, 12).toISOString(); } // local noon of that day, so it shows as the same day here
     if (p.name && p.name !== f.key && this.facts.some((o) => o.id !== f.id && o.key === p.name)) throw new Error('That name is already used. Nothing changed.');
     if (p.name) f.key = p.name;
     this.extras.set(f.id, { domain: p.domain ?? cur.domain, notes: p.notes ?? cur.notes, status: p.status ?? cur.status, complianceReviewed: p.complianceReviewed ?? cur.complianceReviewed, migrationPlanConfirmed: p.migrationPlanConfirmed ?? cur.migrationPlanConfirmed });
@@ -181,7 +182,7 @@ export class SyntheticSource implements DataSource {
       records: facts.map((f) => ({ key: f.key, region: f.region, state: f.state, daysSinceVerified: f.daysSinceVerified, value: f.value })),
       changelog: this.history.map((h) => ({ ts: h.ts, action: h.action, detail: h.detail })),
     };
-    return { filename: `synthetic-sample-export-${body.exportedAt.slice(0, 10)}.json`, json: JSON.stringify(body, null, 2), origin: 'mock', recordCount: facts.length };
+    return { filename: `synthetic-sample-export-${localDate(new Date(this.now()))}.json`, json: JSON.stringify(body, null, 2), origin: 'mock', recordCount: facts.length };
   }
 
   async undoLastFeed(): Promise<boolean> {

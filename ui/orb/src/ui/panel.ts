@@ -1,5 +1,6 @@
 import type { Answered, Fact, RecordDetail, RecordPatch, RecordStatus } from '../data/types';
 import { DOMAINS, validatePatch } from '../data/validate';
+import { shownDate } from './ago';
 import { trapTab } from './a11y';
 
 export interface RecordApi {
@@ -49,7 +50,7 @@ const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:64px;width:min
 
 const word = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const when = (d: number) => (d === 0 ? 'today' : `${d}d`);
-const line = (state: string, days: number, value: string | null) => `${word(state)} · ${when(days)}${value ? ` · ${value}` : ''}`;
+const line = (state: string, days: number, value: string | null) => { const v = shownDate(value, days); return `${word(state)} · ${when(days)}${v ? ` · ${v}` : ''}`; };
 
 interface Draft { name: string; domain: string; lastVerified: string; complianceReviewed: boolean; migrationPlanConfirmed: boolean; status: RecordStatus | ''; notes: string }
 
@@ -100,7 +101,7 @@ export function createPanel(
   const paintState = (state: string, days: number, date: string | null) => {
     st.className = `st ${state}`; st.innerHTML = svg(state === 'fresh' ? ICON.leaf : state === 'stale' ? ICON.clock : ICON.ask, 18);
     const t = document.createElement('span'); t.textContent = state === 'fresh' ? when(days) : state === 'stale' ? `${days}d` : '?'; st.append(t);
-    if (date) { const d = document.createElement('span'); d.className = 'd'; d.textContent = date; st.append(d); }
+    const shown = shownDate(date, days); if (shown) { const d = document.createElement('span'); d.className = 'd'; d.textContent = shown; st.append(d); }
   };
   const showMode = () => {
     ed.hidden = !editing; form.hidden = editing || answered; q.hidden = editing;
