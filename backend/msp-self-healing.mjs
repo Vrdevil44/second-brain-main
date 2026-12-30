@@ -1741,7 +1741,12 @@ const AGGREGATE_VOCAB = new Set([
   // Queue-position-by-client asks ("what position is CL-007 in
   // the call queue?") also need position; the CL-id token itself
   // is admitted only beside queue (see buildAggregateAnswer).
-  "queue", "position"
+  "queue", "position",
+  // Group-share asks phrased as sitting under a group ("what
+  // share of stale users sit under each compliance framework?"):
+  // without sit/sits the ask fell out of the vocabulary into a
+  // decision-record card while the Hinglish form answered.
+  "sit", "sits"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1848,10 +1853,33 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // queue mein kis number par hai?"), so that one token is
   // admitted when queue is present and nothing else changes.
   const queueClientToken = meaningful.find((t) => /^cl-\d+$/.test(t));
+  // Queue position by client NAME ("Rossi Fabrication queue mein
+  // kis number par hai?", "what position is Rossi Fabrication in
+  // the call queue?") names the client in words instead of its
+  // CL-id; before, the name tokens fell out of the aggregate
+  // vocabulary into a person card / matched list. Admit the name
+  // tokens of the longest full-name match only beside queue, the
+  // same narrow admission as the CL-id token. A partial name
+  // matching several clients ("Rossi") admits none of them: the
+  // full name is what disambiguates Fabrication from Foundation.
+  const queueNameMatches = meaningful.includes("queue")
+    ? evaluatedRecords
+      .map((r) => {
+        const namePart = String(r.label || "").split("·").pop() || "";
+        const nameTokens = namePart.toLowerCase()
+          .split(/[^a-z0-9-]+/).filter(Boolean);
+        return { record: r, nameTokens };
+      })
+      .filter(({ nameTokens }) => nameTokens.length > 1 &&
+        nameTokens.every((t) => meaningful.includes(t)))
+    : [];
+  const queueNameTokens = new Set(queueNameMatches
+    .flatMap(({ nameTokens }) => nameTokens));
   if (!meaningful.length
     || !meaningful.every((t) => AGGREGATE_VOCAB.has(t)
       || /^\d+(st|nd|rd|th)?$/.test(t)
-      || (t === queueClientToken && meaningful.includes("queue")))) return null;
+      || (t === queueClientToken && meaningful.includes("queue"))
+      || queueNameTokens.has(t))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const factCount = nodes.reduce((sum, n) => sum + (Array.isArray(n?.facts) ? n.facts.length : 0), 0);
@@ -1941,8 +1969,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // the vocabulary (users-rank answered), the Hinglish form
   // answered the bare record card, and where-form answered the
   // client's city. Exclusive like the call-ordinal forms.
-  const wantsQueuePosition = Boolean(queueClientToken) &&
-    meaningful.includes("queue");
+  const wantsQueuePosition = meaningful.includes("queue") &&
+    (Boolean(queueClientToken) || queueNameMatches.length > 0);
   // "List clients by last verified date, oldest first" wants
   // the roster in verified-date order, not the generic client
   // list plus a separate oldest headline.
@@ -2867,6 +2895,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const sum = inState.reduce((acc, id) =>
         acc + (clientFootprintById.get(id)?.[metric] || 0), 0);
       return { name, total: ids.length, count: inState.length, sum,
+        ids: inState,
         avg: inState.length ? sum / inState.length : 0,
         clients: inState.map((id) => labelById.get(id) || id).sort() };
     });
@@ -2885,7 +2914,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const clientWord = (n) => `${n} ${stateLabel} client${n === 1 ? "" : "s"}`;
       // Share form: each group's slice of the whole state-set
       // footprint, one decimal like every other share answer.
-      const stateTotal = rows.reduce((acc, r) => acc + r.sum, 0);
+      // The denominator is the state pool itself, not the sum of
+      // group sums: compliance is multi-assignment (4 clients
+      // under 2 frameworks each, 6 under none), and dividing by
+      // the 618 assignment-users hid the unassigned clients
+      // behind shares of a fabricated total, the same trap the
+      // open-questions compliance share had. For
+      // one-group-per-client kinds the two totals agree.
+      const statePool = evaluatedRecords.filter((r) =>
+        clientInStateGroup(state, r));
+      const stateTotal = statePool.reduce((acc, r) =>
+        acc + (clientFootprintById.get(r.clientId)?.[metric] || 0), 0);
+      const assignedIds = new Set(rows.flatMap((r) => r.ids));
+      const assignments = rows.reduce((sum, r) => sum + r.count, 0);
+      const unassigned = statePool.length - assignedIds.size;
+      const shareNote = unassigned > 0 ||
+          assignments !== assignedIds.size
+        ? ` (${unassigned} of ${statePool.length} ${stateLabel} clients have no ${stateGroupFootprintAsk.noun} recorded${assignments !== assignedIds.size ? `, and ${assignedIds.size} clients sit under ${assignments} ${stateGroupFootprintAsk.plural} between them` : ""}, so shares are of all ${stateTotal} ${metric} in ${stateLabel} clients and need not sum to 100%)`
+        : "";
       const wantsShare = !byAverage && meaningful.some((t) =>
         ["share", "percentage", "percent", "proportion",
           "fraction"].includes(t));
@@ -2913,7 +2959,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         : null;
       const shareHeadline = wantsShare
         ? stateTotal > 0
-          ? `Share of ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: ${rows.map((r) => `${r.name} ${shareOf(r)} (${r.sum} of ${stateTotal} ${metric})`).join("; ")}.`
+          ? `Share of ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: ${rows.map((r) => `${r.name} ${shareOf(r)} (${r.sum} of ${stateTotal} ${metric})`).join("; ")}${shareNote}.`
           : `Share of ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: no ${stateLabel} clients, so the share is undefined for every ${stateGroupFootprintAsk.noun} (0 of 0 ${metric}).`
         : null;
       const headline = ordinalHeadline || shareHeadline || (byAverage
@@ -4057,18 +4103,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
     if (wantsQueuePosition) {
       const flagged = oldestFirst.filter((r) => r.flagged);
-      const wantedId = queueClientToken.toUpperCase();
-      const at = flagged.findIndex((r) =>
-        String(r.label || "").toUpperCase().startsWith(wantedId) ||
-        String(r.clientId || "").toLowerCase().endsWith(queueClientToken));
+      const wantedId = queueClientToken
+        ? queueClientToken.toUpperCase() : null;
+      const at = flagged.findIndex((r) => wantedId
+        ? String(r.label || "").toUpperCase().startsWith(wantedId) ||
+          String(r.clientId || "").toLowerCase().endsWith(queueClientToken)
+        : queueNameMatches.some(({ record }) =>
+            record.clientId === r.clientId));
       const ordinalOf = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th"
         : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
       if (at === -1) {
-        const known = oldestFirst.some((r) =>
-          String(r.label || "").toUpperCase().startsWith(wantedId));
+        const named = wantedId ||
+          queueNameMatches[0]?.record?.label || "That client";
+        const known = wantedId
+          ? oldestFirst.some((r) =>
+              String(r.label || "").toUpperCase().startsWith(wantedId))
+          : queueNameMatches.length > 0;
         parts.push(known
-          ? `${wantedId} is not in the flagged queue: it has no open question (${flagged.length} flagged).`
-          : `${wantedId} is not in the flagged queue: no such client record (${flagged.length} flagged).`);
+          ? `${named} is not in the flagged queue: it has no open question (${flagged.length} flagged).`
+          : `${named} is not in the flagged queue: no such client record (${flagged.length} flagged).`);
       } else {
         const pick = flagged[at];
         const allSameDate = flagged.length > 1 &&

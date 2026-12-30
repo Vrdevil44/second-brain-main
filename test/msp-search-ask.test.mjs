@@ -5546,3 +5546,54 @@ test('51) ask compliance open-questions share denominator, queue position by cli
   assert.match(ask('what share of open questions does each manager hold?').answer,
     /Share of open questions by manager: Harpreet Gill 40\.0% \(4 of 10\)/);
 });
+
+test('52) ask compliance footprint share denominator, queue position by client name, industry/province share answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Compliance footprint share: QA-derived from graph.json,
+  // stale users total 565 across all 10 stale clients; the 4
+  // compliance clients sit under 2 frameworks each, so group
+  // sums add to 618 assignment-users. Shares are of the 565
+  // pool (40.2/40.0/14.0/7.6/7.6), never of 618 (36.7% etc).
+  // Before, the English sit-under form fell out of vocabulary
+  // into a decision-record card and the Hinglish form divided
+  // by 618, hiding the 6 clients with no framework.
+  const footprintShare = ask('what share of stale users sit under each compliance framework?').answer;
+  assert.match(footprintShare,
+    /Share of users in stale clients by compliance framework: Provincial health privacy law 40\.2% \(227 of 565 users\); Cyber insurance security requirements 40\.0% \(226 of 565 users\); BC PIPA privacy 14\.0% \(79 of 565 users\); PCI DSS card payments 7\.6% \(43 of 565 users\); PIPEDA privacy 7\.6% \(43 of 565 users\) \(6 of 10 stale clients have no compliance framework recorded, and 4 clients sit under 8 compliance frameworks between them, so shares are of all 565 users in stale clients and need not sum to 100%\)\./);
+  assert.doesNotMatch(footprintShare, /of 618 users/);
+  assert.match(ask('har compliance framework ke paas stale users ka kitna share hai?').answer,
+    /Provincial health privacy law 40\.2% \(227 of 565 users\)/);
+  assert.match(ask('which compliance framework has the most stale users?').answer,
+    /Most users in stale clients by compliance framework: Provincial health privacy law \(227 users across 2 stale clients\)\./);
+
+  // Queue position by client NAME, English and Hinglish;
+  // before, the name tokens fell out of vocabulary into a
+  // person card / matched list. Full name disambiguates
+  // Rossi Fabrication (1st) from Rossi Foundation (3rd).
+  assert.match(ask('Rossi Fabrication queue mein kis number par hai?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 10 in the flagged call queue \(0 ahead, 9 behind/);
+  assert.match(ask('what position is Rossi Fabrication in the call queue?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 10 in the flagged call queue/);
+  assert.match(ask('Ahmed Medical Clinic queue mein kis number par hai?').answer,
+    /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue \(6 ahead, 3 behind/);
+
+  // Open-questions share by industry / province, Hinglish and
+  // English, already answered direct; lock QA-derived shares.
+  assert.match(ask('har industry mein open questions ka kitna share hai?').answer,
+    /Share of open questions by industry: Manufacturing and distribution 30\.0% \(3 of 10\); Healthcare and dental 20\.0% \(2 of 10\)/);
+  assert.match(ask('har province mein open questions ka kitna share hai?').answer,
+    /Share of open questions by province\/state: BC 60\.0% \(6 of 10\); AB 20\.0% \(2 of 10\); OR 10\.0% \(1 of 10\); WA 10\.0% \(1 of 10\)\./);
+
+  // Guards: manager footprint share still over the same pool
+  // with no multi-assignment note, CL-id queue form unchanged.
+  const managerShare = ask('what share of stale users does each manager hold?').answer;
+  assert.match(managerShare, /Share of users in stale clients by manager:/);
+  assert.doesNotMatch(managerShare, /need not sum to 100%/);
+  assert.match(ask('CL-007 queue mein kis number par hai?').answer,
+    /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue/);
+});
