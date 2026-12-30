@@ -1653,9 +1653,10 @@ const AGGREGATE_VOCAB = new Set([
   "handle", "handles", "handling", "workload", "workloads",
   "ratio", "ratios", "highest", "lowest",
   // Stack-distribution asks ("how many clients use each stack
-  // pattern?", "clients per pattern"): without pattern/use the ask
-  // fell out of the vocabulary into a single decision-record card.
-  "pattern", "patterns", "use", "uses", "using", "run", "runs",
+  // pattern?", "clients per pattern", "which pattern is used by
+  // the most clients?"): without pattern/use/used the ask fell
+  // out of the vocabulary into a single decision-record card.
+  "pattern", "patterns", "use", "uses", "using", "used", "run", "runs",
   // Combined-footprint asks ("largest total footprint users plus
   // devices", "biggest footprint", "most devices under them"):
   // without these the ask fell out of the vocabulary into a
@@ -3499,9 +3500,17 @@ function wantsPercentageAsk(tokens) {
 function personNegationRole(tokens) {
   const joined = ` ${tokens.join(" ")} `;
   if (/\bnot (tech-led|tech lead)\b/.test(joined)
-    || /\bnot the tech lead\b/.test(joined)) return "tech-lead";
+    || /\bnot the tech lead\b/.test(joined)
+    // Role-noun negation ("clients managed by Lucia but tech lead
+    // is not Yuki", "Lucia ke clients jinke tech lead Yuki nahi
+    // hain"): the not/nahi sits after the role, before the name,
+    // so the intersection answered the exact opposite set.
+    || /\btech lead is not\b/.test(joined)
+    || /\btech lead \S+ no\b/.test(joined)) return "tech-lead";
   if (/\bnot (managed|manage|manages|manager)\b/.test(joined)
     || /\bnot the manager\b/.test(joined)
+    || /\bmanager is not\b/.test(joined)
+    || /\bmanager \S+ no\b/.test(joined)
     || /\b(manage|manages|managed) no\b/.test(joined)) return "managed";
   return null;
 }
@@ -3700,7 +3709,18 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // ke") names the kept person first and the dropped role second;
   // it also stays here, never the roster complement.
   const hinglishMarker = /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ);
+  // A negated role with TWO named people ("Lucia ke clients jinke
+  // tech lead Yuki nahi hain") keeps the first person's list minus
+  // the second person's negated role, even when only the negated
+  // role carries a cue word; one named person still yields to the
+  // roster complement ("clients not managed by Lucia").
+  const namedPeopleCount = nodes
+    .filter((n) => n?.domain === "people")
+    .filter((personNode) => String(personNode.label || "")
+      .toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+      .some((part) => tokens.includes(part))).length;
   if (personNegationRole(tokens) && !(wantsManaged && wantsTechLead)
+    && namedPeopleCount < 2
     && !hinglishMarker) return null;
   if (has("remaining") && !explicitIds.length
     && /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)) return null;
@@ -3851,6 +3871,48 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           text: scopedSharePrefix(
             `clients ${kept.phrase} but not ${dropped.phrase}`,
             rest, applied.shown) + applied.text + nothingNote
+        };
+      }
+      // Single-cue negated role ("Lucia ke clients jinke tech
+      // lead Yuki nahi hain", "Lucia's clients whose tech lead is
+      // not Yuki"): only the dropped role carries a cue, so the
+      // kept side is the first named person's own list (managed
+      // when they manage any, else tech-led) minus the second
+      // person's negated-role list. Before this the form answered
+      // the first person alone, or the exact opposite set.
+      const singleCueNegated = personNegationRole(tokens);
+      if (singleCueNegated && !(wantsManaged && wantsTechLead)
+        && !has("both", "common", "shared", "same")) {
+        const droppedType = singleCueNegated === "managed"
+          ? "MANAGED_BY" : "TECH_LEAD";
+        const keptPerson = namedPeople[0].person;
+        const droppedPerson = namedPeople[1].person;
+        const keptManaged = clientsOf("MANAGED_BY", keptPerson.id);
+        const keptType = keptManaged.length ? "MANAGED_BY" : "TECH_LEAD";
+        const keptClients = keptType === "MANAGED_BY"
+          ? keptManaged : clientsOf("TECH_LEAD", keptPerson.id);
+        const keptPhrase = keptType === "MANAGED_BY"
+          ? `managed by ${keptPerson.label}`
+          : `tech-led by ${keptPerson.label}`;
+        const droppedPhrase = droppedType === "MANAGED_BY"
+          ? `managed by ${droppedPerson.label}`
+          : `tech-led by ${droppedPerson.label}`;
+        const droppedIds = new Set(
+          clientsOf(droppedType, droppedPerson.id).map((c) => c.id));
+        const rest = keptClients.filter((c) => !droppedIds.has(c.id));
+        const applied = applyTwoState(
+          `Clients ${keptPhrase} but not ${droppedPhrase}`, rest);
+        return {
+          ...base,
+          state: twoState,
+          excludedIds: keptClients
+            .filter((c) => droppedIds.has(c.id))
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          clientIds: applied.shown
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          text: scopedSharePrefix(
+            `clients ${keptPhrase} but not ${droppedPhrase}`,
+            rest, applied.shown) + applied.text
         };
       }
       const wantsDifference = tokens.includes("than")
@@ -4658,7 +4720,130 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const clientEdges = edges.filter((e) =>
     REL_PHRASE[e?.type] && typeof e?.source === "string" && e.source.startsWith("client-"));
   const matchedTargets = matchClientTargets(nodes, edges, tokens);
-  if (!matchedTargets.length) return null;
+  // Region asks ("clients in BC", "how many clients are in
+  // Canada?", "what percentage of clients are in Canada?",
+  // "total users in BC", "BC mein kitne clients hain?") name a
+  // province/state/country, not one place node, so no target
+  // matched and the BC PIPA topic card (or a no-match) answered.
+  // A region is the union of its place nodes, named in the answer
+  // so the grouping is never hidden. Only claimed when no named
+  // target matched, so "healthcare clients in Metro Vancouver"
+  // keeps its exact target reading.
+  if (!matchedTargets.length) {
+    const joinedTokens = ` ${tokens.join(" ")} `;
+    const REGION_DEFS = [
+      { label: "BC", suffixes: ["BC"],
+        hit: has("bc") || joinedTokens.includes(" british columbia ") },
+      { label: "Alberta (AB)", suffixes: ["AB"],
+        hit: has("alberta", "ab") },
+      { label: "Washington (WA)", suffixes: ["WA"],
+        hit: has("washington", "wa") },
+      { label: "Oregon (OR)", suffixes: ["OR"],
+        hit: has("oregon") },
+      { label: "Canada", suffixes: ["BC", "AB"],
+        hit: has("canada", "canadian") },
+      { label: "the US", suffixes: ["WA", "OR"],
+        // "the" is a Hinglish stopword here, so "clients in the
+        // US" arrives as "clients in us"; a bare pronoun "us"
+        // ("show us clients") must not claim the region.
+        hit: has("usa", "america", "american")
+          || joinedTokens.includes(" united states ")
+          || joinedTokens.includes(" in us ")
+          || tokens[0] === "us" }
+    ];
+    const regions = REGION_DEFS.filter((r) => r.hit);
+    if (regions.length) {
+      const regionNegated = has("not", "outside", "except",
+        "besides", "without", "excluding");
+      if (!(regionNegated && regions.length > 1)) {
+        const suffixes = new Set(regions.flatMap((r) => r.suffixes));
+        const places = nodes
+          .filter((n) => n?.domain === "places"
+            && suffixes.has(String(n.label || "").split(", ").pop()))
+          .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+        const placeIds = new Set(places.map((pl) => pl.id));
+        const allIds = nodes
+          .filter((n) => typeof n?.id === "string"
+            && n.id.startsWith("client-"))
+          .map((n) => n.id);
+        const inRegion = allIds.filter((id) => edges.some((e) =>
+          e?.type === "LOCATED_IN" && e?.source === id
+          && placeIds.has(e?.target)));
+        let regionIds = regionNegated
+          ? allIds.filter((id) => !inRegion.includes(id)) : inRegion;
+        const regionState = qualifierState(
+          qualifierTokensFor(tokens, cleanQ));
+        const regionTotal = regionIds.length;
+        if (regionState) {
+          const byId = new Map(
+            evaluatedRecords.map((r) => [r.clientId, r]));
+          regionIds = regionIds.filter((id) =>
+            clientInStateGroup(regionState, byId.get(id)));
+        }
+        const regionLabels = regionIds
+          .map((id) => labelById.get(id) || id).sort();
+        const regionName = regions.map((r) => r.label).join(" or ");
+        const placePart = places.map((pl) => pl.label).join("; ");
+        const statePart = regionState
+          ? `${stateGroupLabel(regionState)} ` : "";
+        const countPart = regionState && wantsPercentageAsk(tokens)
+          ? `${sharePercent(regionLabels.length, regionTotal)}, ${regionLabels.length} of ${regionTotal}`
+          : !regionState && !footprintMetrics.length
+            && wantsPercentageAsk(tokens)
+            ? `${sharePercent(regionLabels.length, allIds.length)}, ${regionLabels.length} of ${allIds.length}`
+            : regionState
+              ? `${regionLabels.length} of ${regionTotal}`
+              : `${regionLabels.length}`;
+        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients ${regionNegated ? "not " : ""}in ${regionName} (${placePart})`;
+        const listPart = regionLabels.length
+          ? `${subject} (${countPart}): ${regionLabels.join("; ")}.`
+          : `${subject} (${countPart}): none.`;
+        let footprintPart = "";
+        if (footprintMetrics.length) {
+          const footprintOf = (clientId) => {
+            const node = nodes.find((n) => n?.id === clientId);
+            for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+              const m = String(f?.text || f || "")
+                .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+              if (m) return {
+                users: Number(m[1].replace(/,/g, "")),
+                devices: Number(m[2].replace(/,/g, ""))
+              };
+            }
+            return { users: 0, devices: 0 };
+          };
+          footprintPart = footprintMetrics.map((metric) => {
+            const sum = regionIds.reduce(
+              (acc, id) => acc + footprintOf(id)[metric], 0);
+            const breakdown = regionIds.length
+              ? ` (${regionIds.map((id) => `${labelById.get(id) || id} ${footprintOf(id)[metric]}`).join("; ")})`
+              : "";
+            if (!regionState && wantsPercentageAsk(tokens)) {
+              const rosterTotal = allIds.reduce(
+                (acc, id) => acc + footprintOf(id)[metric], 0);
+              return ` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${allIds.length} clients)${breakdown}.`;
+            }
+            return ` Total ${metric} across those ${regionIds.length} client${regionIds.length === 1 ? "" : "s"}: ${sum}${breakdown}.`;
+          }).join("");
+        }
+        return {
+          targetIds: places.map((pl) => pl.id),
+          types: ["LOCATED_IN"],
+          clientIds: regionLabels.map((l) => l.split(" ")[0]),
+          excludedIds: [],
+          unionTargets: true,
+          negatedTargetIds: [],
+          excludedPersonId: null,
+          excludedState: null,
+          unknownIds: [],
+          notInTargetIds: [],
+          state: regionState,
+          text: `${listPart}${footprintPart}`
+        };
+      }
+    }
+    return null;
+  }
   const targetTokensOf = (t) => t.label.toLowerCase()
     .split(/[^a-z0-9-]+/).filter(Boolean)
     .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x]))

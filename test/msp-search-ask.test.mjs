@@ -4711,3 +4711,55 @@ test('37) ask Hinglish between-range, pair difference, place fraction and place-
   assert.match(ask('difference between the largest and smallest client by users?').answer,
     /Difference between the largest and smallest client by users: 185 users/);
 });
+
+test('38) ask negated role noun, region clients and used-pattern answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-region-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived: Lucia manages CL-001/003/005/006; tech leads are
+  // Yuki, Emily, Emily, Yuki. The role-noun negation forms used to
+  // answer the exact opposite set (CL-001 + CL-006).
+  assert.match(ask('clients managed by Lucia but tech lead is not Yuki').answer,
+    /^Clients managed by Lucia Fernandez but not tech-led by Yuki Tanabe \(2\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering\./);
+  assert.match(ask('Lucia ke clients jinke tech lead Yuki nahi hain').answer,
+    /^Clients managed by Lucia Fernandez but not tech-led by Yuki Tanabe \(2\): CL-003/);
+  assert.match(ask('Yuki ke clients jinke manager Lucia nahi hain').answer,
+    /^Clients tech-led by Yuki Tanabe but not managed by Lucia Fernandez \(2\): CL-002 · Alder Manufacturing; CL-008 · Juniper Machining\./);
+
+  // Region clients: BC = Fraser Valley + Metro Vancouver (6),
+  // Canada adds Calgary (8 of 10 = 80%), US = Seattle + Portland
+  // (2). Before, the BC PIPA topic card or a no-match answered.
+  assert.match(ask('clients in BC').answer,
+    /^Clients in BC \(Fraser Valley, BC; Metro Vancouver, BC\) \(6\): CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic; CL-008 · Juniper Machining; CL-009 · Clearwaterline Chartered Accountants; CL-010 · Johansson Property Management\./);
+  assert.match(ask('BC mein kitne clients hain?').answer,
+    /^Clients in BC \(Fraser Valley, BC; Metro Vancouver, BC\) \(6\):/);
+  assert.match(ask('what percentage of clients are in Canada?').answer,
+    /^Clients in Canada \(Calgary, AB; Fraser Valley, BC; Metro Vancouver, BC\) \(80%, 8 of 10\):/);
+  assert.match(ask('clients in the US').answer,
+    /^Clients in the US \(Portland, OR; Seattle, WA\) \(2\): CL-001 · Rossi Fabrication; CL-003 · Rossi Foundation\./);
+  assert.match(ask('clients not in Canada').answer,
+    /^Clients not in Canada \(Calgary, AB; Fraser Valley, BC; Metro Vancouver, BC\) \(2\): CL-001 · Rossi Fabrication; CL-003 · Rossi Foundation\./);
+  // BC footprint: 62+40+187+2+39+2 = 332 users.
+  assert.match(ask('total users in BC').answer,
+    /Total users across those 6 clients: 332 \(/);
+
+  // Used-pattern ranking: ARCH-02 runs 3 clients, the rest 2/2/2/1.
+  // Before, "used" fell out of the aggregate vocabulary and a
+  // single decision-record card answered.
+  assert.match(ask('which pattern is used by the most clients?').answer,
+    /Most clients by stack archetype: Decision Record DR-ARCH-02: Appliance Continuity \(3\)\./);
+
+  // Guards: intersection, roster complement, named place and
+  // pronoun "us" readings unchanged.
+  assert.match(ask('clients managed by Lucia and tech-led by Yuki').answer,
+    /^Clients managed by Lucia Fernandez and tech-led by Yuki Tanabe \(2\): CL-001 · Rossi Fabrication; CL-006 · Westbrook Wellness Clinic\./);
+  assert.match(ask('clients not managed by Lucia').answer,
+    /^Clients not managed by Lucia Fernandez \(6 of 10\):/);
+  assert.match(ask('clients in Seattle').answer,
+    /^Clients in Seattle, WA \(1\): CL-001 · Rossi Fabrication\./);
+  assert.doesNotMatch(ask('show us clients').answer,
+    /Clients in the US/);
+});
