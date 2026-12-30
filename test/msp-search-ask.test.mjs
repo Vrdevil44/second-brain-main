@@ -4763,3 +4763,70 @@ test('38) ask negated role noun, region clients and used-pattern answer direct',
   assert.doesNotMatch(ask('show us clients').answer,
     /Clients in the US/);
 });
+
+test('39) ask province distribution, top-N belong share, last-verified and edge-client role answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-province-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json LOCATED_IN edges: BC 6, AB 2,
+  // OR 1, WA 1. Before, "state" matched the real-estate topic
+  // and "province" matched one stray record.
+  assert.match(ask('how many clients are in each province?').answer,
+    /Provinces\/states \(4\): BC 6 \(CL-005 · MacLeod & Lindgren Engineering, CL-006 · Westbrook Wellness Clinic, CL-007 · Ahmed Medical Clinic, CL-008 · Juniper Machining, CL-009 · Clearwaterline Chartered Accountants, CL-010 · Johansson Property Management\); AB 2 \(CL-002 · Alder Manufacturing, CL-004 · Birchfieldline Hotel\); OR 1 \(CL-003 · Rossi Foundation\); WA 1 \(CL-001 · Rossi Fabrication\)\./);
+  assert.match(ask('how many clients are in each state?').answer,
+    /Provinces\/states \(4\): BC 6/);
+  assert.match(ask('har province mein kitne clients hain?').answer,
+    /Provinces\/states \(4\): BC 6/);
+  assert.match(ask('har prant mein kitne clients hain?').answer,
+    /Provinces\/states \(4\): BC 6/);
+  // BC footprint: 62+40+187+2+39+2 = 332 users across 6 clients.
+  assert.match(ask('which province has the most users?').answer,
+    /Most users by province\/state: BC \(332 users total across 6 clients\)\./);
+
+  // Top-N belong share: top 3 by users 187+164+62 = 413 of 565
+  // (73.1%); by devices 276+272+82 = 630 of 863 (73.0%).
+  // Before, "belong" fell out of the aggregate vocabulary and a
+  // decision-record card answered.
+  assert.match(ask('what percentage of users belong to the top 3 clients?').answer,
+    /Top 3 clients by users: CL-007 · Ahmed Medical Clinic 187; CL-002 · Alder Manufacturing 164; CL-005 · MacLeod & Lindgren Engineering 62\. Combined: 413 of 565 users \(73\.1% of all users\)\./);
+  assert.match(ask('what percentage of devices belong to the top 3 clients?').answer,
+    /Combined: 630 of 863 devices \(73\.0% of all devices\)\./);
+
+  // Last verified: every client shares 2026-11-24 (36d before
+  // 2026-12-30), so most-recent and longest-ago are the same
+  // set; the answer must say so, not name one newest record.
+  assert.match(ask('when was each client last verified?').answer,
+    /Last verified: every dated client was last verified on the same date, 2026-11-24 \(36d ago, 10 of 10 clients\)/);
+  assert.match(ask('which clients were verified most recently?').answer,
+    /most recently and longest ago are the same set\. Last verified by client: CL-001 · Rossi Fabrication 2026-11-24 \(36d ago\);/);
+  assert.match(ask('which client was verified longest ago?').answer,
+    /Last verified: every dated client was last verified on the same date, 2026-11-24/);
+
+  // Edge-client role: largest by users CL-007 (manager Tom
+  // Becker, tech lead Emily Sorensen); largest by devices
+  // CL-002 (Kevin Nakamura / Yuki Tanabe); smallest ties
+  // CL-008 + CL-010 (both Harpreet Gill). Before, role-footprint
+  // totals answered a different question.
+  assert.match(ask('who manages the largest client?').answer,
+    /Largest client by users: CL-007 · Ahmed Medical Clinic \(187 users; manager: Tom Becker; tech lead: Emily Sorensen\)\./);
+  assert.match(ask('who is the tech lead for the largest client?').answer,
+    /Largest client by users: CL-007 · Ahmed Medical Clinic \(187 users; manager: Tom Becker; tech lead: Emily Sorensen\)\./);
+  assert.match(ask('sabse bade client ka manager kaun hai?').answer,
+    /Largest client by users: CL-007 · Ahmed Medical Clinic \(187 users; manager: Tom Becker;/);
+  assert.match(ask('largest client by devices manager').answer,
+    /Largest client by devices: CL-002 · Alder Manufacturing \(276 devices; manager: Kevin Nakamura; tech lead: Yuki Tanabe\)\./);
+  assert.match(ask('who manages the smallest client?').answer,
+    /Smallest client by users: CL-008 · Juniper Machining \(2 users; manager: Harpreet Gill; tech lead: Yuki Tanabe\); CL-010 · Johansson Property Management \(2 users; manager: Harpreet Gill; tech lead: Chris Petrakis\)\./);
+
+  // Guards: role-footprint totals, location groups and the
+  // oldest-record reading unchanged.
+  assert.match(ask('which manager handles the most total users?').answer,
+    /Most users by manager: Tom Becker \(187 users total across 1 client\)\./);
+  assert.match(ask('which city has the most clients?').answer,
+    /Most clients by location: Metro Vancouver, BC \(4\)\./);
+  assert.match(ask('oldest verified client').answer,
+    /Oldest record: CL-001 · Rossi Fabrication \(36d since 2026-11-24/);
+});

@@ -1686,7 +1686,15 @@ const AGGREGATE_VOCAB = new Set([
   // as many devices as users", "devices closest to the average"):
   // without these the ask fell out of the vocabulary into a place
   // node card or a generic match list.
-  "twice", "double", "closest", "nearest", "as"
+  "twice", "double", "closest", "nearest", "as",
+  // Province/state distribution, top-N belong-share and
+  // last-verified asks ("how many clients in each province?",
+  // "what percentage of users belong to the top 3 clients?",
+  // "which client was verified longest ago?"): without these the
+  // asks fell out of the vocabulary into a real-estate topic card
+  // or a generic matched-record list.
+  "province", "provinces", "state", "states", "belong", "belongs",
+  "were", "ago", "longest"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1723,6 +1731,7 @@ const HINGLISH_TOKENS = new Map([
   ["haal", "status"], ["agla", "next"], ["pehle", "first"],
   ["log", "people"], ["jagah", "places"], ["sheher", "locations"],
   ["sheheron", "locations"], ["shehron", "locations"],
+  ["prant", "province"], ["rajya", "province"],
   ["unke", "their"], ["unki", "their"], ["uske", "their"],
   ["juda", "connected"], ["jude", "connected"], ["sambandh", "connections"],
   ["bada", "biggest"], ["badi", "biggest"], ["bade", "biggest"],
@@ -1889,7 +1898,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     !wantsPercentage && !combinedStates && !wantsStateDifference &&
     meaningful.includes("missing") &&
     !meaningful.some((t) => ["questions", "question"].includes(t));
-  const wantsNewest = !wantsChanges &&
+  // Last-verified asks ("when was each client last verified?",
+  // "which clients were verified most recently?", "which client
+  // was verified longest ago?") want the verified dates
+  // themselves; token search answered a generic matched list and
+  // "recently" alone named a single newest record even when
+  // every record shares one date. Exclusive, and it replaces
+  // the newest-record headline for the verified phrasing.
+  const wantsLastVerified =
+    meaningful.includes("verified") &&
+    meaningful.some((t) => ["last", "recent", "recently", "longest",
+      "ago", "each"].includes(t)) &&
+    !meaningful.some((t) => ["unverified", "questions", "question",
+      "missing", "attention"].includes(t));
+  const wantsNewest = !wantsChanges && !wantsLastVerified &&
     (meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently"));
   // Manager-ranking asks ("who manages the most clients?", "clients per
   // manager") rank people by MANAGED_BY edges. Token search cannot answer
@@ -2328,6 +2350,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // token search answered no-match or stray records. Exclusive.
   const EDGE_GROUPS = [
     { words: ["locations", "location", "cities", "city", "regions", "region"], type: "LOCATED_IN", label: "Locations", noun: "location" },
+    // Province/state asks ("how many clients in each province?",
+    // "clients by state", Hinglish "har prant mein kitne
+    // clients?") group the same LOCATED_IN edges by the
+    // province/state code after the comma in the place label
+    // ("Metro Vancouver, BC" -> BC); before, "state" matched the
+    // real-estate topic and "province" matched one stray record.
+    { words: ["province", "provinces", "state", "states"], type: "LOCATED_IN", key: "PROVINCE", label: "Provinces/states", noun: "province/state",
+      transform: (label) => (label.includes(",") ? label.split(",").pop().trim() : label) },
     { words: ["industries", "industry"], type: "IN_INDUSTRY", label: "Industries", noun: "industry" },
     { words: ["stacks", "stack", "archetypes", "archetype", "standards", "standard", "pattern", "patterns"], type: "RUNS_STACK", label: "Stacks", noun: "stack archetype" },
     { words: ["compliance", "frameworks", "framework"], type: "SUBJECT_TO", label: "Compliance frameworks", noun: "compliance framework" }
@@ -2383,14 +2413,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const byTarget = new Map();
     for (const e of edges) {
       if (e?.type !== group.type) continue;
-      const target = labelById.get(e.target) || String(e.target);
+      const rawTarget = labelById.get(e.target) || String(e.target);
+      const target = group.transform ? group.transform(rawTarget) : rawTarget;
       if (!byTarget.has(target)) byTarget.set(target, []);
       byTarget.get(target).push(labelById.get(e.source) || String(e.source));
     }
     const ranking = [...byTarget.entries()]
       .map(([name, clients]) => ({ name, count: clients.length, clients: clients.sort() }))
       .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name));
-    edgeGroupRankings[group.type] = ranking;
+    edgeGroupRankings[group.key || group.type] = ranking;
     if (!ranking.length) {
       parts.push(`No ${group.type} relations in the graph, so no ${group.label.toLowerCase()} are recorded.`);
       continue;
@@ -2770,6 +2801,26 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(inBand.length
           ? `Clients with between ${lo} and ${hi} ${footprintMetric} (${inBand.length} of ${clientCount}): ${inBand.map((r) => `${r.label} ${r.count}`).join("; ")}.`
           : `Clients with between ${lo} and ${hi} ${footprintMetric} (0 of ${clientCount}): none.`);
+      } else if (meaningful.some((t) => ["largest", "biggest", "smallest"].includes(t)) &&
+        meaningful.some((t) => ["clients", "client"].includes(t)) &&
+        (meaningful.some((t) => ["manager", "managers", "manages", "managed"].includes(t)) ||
+          (meaningful.includes("tech") &&
+            meaningful.some((t) => ["lead", "leads"].includes(t)))) &&
+        !meaningful.some((t) => ["total", "combined", "average", "median",
+          "share", "percentage", "percent", "proportion"].includes(t))) {
+        // Role-of-edge-client asks ("who manages the largest
+        // client?", "who is the tech lead for the smallest
+        // client?", Hinglish "sabse bade client ka manager kaun
+        // hai?") want that one client's holder; before, the
+        // role-footprint totals answered and named whoever holds
+        // the most users overall instead.
+        const edgeRows = clientFootprintRanking.filter((r) => r.count === edgeCount);
+        const holderOf = (clientId, type) => {
+          const e = edges.find((x) => x?.type === type && x?.source === clientId);
+          return e ? (nodeById.get(e.target)?.label || String(e.target)) : "none recorded";
+        };
+        parts.push(`${wantsFewest ? "Smallest" : "Largest"} client by ${footprintMetric}: ${edgeRows.map((r) =>
+          `${r.label} (${r.count} ${footprintMetric}; manager: ${holderOf(r.clientId, "MANAGED_BY")}; tech lead: ${holderOf(r.clientId, "TECH_LEAD")})`).join("; ")}.`);
       } else if (wantsRoleFootprintRanking) {
         const byClientId = new Map(clientFootprintRanking.map((r) => [r.clientId, r]));
         const roleGroups = [
@@ -2867,7 +2918,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
   }
   let stateDifference = null;
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -2960,6 +3011,25 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     if (wantsNewest) {
       const newestFirst = [...oldestFirst].reverse();
       parts.push(`Newest record: ${describe(newestFirst[0])}. Next newest: ${newestFirst.slice(1, 4).map(describe).join("; ")}.`);
+    }
+    if (wantsLastVerified) {
+      const dated = oldestFirst.filter((r) => r.ageDays !== null && r.lastVerified);
+      const undated = oldestFirst.filter((r) => r.ageDays === null || !r.lastVerified);
+      if (!dated.length) {
+        parts.push(`Last verified: no client has a verified date recorded yet (${undated.length} of ${oldestFirst.length} unverified).`);
+      } else {
+        const newestDate = dated[dated.length - 1].lastVerified;
+        const oldestDate = dated[0].lastVerified;
+        const mostRecent = dated.filter((r) => r.lastVerified === newestDate);
+        const longestAgo = dated.filter((r) => r.lastVerified === oldestDate);
+        const roster = [...dated].sort((a, b) =>
+          String(a.clientId).localeCompare(String(b.clientId)))
+          .map((r) => `${r.label} ${r.lastVerified} (${r.ageDays}d ago)`)
+          .join("; ");
+        parts.push(newestDate === oldestDate
+          ? `Last verified: every dated client was last verified on the same date, ${newestDate} (${dated[0].ageDays}d ago, ${dated.length} of ${oldestFirst.length} clients), so most recently and longest ago are the same set. Last verified by client: ${roster}.${undated.length ? ` No verified date: ${undated.map((r) => r.label).join("; ")}.` : ""}`
+          : `Most recently verified: ${newestDate} (${mostRecent[0].ageDays}d ago): ${mostRecent.map((r) => r.label).join("; ")}. Verified longest ago: ${oldestDate} (${longestAgo[0].ageDays}d ago): ${longestAgo.map((r) => r.label).join("; ")}. Last verified by client: ${roster}.${undated.length ? ` No verified date: ${undated.map((r) => r.label).join("; ")}.` : ""}`);
+      }
     }
     if (wantsAttention) {
       const flagged = oldestFirst.filter((r) => r.flagged);
