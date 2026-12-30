@@ -1903,6 +1903,14 @@ function normalizeAskTokens(cleanQ) {
       // "seats" is how MSPs count licensed users ("average seats
       // per client", "largest seat count"); the footprint facts
       // record users, so map the synonym onto that metric.
+      // Reverse ordinals ("second-last city", "penultimate
+      // client") are one token / unknown word; expand onto the
+      // ordinal + "last" pair so the ranking branches can read
+      // them from the bottom instead of "second" alone ranking
+      // from the top (second-largest) or a generic match list.
+      if (t === "penultimate") return ["second", "last"];
+      const revOrdinal = t.match(/^(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty-(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|thirtieth|\d+(?:st|nd|rd|th))-last$/);
+      if (revOrdinal) return [revOrdinal[1], "last"];
       if (t === "seat" || t === "seats") return ["users"];
       // "outdated" is the plain-English word for stale ("how many
       // clients are outdated?", "which clients are not outdated?");
@@ -1918,6 +1926,25 @@ function normalizeAskTokens(cleanQ) {
 function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const tokens = normalizeAskTokens(cleanQ);
   const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
+  // Reverse ordinal ("second last city by devices", "last
+  // client by users", Hinglish "dusra aakhri sheher") counts
+  // distinct levels up from the bottom of a descending ranking;
+  // before, the bare ordinal ranked from the top ("second last
+  // city" answered Calgary, the second LARGEST) and a bare
+  // "last" named nobody. Adjacency guards keep "last verified"
+  // and "call last" out: "last" must follow an ordinal or sit
+  // directly before the ranked noun.
+  const REVERSE_ORDINALS = { second: 2, "2nd": 2, third: 3,
+    "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
+  const reverseOrdinal = (nouns) => {
+    const i = meaningful.indexOf("last");
+    if (i < 0) return null;
+    const prev = meaningful[i - 1];
+    if (prev && REVERSE_ORDINALS[prev]) return REVERSE_ORDINALS[prev];
+    return nouns.includes(meaningful[i + 1]) ? 1 : null;
+  };
+  const reverseOrdinalLabel = (n) => n === 1 ? "Last"
+    : `${["", "", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth", "Eleventh", "Twelfth", "Thirteenth", "Fourteenth", "Fifteenth", "Sixteenth", "Seventeenth", "Eighteenth", "Nineteenth", "Twentieth", "Twenty-first", "Twenty-second", "Twenty-third", "Twenty-fourth", "Twenty-fifth", "Twenty-sixth", "Twenty-seventh", "Twenty-eighth", "Twenty-ninth", "Thirtieth"][n]} last`;
   // A named client ID normally keeps the ask off the aggregate
   // path (record card answers), but queue-position asks name the
   // client whose place in the flagged queue is wanted ("CL-007
@@ -3426,8 +3453,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, eleventh: 11, "11th": 11, twelfth: 12, "12th": 12, thirteenth: 13, "13th": 13, fourteenth: 14, "14th": 14, fifteenth: 15, "15th": 15, sixteenth: 16, "16th": 16, seventeenth: 17, "17th": 17, eighteenth: 18, "18th": 18, nineteenth: 19, "19th": 19, twentieth: 20, "20th": 20, "twenty-first": 21, "21st": 21, "twenty-second": 22, "22nd": 22, "twenty-third": 23, "23rd": 23, "twenty-fourth": 24, "24th": 24, "twenty-fifth": 25, "25th": 25, "twenty-sixth": 26, "26th": 26, "twenty-seventh": 27, "27th": 27, "twenty-eighth": 28, "28th": 28, "twenty-ninth": 29, "29th": 29, "thirtieth": 30, "30th": 30 };
       const groupOrdinalWord = meaningful.find((t) => GROUP_ORDINALS[t]);
       const groupOrdinal = groupOrdinalWord ? GROUP_ORDINALS[groupOrdinalWord] : null;
+      const groupReverse = reverseOrdinal(group.words);
       let headline = "";
-      if (groupOrdinal) {
+      if (groupReverse) {
+        const levels = [...new Set(rankedSums.map(groupValue))]
+          .sort((a, b) => a - b);
+        const label = reverseOrdinalLabel(groupReverse);
+        if (groupReverse <= levels.length) {
+          const level = levels[groupReverse - 1];
+          const picks = rankedSums.filter((r) => groupValue(r) === level);
+          const bottomNames = rankedSums.filter((r) =>
+            groupValue(r) === levels[0]).map((r) => r.name);
+          headline = wantsGroupAverage
+            ? `${label} ${group.noun} by average ${metric} per client: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} average per client${picks.length > 1 ? " each" : `, ${picks[0].sum} total across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"}`}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `
+            : `${label} ${group.noun} by total ${metric}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total${picks.length > 1 ? " each" : ` across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"}`}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `;
+        } else {
+          headline = `${label} ${group.noun} by ${wantsGroupAverage ? "average " : "total "}${metric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+        }
+      } else if (groupOrdinal) {
         const ranked = wantsFewestSum ? [...rankedSums].reverse() : rankedSums;
         const levels = [...new Set(ranked.map(groupValue))];
         const word = groupOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
@@ -4078,6 +4121,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(rows.length
           ? `Clients ${benchmarkDir} ${benchmarkWord === "median" ? "the median" : "average"} in ${footprintMetric} (${rows.length} of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): ${rows.map((r) => `${r.label} ${r.count}`).join("; ")}.`
           : `Clients ${benchmarkDir} ${benchmarkWord === "median" ? "the median" : "average"} in ${footprintMetric} (0 of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): none.`);
+      } else if (reverseOrdinal(["client", "clients"])) {
+        const rev = reverseOrdinal(["client", "clients"]);
+        const levels = [...new Set(ascending.map((r) => r.count))];
+        const label = reverseOrdinalLabel(rev);
+        if (rev <= levels.length) {
+          const level = levels[rev - 1];
+          const picks = ascending.filter((r) => r.count === level);
+          parts.push(`${label} client by ${footprintMetric}: ${picks.map((r) => r.label).join(" and ")} (${level} ${footprintMetric}${picks.length > 1 ? " each" : ""}, distinct level ${rev} from the bottom of ${levels.length} distinct levels across ${clientCount} clients, ${total} ${footprintMetric} total).`);
+        } else {
+          parts.push(`${label} client by ${footprintMetric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}) across ${clientCount} clients.`);
+        }
       } else if (ordinal && ordinal <= clientCount) {
         const ranked = wantsFewest ? ascending : clientFootprintRanking;
         const pick = ranked[ordinal - 1];

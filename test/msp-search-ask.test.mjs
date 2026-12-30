@@ -6338,3 +6338,43 @@ test('68) ask ordinal vocabulary twenty-first..thirtieth (compound, digit, Hingl
   assert.match(ask('stale mein teesra compliance kaun hai?').answer,
     /Third distinct level by stale clients per compliance framework: none, there are only 2 distinct levels \(2, 1\)\./);
 });
+
+test('69) ask reverse ordinals (second last / penultimate / aakhri)', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-rev-ordinal-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, "second last city" ranked from the top and answered
+  // Calgary (second LARGEST), "second-last"/"penultimate" fell
+  // out of the vocabulary into a generic match list, and a bare
+  // "last" named nobody. Expected levels derived read-only from
+  // graph.json by the QA seat: cities by devices 396/338/86/36/7,
+  // client device levels from the bottom 4 (tie), 7, 36, ...
+  for (const q of ['who is the second last city by devices?',
+    'second-last city by devices?',
+    'dusra aakhri sheher devices ke hisaab se?']) {
+    assert.match(ask(q).answer,
+      /Second last location by total devices: Seattle, WA \(36 devices total across 1 client; bottom level 7 held by Portland, OR\)\./);
+  }
+  for (const q of ['who is the last city by devices?',
+    'aakhri sheher devices ke hisaab se?']) {
+    assert.match(ask(q).answer,
+      /Last location by total devices: Portland, OR \(7 devices total across 1 client; bottom level 7 held by Portland, OR\)\./);
+  }
+  for (const q of ['who is the penultimate client by devices?',
+    'who is the second last client by devices?']) {
+    assert.match(ask(q).answer,
+      /Second last client by devices: CL-003 · Rossi Foundation \(7 devices, distinct level 2 from the bottom of 8 distinct levels across 10 clients, 863 devices total\)\./);
+  }
+  assert.match(ask('who is the last client by devices?').answer,
+    /Last client by devices: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(4 devices each, distinct level 1 from the bottom of 8 distinct levels across 10 clients, 863 devices total\)\./);
+  assert.match(ask('who is the sixth last city by devices?').answer,
+    /Sixth last location by total devices: none, there are only 5 distinct levels \(7, 36, 86, 338, 396\)\./);
+  // Guards: top ordinals and call-last unchanged.
+  assert.match(ask('who is the second city by devices?').answer,
+    /Second largest location by total devices: Calgary, AB \(338 devices total across 2 clients, rank 2 of 5 locations\)\./);
+  assert.match(ask('who should I call last?').answer,
+    /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
+});
