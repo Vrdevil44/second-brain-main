@@ -1,5 +1,5 @@
 import { REGIONS } from './SyntheticSource';
-import type { Answered, Ask, BrainState, Fact, FactState, RecordDetail } from './types';
+import type { Answered, Ask, BrainState, Fact, FactState, Health, RecordDetail } from './types';
 
 /**
  * Typed view of the synthetic MSP backend (docs/msp-api-contract.md): GET /api/msp/graph,
@@ -126,4 +126,30 @@ export function parseRecord(raw: unknown, factId: number): RecordDetail {
     lastVerified: strOrNull(r['lastVerified']), status, complianceReviewed: r['complianceReviewed'] === true, migrationPlanConfirmed: r['migrationPlanConfirmed'] === true,
     notes: strOrNull(r['notes']), question: strOrNull(r['openQuestion']),
   };
+}
+
+/** GET /api/msp/records?q=: the client ids that match. Accepts `records[].clientId` or `records[].id`. Null when the shape is not a list. */
+export function parseRecordList(raw: unknown): string[] | null {
+  if (!isObj(raw)) return null;
+  const list = raw['records'] ?? raw['items'] ?? raw['results'];
+  if (!Array.isArray(list)) return null;
+  const ids: string[] = [];
+  for (const r of list) {
+    if (!isObj(r)) return null;
+    const id = typeof r['clientId'] === 'string' ? r['clientId'] : typeof r['id'] === 'string' ? r['id'] : null;
+    if (id === null) return null;
+    ids.push(id);
+  }
+  return ids;
+}
+
+const pickNum = (o: Json, keys: string[]): number | null => {
+  for (const k of keys) { const v = o[k]; if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v; }
+  return null;
+};
+/** GET /api/msp/health: `{ ok, status, uptimeSeconds, datasetRecordCount, stateStatus, ... }`. Also reads a few common alternative names and ignores the rest. */
+export function parseHealth(raw: unknown): Health {
+  if (!isObj(raw)) return { kind: 'down', uptimeSeconds: null, records: null, state: null };
+  const bad = raw['ok'] === false || raw['healthy'] === false || (typeof raw['status'] === 'string' && !['ok', 'healthy', 'up'].includes(raw['status'].toLowerCase()));
+  return { kind: bad ? 'down' : 'ok', uptimeSeconds: pickNum(raw, ['uptimeSeconds', 'uptimeSec', 'uptime_s', 'uptime']), records: pickNum(raw, ['datasetRecordCount', 'records', 'recordCount', 'totalRecords']), state: typeof raw['stateStatus'] === 'string' ? raw['stateStatus'] : null };
 }

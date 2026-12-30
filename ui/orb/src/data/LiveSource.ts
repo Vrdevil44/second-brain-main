@@ -1,7 +1,7 @@
 import type { DataSource } from './DataSource';
 import { validatePatch } from './validate';
-import { answeredFrom, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseRecord, parseSummary, type MspSummary } from './msp';
-import type { Answered, BrainState, Fact, HistoryItem, RecordDetail, RecordPatch } from './types';
+import { answeredFrom, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseHealth, parseRecord, parseRecordList, parseSummary, type MspSummary } from './msp';
+import type { Answered, BrainState, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 type Fetch = typeof fetch;
 /** Plain messages for the backend's PATCH error codes. */
@@ -82,6 +82,24 @@ export class LiveSource implements DataSource {
     if (r.status >= 400 && r.status < 500) throw new MspRefused(refusal(r.status, r.body));
     if (r.status !== 200) throw new MspDown(`http ${r.status}`);
     return parseRecord(r.body, factId);
+  }
+
+  /** Server-side search over GET /api/msp/records. Null when that endpoint is missing or answers with something else, so the page filters locally. */
+  async searchRecords(query: string): Promise<Set<number> | null> {
+    const r = await this.call(`/api/msp/records?q=${encodeURIComponent(query)}&limit=200`);
+    if (r.status !== 200) return null;
+    const ids = parseRecordList(r.body);
+    if (!ids) return null;
+    const byClient = new Map([...this.ids].map(([f, c]) => [c, f] as const));
+    return new Set(ids.flatMap((c) => (byClient.has(c) ? [byClient.get(c)!] : [])));
+  }
+
+  /** Quiet health read. 404 means "no health endpoint yet", not "down". */
+  async getHealth(): Promise<Health> {
+    const r = await this.call('/api/msp/health');
+    if (r.status === 404 || r.status === 405) return { kind: 'unavailable', uptimeSeconds: null, records: null };
+    if (r.status !== 200) return { kind: 'down', uptimeSeconds: null, records: null };
+    return parseHealth(r.body);
   }
 
   // Not part of the live contract yet.

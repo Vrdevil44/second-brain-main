@@ -1,6 +1,6 @@
 import { validatePatch } from './validate';
 import type { DataSource } from './DataSource';
-import type { Answered, Ask, BrainState, Edge, Fact, FactState, HistoryItem, Region, RecordDetail, RecordPatch, RecordStatus } from './types';
+import type { Answered, Ask, BrainState, Edge, Fact, FactState, HistoryItem, Region, RecordDetail, RecordPatch, RecordStatus, Health } from './types';
 
 // Made-up client "Maple Dental". No personal data, ever.
 type Row = [region: string, kind: string, key: string, value: string, days: number, staleAfter: number, source: string, critical?: boolean];
@@ -156,6 +156,9 @@ export class SyntheticSource implements DataSource {
     this.record('Edited', f.key);
     return this.detail(f);
   }
+
+  async searchRecords(): Promise<Set<number> | null> { return null; }
+  async getHealth(): Promise<Health> { return { kind: 'mock', uptimeSeconds: null, records: this.facts.length }; }
 
   async searchFacts(query: string): Promise<Fact[]> {
     const q = query.toLowerCase();

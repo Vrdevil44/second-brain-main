@@ -1,6 +1,6 @@
 import type { QueueItem } from './summary';
 
-export interface Queue { render(items: QueueItem[]): void; toggle(): boolean; hide(): void; isOpen(): boolean; dispose(): void }
+export interface Queue { render(items: QueueItem[], filtered?: boolean): void; toggle(): boolean; hide(): void; isOpen(): boolean; dispose(): void }
 
 const CSS = `.lb-queue{position:absolute;z-index:3;left:16px;top:64px;width:min(280px,calc(100% - 32px));max-height:calc(100% - 120px);overflow:auto;box-sizing:border-box;background:#070a13;border:1px solid #222a3e;border-radius:14px;padding:6px;font:15px system-ui,sans-serif;color:#c9d1e6;animation:lbin .2s ease-out}
 .lb-queue[hidden]{display:none}.lb-queue ul{list-style:none;margin:0;padding:0}
@@ -12,6 +12,7 @@ const CSS = `.lb-queue{position:absolute;z-index:3;left:16px;top:64px;width:min(
 const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const CLOCK = 'M12 4a8 8 0 1 0 .1 0M12 7v5h4';
 const ASK = 'M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01M12 2a10 10 0 1 0 .1 0';
+const NONE = 'M10.5 4a6.5 6.5 0 1 0 .1 0M15.5 15.5L20 20M8 8l5 5M13 8l-5 5';
 const LEAF = 'M5 19C5 8 12 5 20 5c0 9-5 14-15 14zM5 19l8-8';
 
 /** Short oldest-first list of open questions. Rows are built with textContent only. */
@@ -21,9 +22,12 @@ export function createQueue(root: HTMLElement, onPick: (factId: number) => void,
   el.className = 'lb-queue'; el.hidden = true; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Open questions'); el.setAttribute('aria-live', 'polite');
   root.appendChild(el);
   const hide = () => { if (el.hidden) return; el.hidden = true; onChange(false); };
-  const render = (items: QueueItem[]) => {
+  const render = (items: QueueItem[], filtered = false) => {
     if (!items.length) {
-      const d = document.createElement('div'); d.className = 'empty'; d.innerHTML = svg(LEAF); d.setAttribute('role', 'status'); d.append('All clear'); el.replaceChildren(d); return;
+      // a filter that hides every open question is not "all clear": show a quiet "no match" instead
+      const d = document.createElement('div'); d.className = 'empty'; d.setAttribute('role', 'status');
+      if (filtered) { d.innerHTML = svg(NONE); d.setAttribute('aria-label', 'No matches'); d.title = 'No matches'; } else { d.innerHTML = svg(LEAF); d.append('All clear'); }
+      el.replaceChildren(d); return;
     }
     const ul = document.createElement('ul');
     for (const it of items) {

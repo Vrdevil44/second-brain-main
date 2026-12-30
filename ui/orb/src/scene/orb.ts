@@ -4,7 +4,7 @@ import { isTyping } from '../ui/keys';
 import { separate } from '../ui/layout';
 import { HUE, PLACE, calm, factPosition, lobeWeights, lift, shape, vec, volumePoints, type V3 } from './math';
 
-export interface Orb { dispose(): void; setState(state: BrainState): void; /** Pause the slow idle turn (for example while a panel is open). */ hold(on: boolean): void; /** Turn the orb so a fact faces the viewer. */ focus(factId: number): void; /** Softer star-heart (all clear). */ setQuiet(on: boolean): void }
+export interface Orb { dispose(): void; setState(state: BrainState): void; /** Pause the slow idle turn (for example while a panel is open). */ hold(on: boolean): void; /** Turn the orb so a fact faces the viewer. */ focus(factId: number): void; /** Softer star-heart (all clear). */ setQuiet(on: boolean): void; /** Dim every fact that is not in the set (null shows all). */ setFilter(ids: Set<number> | null): void }
 export interface OrbOptions { onPick?: (fact: Fact) => void }
 
 const ZMIN = 4 / 2.2; // closest camera distance
@@ -112,11 +112,13 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
   layer.style.cssText = 'position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden';
   root.appendChild(layer);
   const positions = new Map<number, V3>();
+  let filter: Set<number> | null = null, shown = state;
   let hold = false, hover = 0; // hold: panel open. hover: pointer on a marker. Both pause the idle turn.
   const factGroup = new THREE.Group(); orb.add(factGroup);
   let markers: { el: HTMLButtonElement; p: THREE.Vector3 }[] = [];
 
   const buildFacts = (st: BrainState) => {
+    shown = st;
     factGroup.children.slice().forEach((o) => { (o as THREE.Points).geometry.dispose(); factGroup.remove(o); });
     layer.replaceChildren(); markers = []; hover = 0; positions.clear();
     const dots: Dot[] = [];
@@ -126,8 +128,9 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
       const c: V3 = f.state === 'alarm' ? [1, 0.31, 0.31] : rgbOf[ri]!;
       const pos = factPosition(f.id, place);
       positions.set(f.id, pos);
-      dots.push({ v: pos, c: [...c, f.state === 'stale' ? 0.4 : f.state === 'missing' ? 0.7 : 1] as Dot['c'], s: f.state === 'alarm' ? 26 : 20 });
-      if (f.state !== 'stale' && f.state !== 'missing') continue;
+      const out = filter !== null && !filter.has(f.id); // filtered out: a faint dot, no marker
+      dots.push({ v: pos, c: [...c, out ? 0.1 : f.state === 'stale' ? 0.4 : f.state === 'missing' ? 0.7 : 1] as Dot['c'], s: out ? 12 : f.state === 'alarm' ? 26 : 20 });
+      if (out || (f.state !== 'stale' && f.state !== 'missing')) continue;
       const el = document.createElement('button');
       el.type = 'button'; el.className = 'lb-mark'; el.dataset.state = f.state; el.dataset.fact = String(f.id); el.title = f.key;
       el.setAttribute('aria-label', f.state === 'stale' ? `${f.key}: stale, ${f.daysSinceVerified} days old. Open question` : `${f.key}: information missing. Open question`);
@@ -273,6 +276,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
   return {
     setState(next: BrainState) { buildFacts(next); draw(); },
     hold(on: boolean) { hold = on; },
+    setFilter(ids: Set<number> | null) { filter = ids; buildFacts(shown); draw(); },
     setQuiet(on: boolean) { quiet = on; if (still.matches) draw(); },
     focus(factId: number) {
       const p = positions.get(factId); if (!p) return;

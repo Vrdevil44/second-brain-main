@@ -2,7 +2,7 @@ import type { DataSource } from './DataSource';
 import { LiveSource } from './LiveSource';
 import { MspDown } from './msp';
 import { SyntheticSource } from './SyntheticSource';
-import type { Answered, BrainState, Fact, HistoryItem, RecordDetail, RecordPatch } from './types';
+import type { Answered, BrainState, Fact, Health, HistoryItem, RecordDetail, RecordPatch } from './types';
 
 export type Mode = 'live' | 'mock';
 
@@ -38,6 +38,17 @@ export class HybridSource implements DataSource {
     if (this.mode === 'mock') return this.mock.patchRecord(factId, patch);
     try { return await this.live.patchRecord(factId, patch); }
     catch (e) { if (e instanceof MspDown) { this.set('mock'); throw new MspDown('Backend offline. Showing sample data.'); } throw e; }
+  }
+  /** Server search when the records endpoint exists, otherwise null (filter locally). Never throws. */
+  async searchRecords(query: string): Promise<Set<number> | null> {
+    if (this.mode === 'mock') return null;
+    try { return await this.live.searchRecords(query); }
+    catch (e) { if (e instanceof MspDown) { this.set('mock'); return null; } throw e; }
+  }
+  async getHealth(): Promise<Health> {
+    if (this.mode === 'mock') return { kind: 'mock', uptimeSeconds: null, records: null };
+    try { return await this.live.getHealth(); }
+    catch (e) { if (e instanceof MspDown) { this.set('mock'); return { kind: 'down', uptimeSeconds: null, records: null }; } throw e; }
   }
   private pick(): DataSource { return this.mode === 'live' ? this.live : this.mock; }
   feedFact(t: string): Promise<Fact | null> { return this.pick().feedFact(t); }

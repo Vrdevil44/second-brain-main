@@ -15,7 +15,7 @@ export function fakeServer(over: { status?: number; body?: unknown } = {}) {
   const extra = new Map<string, { notes: string | null; status: string; complianceReviewed: boolean; migrationPlanConfirmed: boolean; lastVerified: string }>();
   const ex = (c: Client) => { if (!extra.has(c.id)) extra.set(c.id, { notes: null, status: 'active', complianceReviewed: !c.reasons.includes('missing_compliance_confirmation'), migrationPlanConfirmed: true, lastVerified: '2026-11-24' }); return extra.get(c.id)!; };
   const rec = (c: Client) => ({ clientId: c.id, label: c.label, status: ex(c).status, state: c.state, flagged: c.state !== 'fresh', hasMissingInfo: c.reasons.some((r) => r.startsWith('missing_')), ageDays: c.age, lastVerified: ex(c).lastVerified, reasons: c.reasons, openQuestionId: c.state === 'fresh' ? null : 'Q-' + c.id, openQuestion: c.state === 'fresh' ? null : `${c.label}: please confirm.`, complianceReviewed: ex(c).complianceReviewed, migrationPlanConfirmed: ex(c).migrationPlanConfirmed, notes: ex(c).notes });
-  const s = { down: false, calls: [] as Array<{ url: string; method: string; body?: unknown }>, clients, over, log, alsoFresh: null as string | null };
+  const s = { down: false, recordsList: false, health: 'none' as 'none' | 'ok' | 'bad', calls: [] as Array<{ url: string; method: string; body?: unknown }>, clients, over, log, alsoFresh: null as string | null };
   const summary = () => ({ source: 'synthetic-msp-copy', windowDays: 30, asOf: '2026-12-30', totalRecords: clients.length, fresh: clients.filter((c) => c.state === 'fresh').length,
     stale: clients.filter((c) => c.state === 'stale').length, missingInfo: clients.filter((c) => c.reasons.some((r) => r.startsWith('missing_'))).length, openQuestions: clients.filter((c) => c.state !== 'fresh').length });
   const json = (status: number, body: unknown) => ({ status, json: async () => body }) as Response;
@@ -28,6 +28,16 @@ export function fakeServer(over: { status?: number; body?: unknown } = {}) {
     if (path === '/api/msp/graph') return json(200, { ok: true, status: 200, summary: summary(), nodes: [
       ...clients.map((c) => ({ id: c.id, label: c.label, isClientRecord: true, state: c.state, hasMissingInfo: c.reasons.some((r) => r.startsWith('missing_')), ageDays: c.age, lastVerified: '2026-11-24', reasons: c.reasons, openQuestionField: null, openQuestionId: c.state === 'fresh' ? null : 'Q-' + c.id })),
       { id: 'msp-hub', label: 'Hub', isClientRecord: false }] });
+    if (path === '/api/msp/health' || path.startsWith('/api/msp/health?')) {
+      if (s.health === 'none') return json(404, { ok: false, status: 404 });
+      return json(200, s.health === 'ok' ? { ok: true, status: 'ok', uptimeSeconds: 7260, datasetRecordCount: clients.length, stateStatus: 'persisted', version: '1.0.0' } : { ok: false, status: 503 });
+    }
+    if (path === '/api/msp/records' || path.startsWith('/api/msp/records?')) {
+      if (!s.recordsList) return json(404, { ok: false, status: 404 });
+      const q = (new URL(u).searchParams.get('q') ?? '').toLowerCase();
+      const hit = clients.filter((c) => c.label.toLowerCase().includes(q) || (q === 'compliance' && c.reasons.some((r) => r.includes('compliance'))));
+      return json(200, { ok: true, status: 200, total: hit.length, count: hit.length, records: hit.map((c) => ({ clientId: c.id, label: c.label })) });
+    }
     if (path.startsWith('/api/msp/records/')) {
       const c = clients.find((x) => x.id === decodeURIComponent(path.slice('/api/msp/records/'.length)));
       if (!c) return json(404, { ok: false, status: 404, error: 'synthetic record not found' });

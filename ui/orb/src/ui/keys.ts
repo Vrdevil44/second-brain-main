@@ -19,8 +19,9 @@ export function stepDir(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | '
   return k === 'n' || k === ']' ? 1 : k === 'p' || k === '[' ? -1 : 0;
 }
 
-export function createKeys(onStep: (dir: 1 | -1) => void): () => void {
+export function createKeys(onStep: (dir: 1 | -1) => void, onSearch: () => void = () => {}): () => void {
   const key = (e: KeyboardEvent) => {
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !isTyping(e.target)) { e.preventDefault(); onSearch(); return; }
     const d = stepDir(e);
     if (!d) return;
     e.preventDefault(); onStep(d);
