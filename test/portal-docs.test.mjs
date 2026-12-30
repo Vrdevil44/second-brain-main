@@ -21,7 +21,7 @@ test('docs page never stores or shows a secret and says so', () => {
 
 test('docs page is honest when the backend is down and about placeholder guides', () => {
   assert.match(js, /The backend is not answering/);
-  assert.match(js, /placeholder: press Load guide structure/);
+  assert.match(js, /placeholder: press Load template structure/);
 });
 
 test('the old static fixture is gone', () => {
@@ -31,7 +31,7 @@ test('the old static fixture is gone', () => {
 test('org page has a grouped sidebar (documents by category, records, review)', () => {
   const js = readFileSync('portal/docs.js', 'utf8');
   assert.match(js, /dx-side/); assert.match(js, /Documentation/); assert.match(js, /Records/);
-  assert.match(js, /DOC_PACK\.categories/);
+  assert.match(js, /tpls\(\)/);
 });
 
 test('templates tab applies backend templates to a client; onboarding states counts honestly', () => {

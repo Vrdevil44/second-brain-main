@@ -87,11 +87,14 @@
 
   const CTYPES = [['hardware', 'Hardware'], ['networking', 'Networking'], ['apps', 'Apps and services'], ['backup', 'Backup']];
   const ctypeOf = (g) => { const t = ((g.type || '') + ' ' + (g.name || '')).toLowerCase(); return /backup|veeam|cove|dropsuite/.test(t) ? 'backup' : /firewall|switch|router|wireless|wifi|vpn|network|lan|wan|dns|dhcp/.test(t) ? 'networking' : /server|workstation|laptop|printer|ups|host|hardware|device/.test(t) ? 'hardware' : 'apps'; };
+  let tplCache = null;
+  const tpls = async () => { if (!tplCache) tplCache = await api('/templates'); return tplCache; };
+  const tplFor = (t, d) => (t.templates || []).find((x) => x.title === d.title);
   async function renderOrg() {
     const o = await api('/orgs/' + encodeURIComponent(view.orgId)); const org = o.organization; const c = o.counts;
     const subs = [['documents', 'Documents', c.documents], ['passwords', 'Passwords', c.passwords], ['configurations', 'Configurations', c.configurations], ['questions', 'To review', (o.openQuestions || []).length]];
     const navBtn = (k, label, n, patch) => el('button', { type: 'button', class: 'dx-nav' + (view.sub === k && (patch.cat || null) === (view.cat || null) && (patch.ctype || null) === (view.ctype || null) ? ' on' : ''), onclick: () => go({ sub: k, cat: null, ctype: null, ...patch }), text: label + (n == null ? '' : ' · ' + n) });
-    const cats = window.DOC_PACK.categories;
+    const T = await tpls(); const cats = (T.categories || []).map((x) => ({ id: x.id, name: x.label }));
     const side = el('nav', { class: 'dx-side', 'aria-label': 'Client sections' },
       el('div', { class: 'dx-navhead', text: 'Documentation' }), navBtn('documents', 'All documents', c.documents, {}), ...(view.sub === 'documents' ? cats.map((x) => navBtn('documents', x.name, null, { cat: x.id })) : []),
       el('div', { class: 'dx-navhead', text: 'Records' }), navBtn('passwords', 'Passwords (vault pointers)', c.passwords, {}), navBtn('configurations', 'Configurations', c.configurations, {}),
@@ -103,7 +106,7 @@
       const lv = el('div', { class: 'dx-subtabs' }, LEVELS.map(([k, label]) => el('button', { type: 'button', class: view.level === k ? 'on' : '', onclick: () => go({ level: k }), text: label })));
       const { documents } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/documents' + (view.level ? '?level=' + view.level : ''));
       content = el('div', {}, lv, el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Document', 'Level', 'Domain', 'Version', 'State'].map((h) => el('th', { text: h })))),
-        el('tbody', {}, documents.filter((d) => !view.cat || window.DOC_PACK.pick(d).cat.id === view.cat).map((d) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ docId: d.docId }), onkeydown: (e) => { if (e.key === 'Enter') go({ docId: d.docId }); } }, el('td', { text: d.title }), el('td', { text: d.level }), el('td', { text: d.domain }), el('td', { text: 'v' + d.version }), el('td', {}, stPill(d.status), d.contentSource && d.contentSource.includes('placeholder') ? pill('missing', 'placeholder') : null))))));
+        el('tbody', {}, documents.filter((d) => !view.cat || (tplFor(T, d) || {}).category === view.cat).map((d) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ docId: d.docId }), onkeydown: (e) => { if (e.key === 'Enter') go({ docId: d.docId }); } }, el('td', { text: d.title }), el('td', { text: d.level }), el('td', { text: d.domain }), el('td', { text: 'v' + d.version }), el('td', {}, stPill(d.status), d.contentSource && d.contentSource.includes('placeholder') ? pill('missing', 'placeholder') : null))))));
     } else if (view.sub === 'passwords') {
       const { passwords } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/passwords');
       content = el('div', {}, el('p', { class: 'dx-muted', text: 'Pointers to the vault only. A secret is never stored or shown here.' }), el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Name', 'Category', 'Vault', 'Reference', 'MFA', 'Last rotated'].map((h) => el('th', { text: h })))),
@@ -125,12 +128,18 @@
     const title = el('input', { type: 'text', value: d.title }); const bodyEl = el('textarea', { rows: '12' }); bodyEl.value = d.body; const reason = el('input', { type: 'text', placeholder: 'Why this change (kept in the revision)' });
     const save = (extra) => async () => { try { await api('/documents/' + encodeURIComponent(d.docId), { method: 'PATCH', body: { title: title.value, body: bodyEl.value, reason: reason.value || undefined, ...extra } }); msg = { text: extra ? 'Marked ' + extra.status + '.' : 'Saved as a new revision.' }; render(); } catch (e) { fail(e); } };
     let im = ''; try { im = (await api('/orgs/' + encodeURIComponent(d.orgId || view.orgId))).organization.identityModel || ''; } catch (e) { im = ''; }
-    const fillGuide = () => { bodyEl.value = window.DOC_PACK.skeleton(d, im); reason.value = 'Loaded guide structure (' + (im || 'general') + ' setup)'; };
+    const T = await tpls();
+    const fillGuide = () => {
+      const t = tplFor(T, d); if (!t) { reason.value = 'No template matches this title'; return; }
+      if ((t.conditions || []).length && im && !t.conditions.includes(im)) { reason.value = 'This template is for ' + t.conditions.join('/') + ' setups, not ' + im; return; }
+      bodyEl.value = ['# ' + t.title, '', String(t.bodyTemplate || '').replace(/\{\{(\w+)\}\}/g, (m, k) => (k === 'identityModel' ? im : m)), '', ...(t.sections || []).flatMap((x) => ['## ' + (x.title || x), '_Fill in for this client._', ''])].join('\n');
+      reason.value = 'Loaded template structure (' + (im || 'general') + ' setup)';
+    };
     const rv = [...revs].reverse().map((r) => el('div', { class: 'dx-rev' }, el('div', {}, 'v' + (r.version ?? r.rev ?? '?') + ' · ', el('small', { text: (r.at || r.createdAt || '') + (r.reason ? ' · ' + r.reason : '') })), el('div', { class: 'dx-diff', text: (r.title || '') + (r.body ? ' — ' + String(r.body).slice(0, 90) : '') })));
     return el('div', {}, el('div', { class: 'dx-crumbs' }, el('a', { onclick: () => go({ orgId: null, docId: null }), text: 'Organizations' }), ' / ', el('a', { onclick: back('docId'), text: 'Documents' }), ' / ' + d.title),
-      el('div', { class: 'dx-asset' }, el('div', { class: 'dx-card' }, el('h2', {}, d.title), el('div', {}, stPill(d.status), pill('', d.level), pill('', d.domain), pill('', 'v' + d.version), d.contentSource && d.contentSource.includes('placeholder') && d.version <= 1 ? pill('missing', 'placeholder: press Load guide structure') : null),
+      el('div', { class: 'dx-asset' }, el('div', { class: 'dx-card' }, el('h2', {}, d.title), el('div', {}, stPill(d.status), pill('', d.level), pill('', d.domain), pill('', 'v' + d.version), d.contentSource && d.contentSource.includes('placeholder') && d.version <= 1 ? pill('missing', 'placeholder: press Load template structure') : null),
         el('div', { class: 'dx-form' }, el('label', { class: 'wide' }, 'Title', title), el('label', { class: 'wide' }, 'Body (markdown)', bodyEl), el('label', { class: 'wide' }, 'Reason', reason)),
-        el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn', onclick: fillGuide, text: 'Load guide structure' }), el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save revision' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'reviewed' }), text: 'Mark reviewed' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('docId'), text: 'Back' }))),
+        el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn', onclick: fillGuide, text: 'Load template structure' }), el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save revision' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'reviewed' }), text: 'Mark reviewed' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('docId'), text: 'Back' }))),
         el('div', { class: 'dx-card' }, el('h2', { text: 'Revision history' }), ...(rv.length ? rv : [el('span', { class: 'dx-muted', text: 'No revisions.' })]))));
   }
   async function renderPw() {
