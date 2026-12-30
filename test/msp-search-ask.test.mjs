@@ -278,6 +278,23 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     assert.doesNotMatch(small.answer, /Portal Sidebar Layout|Matched \d+ synthetic/, q);
   }
 
+  // Manager-list and relation-type asks answer from the graph edges,
+  // exclusive, with no stray record token match trailing behind.
+  for (const q of ['list managers', 'show managers']) {
+    const managers = ask(q);
+    assert.equal(managers.aggregate.exclusive, true, q);
+    assert.match(managers.answer, /Managers \(\d+\): Harpreet Gill 4 \(/, q);
+    assert.match(managers.answer, /Lucia Fernandez 4 \(/, q);
+    assert.doesNotMatch(managers.answer, /Matched \d+ synthetic MSP record/, q);
+  }
+  for (const q of ['list relations', 'what relation types exist?']) {
+    const relations = ask(q);
+    assert.equal(relations.aggregate.exclusive, true, q);
+    assert.match(relations.answer, /Relation types \(11\): .*MANAGED_BY 10/, q);
+    assert.match(relations.answer, /MEMBER_OF 9/, q);
+    assert.doesNotMatch(relations.answer, /Matched \d+ synthetic MSP record/, q);
+  }
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

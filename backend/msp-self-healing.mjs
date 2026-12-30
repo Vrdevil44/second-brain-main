@@ -1597,7 +1597,7 @@ const AGGREGATE_VOCAB = new Set([
   "changed", "changes", "change", "update", "updates", "should", "i",
   "information", "hello", "hi", "hey", "help", "can", "you", "capabilities",
   "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
-  "great", "nice", "cool"
+  "great", "nice", "cool", "types", "type", "kinds", "kind"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1682,8 +1682,37 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsManagerRanking =
     meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts"].includes(t));
+  // "list managers" / "show managers" want the managers themselves with
+  // their clients; token search trailed a stray record match instead.
+  const wantsManagerList =
+    !wantsManagerRanking &&
+    meaningful.some((t) => ["manager", "managers"].includes(t)) &&
+    !meaningful.some((t) => ["clients", "client", "records", "record",
+      "fresh", "stale", "missing", "questions", "question", "attention",
+      "oldest", "newest", "changed", "changes", "change", "update",
+      "updates"].includes(t));
+  // "list relations" / "what relation types exist?" want the relation
+  // types with counts; the totals line alone never named them.
+  const wantsRelationTypes =
+    meaningful.some((t) => ["relations", "relation"].includes(t)) &&
+    meaningful.some((t) => ["list", "all", "exist", "exists", "types",
+      "type", "kinds", "kind", "many", "count", "counts"].includes(t));
+  let relationTypes = null;
+  if (wantsRelationTypes) {
+    const byType = new Map();
+    for (const e of edges) {
+      const type = String(e?.type || "UNTYPED");
+      byType.set(type, (byType.get(type) || 0) + 1);
+    }
+    relationTypes = [...byType.entries()]
+      .map(([type, count]) => ({ type, count }))
+      .sort((a, b) => (b.count - a.count) || a.type.localeCompare(b.type));
+    parts.push(relationTypes.length
+      ? `Relation types (${relationTypes.length}): ${relationTypes.map((r) => `${r.type} ${r.count}`).join(", ")}.`
+      : "No relations in the graph yet.");
+  }
   let managerRanking = null;
-  if (wantsManagerRanking) {
+  if (wantsManagerRanking || wantsManagerList) {
     const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
     const byManager = new Map();
     for (const e of edges) {
@@ -1695,7 +1724,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     managerRanking = [...byManager.entries()]
       .map(([manager, clients]) => ({ manager, count: clients.length, clients: clients.sort() }))
       .sort((a, b) => (b.count - a.count) || a.manager.localeCompare(b.manager));
-    if (managerRanking.length) {
+    if (managerRanking.length && wantsManagerList) {
+      parts.push(`Managers (${managerRanking.length}): ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+    } else if (managerRanking.length) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
       const edgeCount = wantsFewest ? managerRanking[managerRanking.length - 1].count : managerRanking[0].count;
       const leaders = managerRanking.filter((r) => r.count === edgeCount).map((r) => r.manager);
@@ -1706,10 +1737,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           : `Most clients: ${leaders[0]} (${edgeCount}).`;
       parts.push(`${headline} Clients per manager: ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
     } else {
-      parts.push("No MANAGED_BY relations in the graph, so no manager ranking exists.");
+      parts.push("No MANAGED_BY relations in the graph, so no managers are recorded.");
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1775,7 +1806,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     factCount,
     relationCount: edges.length,
     domains: Object.fromEntries(domainCounts),
-    managerRanking
+    managerRanking,
+    relationTypes
   };
 }
 
