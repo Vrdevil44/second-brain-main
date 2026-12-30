@@ -4245,3 +4245,48 @@ test('28) ask devices-per-user ratio and each-manager/tech-lead workload answer 
   const mostDevices = ask('which client has the most devices?');
   assert.match(mostDevices.answer, /Most devices: CL-002 · Alder Manufacturing \(276 devices\)/);
 });
+
+test('29) ask target/person footprint share, scoped total and average answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-target-footprint-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Scoped total with no "clients" word: Seattle is CL-001 alone, 21 users.
+  const seattle = ask('how many users in Seattle?');
+  assert.match(seattle.answer, /Clients in Seattle, WA \(1\): CL-001/);
+  assert.match(seattle.answer, /Total users across those 1 client: 21 \(CL-001 · Rossi Fabrication 21\)/);
+  assert.doesNotMatch(seattle.answer, /Matched \d+ synthetic MSP record/);
+
+  // Share of roster metric: Metro Vancouver 40+187+39+2=268 of 565 users.
+  const share = ask('what percentage of total users are in Metro Vancouver?');
+  assert.match(share.answer, /That is 47\.4% of all users \(268 of 565 users across 10 clients\)/);
+
+  // Share wording, devices: Portland CL-003 has 7 of 863 devices.
+  const deviceShare = ask('what share of all devices is in Portland?');
+  assert.match(deviceShare.answer, /That is 0\.8% of all devices \(7 of 863 devices across 10 clients\)/);
+
+  // Scoped average: Metro Vancouver 268 users over 4 clients.
+  const avg = ask('average users per client in Metro Vancouver');
+  assert.match(avg.answer, /Average users across those 4 clients: 67\.0 per client \(268 users total/);
+
+  // Scoped devices total with "clients" present: Calgary 276+62=338.
+  const calgary = ask('how many devices do clients in Calgary have?');
+  assert.match(calgary.answer, /Total devices across those 2 clients: 338/);
+
+  // Hinglish share: Seattle 21 of 565 users.
+  const hinglish = ask('Seattle mein kul users ka kitna pratishat hai?');
+  assert.match(hinglish.answer, /That is 3\.7% of all users \(21 of 565 users across 10 clients\)/);
+
+  // Person share of roster: Lucia manages 128 of 565 users.
+  const person = ask('what percentage of all users does Lucia manage?');
+  assert.match(person.answer, /That is 22\.7% of all users \(128 of 565 users across 10 clients\)/);
+
+  // Guards: state percentage still shares the target list, and the
+  // roster average is unchanged when no target is named.
+  const statePct = ask('what percentage of clients in Seattle are stale?');
+  assert.match(statePct.answer, /100%, 1 of 1/);
+  const rosterAvg = ask('average users per client');
+  assert.match(rosterAvg.answer, /Average users per client: 56\.5/);
+});

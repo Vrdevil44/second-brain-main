@@ -3855,6 +3855,11 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     && has("average", "mean");
   const wantsFootprintMedian = footprintMetrics.length > 0
     && has("median");
+  // Share-of-roster asks ("what percentage of all users does Lucia
+  // manage?") report this person's summed metric against every
+  // client's, not the state share of their own list.
+  const wantsFootprintShare = footprintMetrics.length > 0 && !state
+    && (wantsPercentageAsk(tokens) || has("share"));
   const footprintOf = (clientId) => {
     const node = nodes.find((n) => n?.id === clientId);
     for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
@@ -3869,7 +3874,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   };
   const footprintSuffix = (shown) => {
     if (!wantsFootprintTotal && !wantsFootprintAverage
-      && !wantsFootprintMedian) return "";
+      && !wantsFootprintMedian && !wantsFootprintShare) return "";
     return footprintMetrics.map((metric) => {
       const values = shown.map((c) => footprintOf(c.id)[metric]);
       const sum = values.reduce((acc, v) => acc + v, 0);
@@ -3896,6 +3901,14 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       }
       if (wantsFootprintTotal) {
         parts.push(` Total ${metric} across those ${shown.length} client${shown.length === 1 ? "" : "s"}: ${sum}${breakdown}.`);
+      }
+      if (wantsFootprintShare) {
+        const rosterIds = nodes
+          .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+          .map((n) => n.id);
+        const rosterTotal = rosterIds
+          .reduce((acc, id) => acc + footprintOf(id)[metric], 0);
+        parts.push(` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${rosterIds.length} clients)${breakdown}.`);
       }
       return parts.join("");
     }).join("");
@@ -4192,7 +4205,17 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
 function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
-  if (!has("clients", "client", "records", "record")) return null;
+  // Target-scoped footprint asks ("how many users in Seattle?",
+  // "average users per client in Metro Vancouver", "what percentage
+  // of total users are in Metro Vancouver?") name no "clients" word
+  // and used to fall into token noise; the metric word alone opens
+  // this path, the matched target still has to resolve below.
+  const footprintMetrics = [
+    ...(has("users", "user") ? ["users"] : []),
+    ...(has("devices", "device") ? ["devices"] : [])
+  ];
+  if (!has("clients", "client", "records", "record")
+    && !footprintMetrics.length) return null;
   const sideTokens = hasExclusionIntent(tokens)
     ? exclusionSideTokens(tokens, cleanQ) : [];
   const stateGroup = sideTokens.length ? detectStateGroupFor(sideTokens, cleanQ) : null;
@@ -4201,7 +4224,11 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // verification") is this path's subtraction, not the queue ask.
   if (has("questions", "question", "attention",
     "oldest", "newest", "most", "fewest", "least", "biggest", "largest",
-    "smallest", "total", "average", "median", "changed", "changelog")) return null;
+    "smallest", "changed", "changelog")) return null;
+  // Total/average/median without a metric keep their aggregate path;
+  // with users/devices they are this target's footprint figure.
+  if (!footprintMetrics.length
+    && has("total", "average", "median")) return null;
   if (has("verification", "verify")
     && !(stateGroup?.state || "").split(/[&|]/).includes("needs-verification")
     && !((stateGroup?.state || "").split(/[&|]/).includes("fresh")
@@ -4468,6 +4495,64 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const listPart = labels.length
     ? `${subject} (${countPart}): ${labels.join("; ")}.`
     : `${subject} (${countPart}): none.`;
+  // Footprint figure for this target set: total by default when a
+  // metric is named, average/median when asked, and the share of
+  // the whole roster's metric on a percentage/share ask with no
+  // state qualifier (a state percentage already answered above as
+  // the share of this list in that state).
+  let footprintPart = "";
+  if (footprintMetrics.length) {
+    const footprintOf = (clientId) => {
+      const node = nodes.find((n) => n?.id === clientId);
+      for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) return {
+          users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, ""))
+        };
+      }
+      return { users: 0, devices: 0 };
+    };
+    const wantsAverage = has("average", "mean");
+    const wantsMedian = has("median");
+    const wantsShare = !state
+      && (wantsPercentageAsk(tokens) || has("share"));
+    footprintPart = footprintMetrics.map((metric) => {
+      const values = clientIds.map((id) => footprintOf(id)[metric]);
+      const sum = values.reduce((acc, v) => acc + v, 0);
+      const breakdown = clientIds.length
+        ? ` (${clientIds.map((id) => `${labelById.get(id) || id} ${footprintOf(id)[metric]}`).join("; ")})`
+        : "";
+      const parts = [];
+      if (wantsShare) {
+        const rosterTotal = allClientIds
+          .reduce((acc, id) => acc + footprintOf(id)[metric], 0);
+        parts.push(` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${allClientIds.length} clients)${breakdown}.`);
+      }
+      if (wantsAverage || wantsMedian) {
+        if (!clientIds.length) {
+          parts.push(` No ${wantsAverage ? "average" : "median"} ${metric} to report across those 0 clients: none in that set.`);
+        } else {
+          const sorted = [...values].sort((a, b) => a - b);
+          const average = (Math.round((sum / clientIds.length) * 10) / 10).toFixed(1);
+          const median = clientIds.length % 2
+            ? sorted[(clientIds.length - 1) / 2]
+            : (sorted[clientIds.length / 2 - 1] + sorted[clientIds.length / 2]) / 2;
+          const stat = wantsAverage && wantsMedian
+            ? `Average ${metric} across those ${clientIds.length} clients: ${average} per client, median ${median}`
+            : wantsAverage
+              ? `Average ${metric} across those ${clientIds.length} clients: ${average} per client`
+              : `Median ${metric} across those ${clientIds.length} clients: ${median} per client`;
+          parts.push(` ${stat} (${sum} ${metric} total${breakdown ? `; ${breakdown.slice(2, -1)}` : ""}).`);
+        }
+      }
+      if (!wantsShare && !wantsAverage && !wantsMedian) {
+        parts.push(` Total ${metric} across those ${clientIds.length} client${clientIds.length === 1 ? "" : "s"}: ${sum}${breakdown}.`);
+      }
+      return parts.join("");
+    }).join("");
+  }
   return {
     targetIds: matchedTargets.map((t) => t.id),
     types: [...new Set(matchedTargets.map((t) => t.type))],
@@ -4484,7 +4569,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     unknownIds,
     notInTargetIds: notInTarget.map((c) => String(c.label).split(" ")[0]),
     state,
-    text: [...notes, listPart].join(" ")
+    text: [...notes, `${listPart}${footprintPart}`].join(" ")
   };
 }
 
