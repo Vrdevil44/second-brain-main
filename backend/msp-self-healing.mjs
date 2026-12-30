@@ -2543,6 +2543,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const leaders = sums.filter((r) => r.sum === edgeSum);
         headline = `${wantsFewestSum ? "Fewest" : "Most"} ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeSum} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `;
       }
+      // Top-N group share asks ("what share of total users do
+      // the top 2 cities hold?") want the combined slice of
+      // those groups; before, only the per-group list answered
+      // with no combined sum or share.
+      if (!headline && topN && topN >= 1 && topN < sums.length
+        && meaningful.some((t) => ["share", "percentage", "percent",
+          "proportion", "combined", "hold", "holds"].includes(t))) {
+        const topGroups = sums.slice(0, topN);
+        const combinedSum = topGroups.reduce((acc, r) => acc + r.sum, 0);
+        const grandTotal = sums.reduce((acc, r) => acc + r.sum, 0);
+        const sharePct = grandTotal > 0
+          ? Math.round((combinedSum / grandTotal) * 1000) / 10 : 0;
+        headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${combinedSum} of ${grandTotal} ${metric} combined (${sharePct.toFixed(1)}% of all ${metric}). `;
+      }
       parts.push(`${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
       continue;
     }
@@ -2796,9 +2810,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // right side; before, a place node card answered.
       const factorCompare = rawQ.match(/\bmore than (?:twice|double) as many (devices?|users?) as (devices?|users?)\b/)
         || rawQ.match(/\b(devices?|users?)\s+(devices?|users?)\s+ke\s+dugne\s+se\s+(zyada|jyada)\b/);
+      // Difference-threshold asks ("at least 50 more devices than
+      // users", "more than 20 more devices than users", Hinglish
+      // "devices users se kam se kam 50 zyada") filter on the
+      // per-client gap itself; before, the plain more-than list
+      // answered and the threshold was ignored (Hinglish even
+      // flipped to fewer).
+      const diffCompare = rawQ.match(/\b(at least|more than|over)\s+(\d[\d,]*)\s+(more|fewer|less)\s+(devices?|users?)\s+than\s+(devices?|users?)\b/)
+        || rawQ.match(/\b(devices?|users?)\s+(devices?|users?)\s+se\s+(kam se kam\s+)?(\d[\d,]*)\s+(zyada|jyada|kam)\b/);
       const metricCompare = rawQ.match(/\b(more|fewer|less)\s+(devices?|users?)\s+than\s+(devices?|users?)\b/)
         || rawQ.match(/\b(devices?|users?)\s+(devices?|users?)\s+se\s+(zyada|jyada|kam)\b/);
-      const comparePair = factorCompare && !wantsRoleFootprintRanking
+      const comparePair = diffCompare && !wantsRoleFootprintRanking
+        ? (diffCompare[1] === "at least" || diffCompare[1] === "more than" || diffCompare[1] === "over"
+          ? { dir: diffCompare[3] === "more" ? "more" : "fewer",
+              left: diffCompare[4].startsWith("device") ? "devices" : "users",
+              right: diffCompare[5].startsWith("device") ? "devices" : "users",
+              minDiff: Number(diffCompare[2].replace(/,/g, "")),
+              strictDiff: diffCompare[1] !== "at least" }
+          : { dir: diffCompare[5] === "kam" ? "fewer" : "more",
+              left: diffCompare[1].startsWith("device") ? "devices" : "users",
+              right: diffCompare[2].startsWith("device") ? "devices" : "users",
+              minDiff: Number(diffCompare[4].replace(/,/g, "")),
+              strictDiff: false })
+        : factorCompare && !wantsRoleFootprintRanking
         ? { dir: "more", factor: 2,
             left: factorCompare[1].startsWith("device") ? "devices" : "users",
             right: factorCompare[2].startsWith("device") ? "devices" : "users" }
@@ -2844,15 +2878,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       } else if (comparePair && comparePair.left !== comparePair.right) {
         const rows = clientFootprintRanking
           .filter((r) => r.users !== null && r.devices !== null)
-          .filter((r) => comparePair.dir === "more"
+          .filter((r) => comparePair.minDiff !== undefined
+            ? (comparePair.dir === "more"
+              ? r[comparePair.left] - r[comparePair.right]
+              : r[comparePair.right] - r[comparePair.left])
+              > comparePair.minDiff - (comparePair.strictDiff ? 0 : 1)
+            : comparePair.dir === "more"
             ? r[comparePair.left] > (comparePair.factor || 1) * r[comparePair.right]
             : r[comparePair.left] < r[comparePair.right])
           .sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
-        const compareLabel = comparePair.factor
+        const compareLabel = comparePair.minDiff !== undefined
+          ? `${comparePair.strictDiff ? "more than" : "at least"} ${comparePair.minDiff} ${comparePair.dir} ${comparePair.left} than ${comparePair.right}`
+          : comparePair.factor
           ? `more than twice as many ${comparePair.left} as ${comparePair.right}`
           : `${comparePair.dir} ${comparePair.left} than ${comparePair.right}`;
         parts.push(rows.length
-          ? `Clients with ${compareLabel} (${rows.length} of ${clientCount}): ${rows.map((r) => `${r.label} ${r.devices} devices, ${r.users} users`).join("; ")}.`
+          ? `Clients with ${compareLabel} (${rows.length} of ${clientCount}): ${rows.map((r) => `${r.label} ${r.devices} devices, ${r.users} users${comparePair.minDiff !== undefined ? ` (${Math.abs(r.devices - r.users)} ${r.devices >= r.users ? "more devices" : "more users"})` : ""}`).join("; ")}.`
           : `Clients with ${compareLabel} (0 of ${clientCount}): none.`);
       } else if (wantsRatio) {
         const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
@@ -4176,6 +4217,71 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           text: `${gap}: ${first.label} (${first.clients.length}): ${first.clients.map((c) => c.label).join("; ") || "none"}. ${second.label} (${second.clients.length}): ${second.clients.map((c) => c.label).join("; ") || "none"}.`
         };
       }
+      // Two-person footprint compare ("how many users do
+      // Lucia's clients have combined compared to Yuki's?",
+      // Hinglish "Lucia ke clients ke total users Yuki ke
+      // clients se kitne zyada hain?") wants both summed
+      // totals and the gap; before, only the first person's
+      // total answered and the second name was dropped.
+      const footprintMetricWord = has("users", "user")
+        && !has("devices", "device") ? "users"
+        : has("devices", "device") && !has("users", "user")
+          ? "devices" : null;
+      if (footprintMetricWord
+        && !has("both", "common", "shared", "same", "all")
+        && (has("compared", "compare", "comparing", "vs", "versus",
+            "combined", "total", "altogether", "sum")
+          || /\b(kitne|zyada|jyada|kam)\b/i.test(cleanQ))) {
+        const footprintOf = (clientId) => {
+          const node = nodes.find((n) => n?.id === clientId);
+          for (const f of Array.isArray(node?.facts) ? node.facts : []) {
+            const m = String(f?.text || "")
+              .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+            if (m) return { users: Number(m[1].replace(/,/g, "")),
+              devices: Number(m[2].replace(/,/g, "")) };
+          }
+          return { users: 0, devices: 0 };
+        };
+        const segmentRole = (from, to) => {
+          const seg = tokens.slice(from, to);
+          if (seg.some((t) => ["tech", "lead", "leads", "tech-lead", "tech-led"].includes(t))) return "TECH_LEAD";
+          if (seg.some((t) => ["manages", "manage", "managed", "manager"].includes(t))) return "MANAGED_BY";
+          return null;
+        };
+        const sides = namedPeople.map((x, i) => {
+          const cue = segmentRole(x.at,
+            i === 0 ? namedPeople[1].at : tokens.length);
+          const managedClients = clientsOf("MANAGED_BY", x.person.id);
+          const techClients = clientsOf("TECH_LEAD", x.person.id);
+          const type = cue || (managedClients.length
+            ? "MANAGED_BY" : "TECH_LEAD");
+          const clients = type === "MANAGED_BY"
+            ? managedClients : techClients;
+          return {
+            label: String(x.person.label || x.person.id),
+            phrase: type === "MANAGED_BY"
+              ? `clients managed by ${x.person.label}`
+              : `clients tech-led by ${x.person.label}`,
+            clients,
+            sum: clients.reduce((acc, c) =>
+              acc + footprintOf(c.id)[footprintMetricWord], 0)
+          };
+        });
+        const [firstSide, secondSide] = sides;
+        const gap = firstSide.sum - secondSide.sum;
+        const gapText = gap === 0
+          ? `${firstSide.label} and ${secondSide.label} hold the same total ${footprintMetricWord} (${firstSide.sum} each)`
+          : gap > 0
+            ? `${firstSide.label} holds ${gap} more ${footprintMetricWord} than ${secondSide.label} (${firstSide.sum} vs ${secondSide.sum})`
+            : `${secondSide.label} holds ${-gap} more ${footprintMetricWord} than ${firstSide.label} (${secondSide.sum} vs ${firstSide.sum})`;
+        const sideText = (s) => `${s.phrase[0].toUpperCase()}${s.phrase.slice(1)}: ${s.sum} ${footprintMetricWord} across ${s.clients.length} client${s.clients.length === 1 ? "" : "s"} (${s.clients.map((c) => `${c.label} ${footprintOf(c.id)[footprintMetricWord]}`).join("; ") || "none"}).`;
+        return {
+          ...base,
+          clientIds: [...firstSide.clients, ...secondSide.clients]
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          text: `${gapText}. ${sideText(firstSide)} ${sideText(secondSide)}`
+        };
+      }
       if (wantsManaged && wantsTechLead) {
         // Assign each person the role whose cue sits closest to
         // their name ("managed by Lucia ... tech-led by Yuki",
@@ -4714,7 +4820,19 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
-  if (!has("clients", "client", "records", "record")) return null;
+  // Exclusion-total asks ("total users excluding CL-007",
+  // Hinglish "CL-007 ko chhod kar total users kitne hain?")
+  // want the remaining roster's summed footprint; before, the
+  // named client's own card answered and the total never did.
+  const exclusionMetric = has("users", "user") && !has("devices", "device")
+    ? "users"
+    : has("devices", "device") && !has("users", "user") ? "devices" : null;
+  const wantsExclusionTotal = exclusionMetric !== null
+    && hasExclusionIntent(tokens)
+    && (has("total", "combined", "sum", "altogether")
+      || /\b(kitne|kul)\b/i.test(cleanQ));
+  if (!has("clients", "client", "records", "record")
+    && !wantsExclusionTotal) return null;
   // Compare / commonality asks naming two or more clients ("compare
   // CL-001 and CL-002 and CL-003 except Lucia's clients") subtract
   // inside the compared set, never from the whole roster.
@@ -4755,7 +4873,7 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   const stateGroup = negationRole && !hasExclusionIntent(tokens)
     ? null
     : detectStateGroupFor(side, cleanQ);
-  if (has("location", "located", "stack", "stacks", "industry",
+  if (!wantsExclusionTotal && has("location", "located", "stack", "stacks", "industry",
     "industries", "compliance", "standard", "standards", "share",
     "shared", "sharing", "same", "connected", "connection",
     "connections", "provider", "served", "most", "fewest", "biggest",
@@ -4798,6 +4916,36 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   if (!excluded.length && !unknownIds.length && !stateGroup) return null;
   const excludedIds = new Set(excluded.map((c) => c.id));
   const remaining = clients.filter((c) => !excludedIds.has(c.id));
+  if (wantsExclusionTotal && excluded.length) {
+    const footprintOf = (clientId) => {
+      const node = nodes.find((n) => n?.id === clientId);
+      for (const f of Array.isArray(node?.facts) ? node.facts : []) {
+        const m = String(f?.text || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) return { users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, "")) };
+      }
+      return { users: 0, devices: 0 };
+    };
+    const metric = exclusionMetric;
+    const remainingSum = remaining.reduce((acc, c) =>
+      acc + footprintOf(c.id)[metric], 0);
+    const grandSum = clients.reduce((acc, c) =>
+      acc + footprintOf(c.id)[metric], 0);
+    const excludedSum = grandSum - remainingSum;
+    const unknownPart = unknownIds.length
+      ? ` No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name.`
+      : "";
+    return {
+      excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
+      excludedState: stateGroup ? stateGroup.state : null,
+      excludedPersonId: excludedPerson ? excludedPerson.id : null,
+      unknownIds,
+      clientIds: remaining.map((c) => String(c.label).split(" ")[0]),
+      state: null,
+      text: `Total ${metric} excluding ${excluded.map((c) => c.label).join(" and ")}: ${remainingSum} ${metric} across the remaining ${remaining.length} of ${clients.length} clients (${grandSum} ${metric} total minus ${excludedSum} excluded).${unknownPart}`
+    };
+  }
   const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
   const stateLabel = stateGroupLabel(state);
   const inState = (list) => {

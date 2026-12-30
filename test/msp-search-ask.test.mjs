@@ -4896,3 +4896,51 @@ test('ask role pair, verified window, documentation, region compare and connecte
   assert.match(ask('what percentage of clients are in Canada?').answer,
     /Clients in Canada .*\(80%, 8 of 10\):/);
 });
+
+test('40) ask difference-threshold, exclusion total, top-N city share and person-vs-person footprint answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-diff-threshold-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived gaps (devices-users): CL-002 +112, CL-007 +85,
+  // CL-006 +22, CL-005 +20. Before, the plain more-than list
+  // answered and the threshold was ignored.
+  assert.match(ask('which clients have at least 50 more devices than users?').answer,
+    /Clients with at least 50 more devices than users \(2 of 10\): CL-002 · Alder Manufacturing 276 devices, 164 users \(112 more devices\); CL-007 · Ahmed Medical Clinic 272 devices, 187 users \(85 more devices\)\./);
+  assert.match(ask('kis client ke devices users se kam se kam 50 zyada hain?').answer,
+    /Clients with at least 50 more devices than users \(2 of 10\): CL-002/);
+  // Boundary: at least 20 keeps CL-005 (+20 exactly); more
+  // than 20 drops it.
+  assert.match(ask('which clients have at least 20 more devices than users?').answer,
+    /Clients with at least 20 more devices than users \(4 of 10\)/);
+  assert.match(ask('which clients have more than 20 more devices than users?').answer,
+    /Clients with more than 20 more devices than users \(3 of 10\)/);
+
+  // Exclusion totals: 565-187=378 users, 863-276=587 devices.
+  // Before, the named client's own card answered.
+  assert.match(ask('what is the total users excluding CL-007?').answer,
+    /Total users excluding CL-007 · Ahmed Medical Clinic: 378 users across the remaining 9 of 10 clients \(565 users total minus 187 excluded\)\./);
+  assert.match(ask('CL-007 ko chhod kar total users kitne hain?').answer,
+    /Total users excluding CL-007 · Ahmed Medical Clinic: 378 users/);
+  assert.match(ask('total devices excluding CL-002').answer,
+    /Total devices excluding CL-002 · Alder Manufacturing: 587 devices/);
+
+  // Top-2 cities by users: Metro Vancouver 268 + Calgary 207
+  // = 475 of 565 (84.1%). Before, only the per-city list.
+  assert.match(ask('what share of total users do the top 2 cities hold?').answer,
+    /Top 2 locations by users \(Metro Vancouver, BC 268; Calgary, AB 207\) hold 475 of 565 users combined \(84\.1% of all users\)\./);
+
+  // Person-vs-person: Lucia managed 128 users, Yuki tech-led
+  // 227, gap 99. Before, only Lucia's total answered.
+  assert.match(ask('how many users do Lucia Fernandez clients have combined compared to Yuki Tanabe clients?').answer,
+    /Yuki Tanabe holds 99 more users than Lucia Fernandez \(227 vs 128\)\. Clients managed by Lucia Fernandez: 128 users across 4 clients .* Clients tech-led by Yuki Tanabe: 227 users across 4 clients/);
+
+  // Guards: plain metric compare and single-person total
+  // unchanged.
+  assert.match(ask('which clients have more devices than users?').answer,
+    /Clients with more devices than users \(10 of 10\)/);
+  assert.match(ask('how many users do Lucia Fernandez clients have in total?').answer,
+    /128/);
+});
