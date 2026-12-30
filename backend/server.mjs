@@ -25,6 +25,7 @@ function loadOpsGraph() {
   });
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
+import { handleAskConfirm } from "./ask-stub.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
 import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, searchSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
 import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, previewOnboardClient, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph, askDocCore } from "./msp-doc-core.mjs";
@@ -1187,6 +1188,34 @@ function portalThinkerAllowed(thinker) {
   return thinker === "localmind" || thinker === "self_state";
 }
 
+// Ask change actions: the brain bar proposes, this route executes once, with the
+// same write-token gate as /api/msp/dump. Body: {"token":"act-..."} or {"token":"act-...","cancel":true}.
+function portalAskConfirm(req, res) {
+  if (req.method !== "OPTIONS" && !requireAuth(req)) return denyUnauthorized(req, res);
+  const origin = req.headers.origin;
+  if (origin !== undefined && !PORTAL_ORIGINS.includes(origin)) return portalReply(res, 403, { error: "forbidden" }, null);
+  const echo = origin === undefined ? null : origin;
+  if (req.method === "OPTIONS") {
+    return portalReply(res, 204, null, echo, { "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Msp-Write-Token", "Access-Control-Max-Age": "600" });
+  }
+  if (req.method !== "POST") return portalReply(res, 405, { error: "method_not_allowed" }, echo, { "Allow": "POST, OPTIONS" });
+  const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+  if (!authCheck.ok) return portalReply(res, 401, { error: authCheck.error }, echo);
+  const chunks = []; let size = 0;
+  req.on("data", (c) => { size += c.length; if (size <= 2048) chunks.push(c); });
+  req.on("end", async () => {
+    let data = null;
+    try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) {}
+    if (size > 2048 || !data || typeof data.token !== "string") return portalReply(res, 400, { error: "bad_request" }, echo);
+    try {
+      const out = await handleAskConfirm({ token: data.token, cancel: data.cancel === true });
+      return portalReply(res, out.status || 200, out, echo);
+    } catch (e) {
+      return portalReply(res, 500, { error: "confirm_internal" }, echo);
+    }
+  });
+}
 function portalAsk(req, res) {
   if (req.method !== "OPTIONS" && !requireAuth(req)) return denyUnauthorized(req, res); // preflights carry no credentials
   const origin = req.headers.origin;
@@ -1245,7 +1274,8 @@ function portalAsk(req, res) {
           warnings: Array.isArray(r.warnings) ? r.warnings : [],
           timings: r.timings ?? null,
           request_id: r.request_id,
-          contract_version: r.contract_version
+          contract_version: r.contract_version,
+          ...(r.pending_action ? { pending_action: r.pending_action } : {})
         }, echo);
       }
       const reason = String(r.refusal_reason || r.error || "ask_failed").slice(0, 64);
@@ -1300,6 +1330,7 @@ const server = http.createServer((req, res) => {
       log(line);
     });
   }
+  if (path === "/api/portal-ask-confirm") return portalAskConfirm(req, res);
   if (path === "/api/portal-ask") return portalAsk(req, res); // S4: before the generic OPTIONS block
   if (path === "/api/auth") return portalAuth(req, res);
   if (path === "/api/auth/device") return portalAuthDevice(req, res);
