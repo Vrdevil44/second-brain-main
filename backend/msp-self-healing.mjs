@@ -1705,7 +1705,14 @@ const AGGREGATE_VOCAB = new Set([
   "before", "after", "since", "vs", "versus", "compare", "comparing",
   "canada", "canadian", "usa", "america", "american", "bc", "alberta",
   "january", "february", "march", "april", "may", "june", "july",
-  "august", "september", "october", "november", "december"
+  "august", "september", "october", "november", "december",
+  // Range / mode / coverage / half-quadrant asks ("range of
+  // users, max minus min", "most common city among clients",
+  // "no tech lead assigned", "top half by users but bottom
+  // half by devices"): without these the asks fell out of the
+  // vocabulary into node cards or generic matched lists.
+  "max", "min", "minus", "among", "half", "assigned",
+  "unassigned", "mode", "upper", "lower"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1756,7 +1763,9 @@ const HINGLISH_TOKENS = new Map([
   ["bilkul", "exactly"], ["dugne", "twice"], ["dugna", "twice"],
   ["kareeb", "closest"], ["qareeb", "closest"],
   ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
-  ["bina", "without"],
+  ["bina", "without"], ["aam", "common"],
+  ["hue", "verified"], ["hua", "verified"], ["hui", "verified"],
+  ["aadha", "half"], ["aadhe", "half"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
@@ -1933,8 +1942,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     /\bverified\b[^?]*\blast\s+(\d+)\s+days?\b/)
     || cleanQ.toLowerCase().match(/\blast\s+(\d+)\s+days?\b[^?]*\bverified\b/);
   const verifiedMonthMatch = cleanQ.toLowerCase().match(
-    /\bverified\b[^?]*\b(before|after|since|in)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b/);
-  const wantsVerifiedWindow = meaningful.includes("verified")
+    /\bverified\b[^?]*\b(before|after|since|in)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b/)
+    // Hinglish month-first form ("December 2026 mein kitne
+    // clients verify hue?"): month leads, verify/hue trails.
+    || (() => {
+      const m = cleanQ.toLowerCase().match(
+        /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b[^?]*\b(?:verify|verified|hue|hua|hui)\b/);
+      return m ? [m[0], "in", m[1], m[2]] : null;
+    })();
+  const wantsVerifiedWindow = meaningful.some((t) =>
+    ["verified", "verify"].includes(t))
     && (verifiedWindowMatch !== null || verifiedMonthMatch !== null);
   // Region-compare asks ("average users in BC vs Alberta",
   // "compare total devices in Canada and USA") want the two
@@ -2737,6 +2754,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         meaningful.some((t) => ["smallest", "fewest", "least", "lowest"].includes(t));
       const wantsRange = meaningful.some((t) => ["range", "spread"].includes(t))
         || wantsDifference;
+      // Half-quadrant asks ("top half by users but bottom half
+      // by devices") split each metric at its own median and
+      // intersect; before, an industry topic card answered.
+      const halfMatch = rawQ.match(
+        /\b(top|upper|bottom|lower)\s+half\s+(?:by|in)\s+(users?|devices?)\b[^?]*\b(top|upper|bottom|lower)\s+half\s+(?:by|in)\s+(users?|devices?)\b/);
+      const halfQuadrant = halfMatch && halfMatch[2][0] !== halfMatch[4][0]
+        ? { dir1: halfMatch[1] === "top" || halfMatch[1] === "upper" ? "top" : "bottom",
+            metric1: halfMatch[2].startsWith("device") ? "devices" : "users",
+            dir2: halfMatch[3] === "top" || halfMatch[3] === "upper" ? "top" : "bottom",
+            metric2: halfMatch[4].startsWith("device") ? "devices" : "users" }
+        : null;
       // Benchmark asks ("which clients have more users than the
       // average?", "how many clients are above average in
       // devices?", "clients below the median", Hinglish
@@ -2863,7 +2891,26 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           "smallest", "fewest", "least", "lowest"].includes(t)) &&
         !meaningful.some((t) => ["manager", "managers", "manages", "managed",
           "tech", "lead", "leads"].includes(t));
-      if (exactMatch && Number.isFinite(exactValue)) {
+      if (halfQuadrant) {
+        const medianOf = (metric) => {
+          const sorted = clientFootprintRanking.map((r) => r[metric])
+            .filter((v) => v !== null && v !== undefined)
+            .sort((a, b) => a - b);
+          const midAt = Math.floor(sorted.length / 2);
+          return sorted.length % 2
+            ? sorted[midAt] : (sorted[midAt - 1] + sorted[midAt]) / 2;
+        };
+        const med1 = medianOf(halfQuadrant.metric1);
+        const med2 = medianOf(halfQuadrant.metric2);
+        const inHalf = (value, dir, med) =>
+          dir === "top" ? value > med : value < med;
+        const rows = clientFootprintRanking
+          .filter((r) => r.users !== null && r.devices !== null)
+          .filter((r) => inHalf(r[halfQuadrant.metric1], halfQuadrant.dir1, med1)
+            && inHalf(r[halfQuadrant.metric2], halfQuadrant.dir2, med2))
+          .sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
+        parts.push(`Clients in the ${halfQuadrant.dir1} half by ${halfQuadrant.metric1} but ${halfQuadrant.dir2} half by ${halfQuadrant.metric2} (${rows.length} of ${clientCount}, median ${halfQuadrant.metric1} ${med1}, median ${halfQuadrant.metric2} ${med2}): ${rows.length ? rows.map((r) => `${r.label} ${r.users} users, ${r.devices} devices`).join("; ") : "none"}.`);
+      } else if (exactMatch && Number.isFinite(exactValue)) {
         const rows = clientFootprintRanking
           .filter((r) => r.count === exactValue)
           .sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
@@ -3346,7 +3393,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           : `No records are unverified: every record has a verified date (${oldestFirst.length} of ${oldestFirst.length}).`);
       }
     }
-    if (wantsVerification) {
+    // A verified-window ask ("December 2026 mein kitne clients
+    // verify hue?") carries the verify token but wants the
+    // window count above, not the re-verification queue too.
+    if (wantsVerification && !wantsVerifiedWindow) {
       if (stateWordNegated(meaningful,
         ["needing", "need", "needs", "verification"])) {
         const fresh = oldestFirst.filter((r) => r.status === "fresh");

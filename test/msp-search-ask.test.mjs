@@ -4944,3 +4944,57 @@ test('40) ask difference-threshold, exclusion total, top-N city share and person
   assert.match(ask('how many users do Lucia Fernandez clients have in total?').answer,
     /128/);
 });
+
+test('41) ask range max-minus-min, most-common city, Hinglish verified month, no-tech-lead and half-quadrant answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-range-mode-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived range: users 2 (CL-008/CL-010) to 187 (CL-007),
+  // spread 185. Before, max/min/minus fell out of the aggregate
+  // vocabulary into a decision-record card.
+  assert.match(ask('what is the range of users across clients, max minus min?').answer,
+    /Users range: 2 to 187 users \(spread 185\), smallest CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(2 each\), largest CL-007 · Ahmed Medical Clinic \(187\)/);
+  assert.match(ask('users ka range kitna hai, sabse zyada minus sabse kam?').answer,
+    /Users range: 2 to 187 users \(spread 185\)/);
+  assert.match(ask('range of devices, max minus min').answer,
+    /Devices range: 4 to 276 devices \(spread 272\)/);
+
+  // Most common city: Metro Vancouver, BC with 4 clients.
+  // Before, "among" / Hinglish "aam" fell out of the vocabulary.
+  assert.match(ask('which city is most common among clients?').answer,
+    /Most common location: Metro Vancouver, BC \(4 clients\)\./);
+  assert.match(ask('sabse aam sheher kaun sa hai clients mein?').answer,
+    /Most common location: Metro Vancouver, BC \(4 clients\)\./);
+
+  // Hinglish month-first verified ask: December 2026 = 0 of 10,
+  // November 2026 = 10 of 10. Before, a generic matched list.
+  assert.match(ask('December 2026 mein kitne clients verify hue?').answer,
+    /Verified in December 2026: 0 of 10 clients\./);
+  assert.match(ask('November 2026 mein kitne clients verify hue?').answer,
+    /Verified in November 2026: 10 of 10 clients/);
+
+  // Coverage: every client has a tech lead and a manager.
+  // Before, "assigned" fell out of the vocabulary.
+  assert.match(ask('how many clients have no tech lead assigned?').answer,
+    /Every client has a tech lead \(10 of 10\); no client is without a tech lead\./);
+  assert.match(ask('how many clients have no manager assigned?').answer,
+    /Every client has a manager \(10 of 10\); no client is without a manager\./);
+
+  // Half-quadrant: median users 39.5, median devices 60, the
+  // intersection is empty both ways. Before, a topic card.
+  assert.match(ask('which clients are in the top half by users but bottom half by devices?').answer,
+    /Clients in the top half by users but bottom half by devices \(0 of 10, median users 39\.5, median devices 60\): none\./);
+  assert.match(ask('which clients are in the bottom half by users but top half by devices?').answer,
+    /Clients in the bottom half by users but top half by devices \(0 of 10, median users 39\.5, median devices 60\): none\./);
+
+  // Guards: plain range, verification queue and most-users
+  // headline unchanged.
+  assert.match(ask('range of users').answer, /Users range: 2 to 187 users/);
+  assert.match(ask('which records need verification?').answer,
+    /Needs verification \(10, oldest first\)/);
+  assert.match(ask('which client has the most users?').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
+});
