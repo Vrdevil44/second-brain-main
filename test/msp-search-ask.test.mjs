@@ -3853,3 +3853,83 @@ test('24) ask two-person common clients, intersection percentage and users thres
       /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
   }
 });
+
+test('25) ask person footprint totals, overall person ranking and role difference with state answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-footprint-overall-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // QA-derived from graph.json footprint facts + edges: Lucia
+  // managed CL-001/003/005/006 = 128 users, 187 devices; Yuki
+  // tech-led CL-001/002/006/008 = 378 devices. Overall distinct
+  // clients tie at 4: Harpreet, Lucia, Yuki. Lucia-managed minus
+  // Yuki-tech-led = CL-003 + CL-005; all 10 stale, 0 fresh.
+  for (const c of [
+    { q: 'total users managed by Lucia',
+      has: ['Total users across those 4 clients: 128'] },
+    { q: "how many devices do Lucia's clients have in total?",
+      has: ['Total devices across those 4 clients: 187'] },
+    { q: 'total devices tech-led by Yuki',
+      has: ['Total devices across those 4 clients: 378'] },
+    { q: 'Lucia ke clients ke total users kitne hain?',
+      has: ['Total users across those 4 clients: 128'] }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    for (const label of c.has) assert.ok(r.answer.includes(label), `${c.q} missing ${label}`);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+  // Guard: plain person list carries no footprint total.
+  const plain = ask('which clients does Lucia manage?');
+  assert.match(plain.answer, /Lucia Fernandez manages 4 clients:/);
+  assert.ok(!plain.answer.includes('Total users'), 'plain list must not add totals');
+
+  // Overall ranking names the full 3-way tie; role-specific
+  // rankings keep their own headlines.
+  const overall = ask('which person works on the most clients overall?');
+  assert.equal(overall.ok, true);
+  assert.match(overall.answer,
+    /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe \(4 each, managed \+ tech-led combined\)\./);
+  assert.doesNotMatch(overall.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+  const mgr = ask('which manager has the most clients?');
+  assert.match(mgr.answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  const lead = ask('which tech lead has the most clients?');
+  assert.match(lead.answer, /Most clients: Yuki Tanabe \(4\)\./);
+
+  // Role difference, with and without a state qualifier.
+  for (const c of [
+    { q: 'clients managed by Lucia but not tech-led by Yuki',
+      ids: ['CL-003', 'CL-005'],
+      head: /Clients managed by Lucia Fernandez but not tech-led by Yuki Tanabe \(2\):/ },
+    { q: 'clients managed by Lucia but not tech-led by Yuki that are stale',
+      ids: ['CL-003', 'CL-005'],
+      head: /but not tech-led by Yuki Tanabe \(2\), 2 stale:/ },
+    { q: 'clients managed by Lucia but not tech-led by Yuki that are fresh',
+      ids: [],
+      head: /but not tech-led by Yuki Tanabe \(2\), none fresh: none\./ },
+    { q: 'common clients of Lucia and Yuki that are fresh',
+      ids: [],
+      head: /Common clients of Lucia Fernandez and Yuki Tanabe \(2\), none fresh: none\./ },
+    { q: 'common clients of Lucia and Yuki that are stale',
+      ids: ['CL-001', 'CL-006'],
+      head: /Common clients of Lucia Fernandez and Yuki Tanabe \(2\), 2 stale:/ },
+    { q: 'clients managed by Lucia and tech-led by Yuki that are fresh',
+      ids: [],
+      head: /Clients managed by Lucia Fernandez and tech-led by Yuki Tanabe \(2\), none fresh: none\./ }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    assert.deepEqual(r.personClients.clientIds, c.ids, c.q);
+    assert.match(r.answer, c.head, c.q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
+  }
+  // Guard: single-person negation stays the roster complement.
+  const neg = ask('clients not managed by Lucia');
+  assert.match(neg.answer, /Clients not managed by Lucia Fernandez \(6 of 10\)/);
+});

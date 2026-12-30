@@ -1629,7 +1629,11 @@ const AGGREGATE_VOCAB = new Set([
   // 100 users", "under 30 users"): without these the threshold ask
   // fell out of the vocabulary instead of filtering the ranking.
   "over", "above", "under", "below", "greater", "minimum",
-  "maximum", "exceeding", "exceed", "exceeds"
+  "maximum", "exceeding", "exceed", "exceeds",
+  // Overall person ranking ("which person works on the most
+  // clients overall?"): without these the ask fell out of the
+  // vocabulary into a stray node card.
+  "person", "people", "overall", "works", "work", "working"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1811,7 +1815,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "who has the most clients?" names no role: rank both role holders
   // (managers and tech leads) instead of trailing token matches. A
   // metric word (connections/facts/users...) keeps its own path.
-  const wantsWhoHasMostClients =
+  // "which person works on the most clients overall?" names no
+  // has/role either: rank distinct clients across both roles.
+  const wantsOverallPersonClients =
+    meaningful.some((t) => ["person", "people", "overall", "works", "work"].includes(t)) &&
+    meaningful.some((t) => ["most", "fewest", "least"].includes(t)) &&
+    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
+    !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+      "tech", "lead", "leads", "facts", "fact", "relations", "relation",
+      "connections", "connection", "connected", "users", "user",
+      "devices", "device", "biggest", "largest", "smallest",
+      "locations", "location", "cities", "city", "regions", "region",
+      "industries", "industry", "stacks", "stack", "archetypes",
+      "archetype", "standards", "standard", "compliance", "frameworks",
+      "framework", "percentage", "percent", "proportion"].includes(t));
+  const wantsWhoHasMostClients = wantsOverallPersonClients || (
     meaningful.includes("has") &&
     meaningful.some((t) => ["most", "fewest", "least"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
@@ -1824,7 +1842,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "locations", "location", "cities", "city", "regions", "region",
       "industries", "industry", "stacks", "stack", "archetypes",
       "archetype", "standards", "standard", "compliance", "frameworks",
-      "framework", "percentage", "percent", "proportion"].includes(t));
+      "framework", "percentage", "percent", "proportion"].includes(t)));
   // Top-N ranking ("top 3 managers by client count", "top 2 tech
   // leads") wants the first N of the ranking, ties at the cutoff
   // shown rather than silently picking one tied holder.
@@ -1994,11 +2012,37 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
       const edgeCount = wantsFewest ? managerRanking[managerRanking.length - 1].count : managerRanking[0].count;
       const leaders = managerRanking.filter((r) => r.count === edgeCount).map((r) => r.manager);
-      const headline = wantsFewest
+      let headline = wantsFewest
         ? `Fewest clients: ${leaders.join(" and ")} (${edgeCount} each).`
         : leaders.length > 1
           ? `Most clients: tie between ${leaders.join(" and ")} (${edgeCount} each).`
           : `Most clients: ${leaders[0]} (${edgeCount}).`;
+      if (wantsOverallPersonClients) {
+        // Distinct clients per person across MANAGED_BY + TECH_LEAD:
+        // a manager-only headline would drop a tied tech lead.
+        const byPerson = new Map();
+        for (const e of edges) {
+          if (!["MANAGED_BY", "TECH_LEAD"].includes(e?.type)) continue;
+          const holder = labelById.get(e.target) || String(e.target);
+          if (!byPerson.has(holder)) byPerson.set(holder, new Set());
+          byPerson.get(holder).add(e.source);
+        }
+        const overall = [...byPerson.entries()]
+          .map(([holder, set]) => ({ holder, count: set.size }))
+          .sort((a, b) => (b.count - a.count) || a.holder.localeCompare(b.holder));
+        const topCount = wantsFewest
+          ? overall[overall.length - 1].count : overall[0].count;
+        const topHolders = overall.filter((r) => r.count === topCount)
+          .map((r) => r.holder);
+        const names = topHolders.length > 2
+          ? `${topHolders.slice(0, -1).join(", ")} and ${topHolders[topHolders.length - 1]}`
+          : topHolders.join(" and ");
+        headline = wantsFewest
+          ? `Fewest clients overall: ${names} (${topCount} each, managed + tech-led combined).`
+          : topHolders.length > 1
+            ? `Most clients overall: tie between ${names} (${topCount} each, managed + tech-led combined).`
+            : `Most clients overall: ${names} (${topCount}, managed + tech-led combined).`;
+      }
       parts.push(`${headline} Clients per manager: ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
     } else {
       parts.push("No MANAGED_BY relations in the graph, so no managers are recorded.");
@@ -2031,7 +2075,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
       const wantsMost = meaningful.includes("most");
       let headline = "";
-      if (wantsMost || wantsFewest) {
+      if ((wantsMost || wantsFewest) && !wantsOverallPersonClients) {
         const edgeCount = wantsFewest
           ? techLeadRanking[techLeadRanking.length - 1].count
           : techLeadRanking[0].count;
@@ -3073,7 +3117,10 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // Lucia) want the roster complement, not this person's list.
   // Yield to the roster path below; a named excluded client ID
   // ("Lucia ke clients CL-001 ke alawa baaki dikhao") stays here.
-  if (personNegationRole(tokens)) return null;
+  // Two-person role difference ("clients managed by Lucia but not
+  // tech-led by Yuki") negates only the second role, so it stays
+  // here instead of yielding to the roster complement.
+  if (personNegationRole(tokens) && !(wantsManaged && wantsTechLead)) return null;
   if (has("remaining") && !explicitIds.length
     && /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ)) return null;
   const exclusion = hasExclusionIntent(tokens);
@@ -3105,7 +3152,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // a person-person difference ("how many more clients does Lucia
   // manage than Kevin?") wants the count gap. Before this only the
   // first person answered and the second name was silently dropped.
-  if (!exclusion && !explicitIds.length && !tokens.includes("or")) {
+  if ((!exclusion || personNegationRole(tokens)) && !explicitIds.length && !tokens.includes("or")) {
     const namedPeople = people
       .map((p) => {
         const parts = String(p.label || "").toLowerCase()
@@ -3136,6 +3183,25 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         targetNegated: false,
         negatedTargetIds: [],
         notInTargetIds: []
+      };
+      // A trailing state qualifier ("... that are stale/fresh")
+      // filters the two-person set; before it was silently dropped
+      // and the unfiltered list answered a fresh ask with stale
+      // clients.
+      const twoState = qualifierState(tokens);
+      const twoStateLabel = stateGroupLabel(twoState);
+      const applyTwoState = (subject, list) => {
+        if (!twoState) {
+          return { shown: list, text: list.length
+            ? `${subject} (${list.length}): ${list.map((c) => c.label).join("; ")}.`
+            : `${subject} (0): none.` };
+        }
+        const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+        const shown = list.filter((c) =>
+          clientInStateGroup(twoState, byId.get(c.id)));
+        return { shown, text: shown.length
+          ? `${subject} (${list.length}), ${shown.length} ${twoStateLabel}: ${shown.map((c) => c.label).join("; ")}.`
+          : `${subject} (${list.length}), none ${twoStateLabel}: none.` };
       };
       const wantsDifference = tokens.includes("than")
         && has("more", "fewer", "less");
@@ -3180,6 +3246,31 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         if (roles[0] !== roles[1]) {
           const manager = namedPeople[roles.indexOf("MANAGED_BY")].person;
           const lead = namedPeople[roles.indexOf("TECH_LEAD")].person;
+          // Role difference ("clients managed by Lucia but not
+          // tech-led by Yuki"): subtract the negated role's list
+          // from the kept role's list, never the roster complement.
+          const negatedRole = personNegationRole(tokens);
+          if (negatedRole) {
+            const kept = negatedRole === "managed"
+              ? { type: "TECH_LEAD", person: lead, phrase: `tech-led by ${lead.label}` }
+              : { type: "MANAGED_BY", person: manager, phrase: `managed by ${manager.label}` };
+            const dropped = negatedRole === "managed"
+              ? { type: "MANAGED_BY", person: manager, phrase: `managed by ${manager.label}` }
+              : { type: "TECH_LEAD", person: lead, phrase: `tech-led by ${lead.label}` };
+            const droppedIds = new Set(
+              clientsOf(dropped.type, dropped.person.id).map((c) => c.id));
+            const rest = clientsOf(kept.type, kept.person.id)
+              .filter((c) => !droppedIds.has(c.id));
+            const applied = applyTwoState(
+              `Clients ${kept.phrase} but not ${dropped.phrase}`, rest);
+            return {
+              ...base,
+              state: twoState,
+              clientIds: applied.shown
+                .map((c) => String(c.label).split(" ")[0]).sort(),
+              text: applied.text
+            };
+          }
           const leadIds = new Set(clientsOf("TECH_LEAD", lead.id).map((c) => c.id));
           const both = clientsOf("MANAGED_BY", manager.id)
             .filter((c) => leadIds.has(c.id));
@@ -3189,15 +3280,18 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           const rosterTotal = evaluatedRecords.length
             || nodes.filter((n) => typeof n?.id === "string"
               && n.id.startsWith("client-")).length;
+          const applied = applyTwoState(
+            `Clients managed by ${manager.label} and tech-led by ${lead.label}`,
+            both);
           const sharePrefix = wantsPercentageAsk(tokens) && rosterTotal
-            ? `${sharePercent(both.length, rosterTotal)} of clients (${both.length} of ${rosterTotal}) are managed by ${manager.label} and tech-led by ${lead.label}. `
+            ? `${sharePercent(applied.shown.length, rosterTotal)} of clients (${applied.shown.length} of ${rosterTotal}) are managed by ${manager.label} and tech-led by ${lead.label}. `
             : "";
           return {
             ...base,
-            clientIds: both.map((c) => String(c.label).split(" ")[0]).sort(),
-            text: sharePrefix + (both.length
-              ? `Clients managed by ${manager.label} and tech-led by ${lead.label} (${both.length}): ${both.map((c) => c.label).join("; ")}.`
-              : `Clients managed by ${manager.label} and tech-led by ${lead.label} (0): none.`)
+            state: twoState,
+            clientIds: applied.shown
+              .map((c) => String(c.label).split(" ")[0]).sort(),
+            text: sharePrefix + applied.text
           };
         }
       }
@@ -3227,15 +3321,17 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         const rosterTotal = evaluatedRecords.length
           || nodes.filter((n) => typeof n?.id === "string"
             && n.id.startsWith("client-")).length;
+        const applied = applyTwoState(
+          `Common clients of ${first.label} and ${second.label}`, common);
         const sharePrefix = wantsPercentageAsk(tokens) && rosterTotal
-          ? `${sharePercent(common.length, rosterTotal)} of clients (${common.length} of ${rosterTotal}) are common to ${first.label} and ${second.label}. `
+          ? `${sharePercent(applied.shown.length, rosterTotal)} of clients (${applied.shown.length} of ${rosterTotal}) are common to ${first.label} and ${second.label}. `
           : "";
         return {
           ...base,
-          clientIds: common.map((c) => String(c.label).split(" ")[0]).sort(),
-          text: sharePrefix + (common.length
-            ? `Common clients of ${first.label} and ${second.label} (${common.length}): ${common.map((c) => c.label).join("; ")}.`
-            : `Common clients of ${first.label} and ${second.label} (0): none.`)
+          state: twoState,
+          clientIds: applied.shown
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          text: sharePrefix + applied.text
         };
       }
     }
@@ -3488,18 +3584,52 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
     return clients.filter((c) => clientInStateGroup(state, byId.get(c.id)));
   };
+  // Person footprint totals ("total users managed by Lucia",
+  // "how many devices do Lucia's clients have in total?", Hinglish
+  // "Lucia ke clients ke total users kitne hain?") lead the list
+  // with the summed footprint; before only the client list answered
+  // and the number asked for never appeared.
+  const footprintMetrics = [
+    ...(has("users", "user") ? ["users"] : []),
+    ...(has("devices", "device") ? ["devices"] : [])
+  ];
+  const wantsFootprintTotal = footprintMetrics.length > 0
+    && (has("total", "kitne", "kul", "altogether", "combined", "sum")
+      || (tokens.includes("how") && tokens.includes("many")));
+  const footprintOf = (clientId) => {
+    const node = nodes.find((n) => n?.id === clientId);
+    for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+      const m = String(f?.text || f || "")
+        .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+      if (m) return {
+        users: Number(m[1].replace(/,/g, "")),
+        devices: Number(m[2].replace(/,/g, ""))
+      };
+    }
+    return { users: 0, devices: 0 };
+  };
+  const footprintSuffix = (shown) => {
+    if (!wantsFootprintTotal) return "";
+    return footprintMetrics.map((metric) => {
+      const sum = shown.reduce((acc, c) => acc + footprintOf(c.id)[metric], 0);
+      const breakdown = shown.length
+        ? ` (${shown.map((c) => `${c.label} ${footprintOf(c.id)[metric]}`).join("; ")})`
+        : "";
+      return ` Total ${metric} across those ${shown.length} client${shown.length === 1 ? "" : "s"}: ${sum}${breakdown}.`;
+    }).join("");
+  };
   const describe = (clients, verb, before) => {
     const besidesPart = besidesFor(before);
     const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${targetPhrase ? ` ${targetPhrase}` : ""}${besidesPart}`;
-    if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.`;
+    if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}`;
     const filtered = inState(clients);
     // Percentage ask scoped to this person: report the share of
     // their list in that state, not just the filtered list.
     const sharePart = wantsPercentageAsk(tokens)
       ? ` (${sharePercent(filtered.length, clients.length)} of ${clients.length})`
       : "";
-    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.`;
-    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.`;
+    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}`;
+    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}`;
   };
   const parts = [];
   if (unknownIds.length) {
