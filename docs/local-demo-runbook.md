@@ -63,6 +63,8 @@ curl.exe -s -o NUL -w "knowledge-base.json -> HTTP %{http_code}`n" "http://127.0
 ```powershell
 npm.cmd test          # Full synthetic-safe core suite (~7s, 0 failures)
 npm.cmd run test:msp  # Synthetic MSP portal payload smoke (2/2)
+npm.cmd run backup        # Export timestamped snapshot + .sha256 to gitignored backups/ (keeps newest 5)
+npm.cmd run restore-drill # Import latest backup into fresh temp state and verify summary/meta reconciliation
 ```
 
 ---

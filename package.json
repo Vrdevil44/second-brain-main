@@ -11,6 +11,8 @@
     "dev:backend": "node backend/server.mjs",
     "dev:all": "node scripts/dev-all.mjs",
     "dev:reset": "node scripts/dev-all.mjs --reset",
+    "backup": "node scripts/msp-backup.mjs",
+    "restore-drill": "node scripts/msp-backup.mjs --restore-drill",
     "test": "node scripts/run-tests.mjs",
     "test:legacy": "node scripts/run-tests.mjs --legacy",
     "test:msp": "node --test test/msp-demo-portal.test.mjs"
