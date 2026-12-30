@@ -1592,7 +1592,8 @@ const AGGREGATE_VOCAB = new Set([
   "open", "questions", "question", "needs", "need", "attention", "oldest",
   "newest", "overdue", "urgent", "priority", "pending", "unanswered",
   "verified", "unverified", "recent", "recently", "waiting", "flagged",
-  "action", "actions", "next", "first"
+  "action", "actions", "next", "first", "manages", "managed", "manager",
+  "managers", "most", "fewest", "least", "busiest", "per", "each"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1629,7 +1630,40 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsQuestions = meaningful.includes("questions") || meaningful.includes("question");
   const wantsOldest = meaningful.includes("oldest");
   const wantsNewest = meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently");
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest;
+  // Manager-ranking asks ("who manages the most clients?", "clients per
+  // manager") rank people by MANAGED_BY edges. Token search cannot answer
+  // these: it matched stray fact words and named two random clients.
+  const wantsManagerRanking =
+    meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
+    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts"].includes(t));
+  let managerRanking = null;
+  if (wantsManagerRanking) {
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const byManager = new Map();
+    for (const e of edges) {
+      if (e?.type !== "MANAGED_BY") continue;
+      const manager = labelById.get(e.target) || String(e.target);
+      if (!byManager.has(manager)) byManager.set(manager, []);
+      byManager.get(manager).push(labelById.get(e.source) || String(e.source));
+    }
+    managerRanking = [...byManager.entries()]
+      .map(([manager, clients]) => ({ manager, count: clients.length, clients: clients.sort() }))
+      .sort((a, b) => (b.count - a.count) || a.manager.localeCompare(b.manager));
+    if (managerRanking.length) {
+      const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
+      const edgeCount = wantsFewest ? managerRanking[managerRanking.length - 1].count : managerRanking[0].count;
+      const leaders = managerRanking.filter((r) => r.count === edgeCount).map((r) => r.manager);
+      const headline = wantsFewest
+        ? `Fewest clients: ${leaders.join(" and ")} (${edgeCount} each).`
+        : leaders.length > 1
+          ? `Most clients: tie between ${leaders.join(" and ")} (${edgeCount} each).`
+          : `Most clients: ${leaders[0]} (${edgeCount}).`;
+      parts.push(`${headline} Clients per manager: ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+    } else {
+      parts.push("No MANAGED_BY relations in the graph, so no manager ranking exists.");
+    }
+  }
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1666,7 +1700,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     nodeCount: nodes.length,
     factCount,
     relationCount: edges.length,
-    domains: Object.fromEntries(domainCounts)
+    domains: Object.fromEntries(domainCounts),
+    managerRanking
   };
 }
 

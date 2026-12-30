@@ -209,6 +209,17 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(oldest.answer, /Oldest record: CL-001 .*35d since 2026-11-24/);
   assert.doesNotMatch(oldest.answer, /Decision Record/);
 
+  // Manager-ranking asks rank MANAGED_BY edges, tie stated honestly,
+  // instead of stray token matches naming random clients.
+  const most = ask('who manages the most clients?');
+  assert.equal(most.aggregate.exclusive, true);
+  assert.match(most.answer, /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.deepEqual(most.aggregate.managerRanking.map((r) => [r.manager, r.count]),
+    [['Harpreet Gill', 4], ['Lucia Fernandez', 4], ['Kevin Nakamura', 1], ['Tom Becker', 1]]);
+  assert.doesNotMatch(most.answer, /Matched \d+ synthetic MSP record/);
+  assert.match(ask('how many clients per manager?').answer, /Clients per manager: Harpreet Gill 4/);
+  assert.match(ask('who manages the fewest clients?').answer, /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
