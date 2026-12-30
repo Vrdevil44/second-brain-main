@@ -715,7 +715,8 @@ export function applyConversationalUpdate({
 
 const CHANGELOG_SAFE_FIELDS = [
   "at", "source", "action", "clientId", "label", "domain", "questionId",
-  "answer", "patchedFields", "before", "after", "schemaVersion", "recordCount", "importedChecksum"
+  "answer", "patchedFields", "before", "after", "schemaVersion", "recordCount", "importedChecksum",
+  "dumpId", "title", "linkedClients", "syncedAt"
 ];
 
 function sanitizeChangelogEntry(raw) {
@@ -7892,5 +7893,260 @@ export function createSyntheticRecord({
     record: detail,
     summary,
     logEntry
+  };
+}
+
+const MAX_DUMP_TEXT_LEN = 4000;
+const MAX_DUMP_TITLE_LEN = 120;
+
+export function readSyntheticDumps({ dumpsFile, limit = 25 } = {}) {
+  let cap = 25;
+  if (limit !== undefined && limit !== null && limit !== "") {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > 100) {
+      return { ok: false, status: 400, error: "limit must be an integer between 1 and 100" };
+    }
+    cap = n;
+  }
+  if (!dumpsFile || !fs.existsSync(dumpsFile)) {
+    return { ok: true, status: 200, source: "synthetic-msp-copy", total: 0, count: 0, limit: cap, dumps: [] };
+  }
+  const raw = fs.readFileSync(dumpsFile, "utf8");
+  const all = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === "object") {
+        all.push({
+          dumpId: obj.dumpId,
+          at: obj.at,
+          source: "synthetic-msp-copy",
+          title: obj.title || null,
+          text: obj.text,
+          clientId: obj.clientId || null,
+          linkedClients: Array.isArray(obj.linkedClients) ? obj.linkedClients : []
+        });
+      }
+    } catch {}
+  }
+  const newestFirst = all.reverse();
+  const dumps = newestFirst.slice(0, cap);
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    total: newestFirst.length,
+    count: dumps.length,
+    limit: cap,
+    dumps
+  };
+}
+
+export function submitSyntheticDump({
+  graph,
+  stateFile,
+  changelogFile,
+  dumpsFile,
+  body,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, status: 400, error: "dump body must be a JSON object" };
+  }
+  const allowedKeys = new Set(["text", "title", "clientId", "windowDays", "asOf"]);
+  const unknown = Object.keys(body).filter((k) => !allowedKeys.has(k));
+  if (unknown.length > 0) {
+    return { ok: false, status: 400, error: "unknown_field", fields: unknown };
+  }
+  if (typeof body.text !== "string" || !body.text.trim()) {
+    return { ok: false, status: 400, error: "text must be a non-empty string" };
+  }
+  const cleanText = body.text.trim();
+  if (cleanText.length > MAX_DUMP_TEXT_LEN) {
+    return { ok: false, status: 413, error: `text exceeds ${MAX_DUMP_TEXT_LEN} character limit`, maxLength: MAX_DUMP_TEXT_LEN };
+  }
+  const textPriv = scanPrivacy(cleanText);
+  if (!textPriv.clean) {
+    return { ok: false, status: 422, error: "privacy_refused", field: "text", patterns: textPriv.patterns };
+  }
+
+  let cleanTitle = null;
+  if (body.title !== undefined && body.title !== null && body.title !== "") {
+    if (typeof body.title !== "string") return { ok: false, status: 400, error: "title must be a string" };
+    cleanTitle = body.title.trim();
+    if (cleanTitle.length > MAX_DUMP_TITLE_LEN) {
+      return { ok: false, status: 400, error: `title exceeds ${MAX_DUMP_TITLE_LEN} characters` };
+    }
+    const titlePriv = scanPrivacy(cleanTitle);
+    if (!titlePriv.clean) {
+      return { ok: false, status: 422, error: "privacy_refused", field: "title", patterns: titlePriv.patterns };
+    }
+  }
+
+  const state = loadSyntheticState({ graph, stateFile });
+  let targetRec = null;
+  if (body.clientId !== undefined && body.clientId !== null && body.clientId !== "") {
+    if (typeof body.clientId !== "string") return { ok: false, status: 400, error: "clientId must be a string" };
+    const cid = body.clientId.trim();
+    targetRec = state.records.find((r) => r.clientId.toLowerCase() === cid.toLowerCase());
+    if (!targetRec) return { ok: false, status: 404, error: `synthetic record not found: ${cid}` };
+  }
+
+  // Deterministically detect any synthetic client mentioned in the dump text
+  const textLower = cleanText.toLowerCase();
+  const linkedSet = new Set();
+  if (targetRec) linkedSet.add(targetRec.clientId);
+  for (const r of state.records) {
+    const shortCode = r.clientId.replace(/^client-/, "");
+    const labelCore = String(r.label || "").replace(/^CL-\d+\s*·\s*/i, "").trim().toLowerCase();
+    if (
+      textLower.includes(r.clientId.toLowerCase()) ||
+      textLower.includes(shortCode.toLowerCase()) ||
+      (labelCore.length >= 4 && textLower.includes(labelCore))
+    ) {
+      linkedSet.add(r.clientId);
+    }
+  }
+  const linkedClients = Array.from(linkedSet).sort();
+
+  const at = new Date().toISOString();
+  const dumpId = `DUMP-${createHash("sha256").update(`${at}|${cleanText}`).digest("hex").slice(0, 10)}`;
+
+  if (targetRec) {
+    targetRec.notes = cleanText.slice(0, MAX_PATCH_NOTES_LEN);
+    targetRec.hasOperationalNote = true;
+    targetRec.factCount = (targetRec.factCount || 0) + 1;
+    if (!Array.isArray(targetRec.updates)) targetRec.updates = [];
+    targetRec.updates.push({ at, asOf: d, action: "dump", dumpId });
+    if (stateFile) writeJsonAtomic(stateFile, state);
+  }
+
+  const dumpRecord = {
+    dumpId,
+    at,
+    source: "synthetic-msp-copy",
+    title: cleanTitle,
+    text: cleanText,
+    clientId: targetRec ? targetRec.clientId : null,
+    linkedClients
+  };
+
+  if (dumpsFile) {
+    fs.mkdirSync(path.dirname(dumpsFile), { recursive: true });
+    fs.appendFileSync(dumpsFile, JSON.stringify(dumpRecord) + "\n", "utf8");
+  }
+
+  const logEntry = {
+    at,
+    source: "synthetic-msp-copy",
+    action: "dump",
+    dumpId,
+    ...(cleanTitle ? { title: cleanTitle } : {}),
+    ...(targetRec ? { clientId: targetRec.clientId } : {}),
+    linkedClients
+  };
+
+  if (changelogFile) {
+    fs.mkdirSync(path.dirname(changelogFile), { recursive: true });
+    fs.appendFileSync(changelogFile, JSON.stringify(logEntry) + "\n", "utf8");
+  }
+
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
+  return {
+    ok: true,
+    status: 201,
+    source: "synthetic-msp-copy",
+    dumpId,
+    dump: dumpRecord,
+    linkedClients,
+    summary,
+    logEntry
+  };
+}
+
+export function runSyntheticSync({
+  graph,
+  stateFile,
+  changelogFile,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  const syncedAt = new Date().toISOString();
+  const questions = generateMissingInfoQuestions({ graph, stateFile, windowDays: w, asOf: d, limit: 1 });
+  const logEntry = {
+    at: syncedAt,
+    source: "synthetic-msp-copy",
+    action: "sync",
+    syncedAt
+  };
+  if (changelogFile) {
+    fs.mkdirSync(path.dirname(changelogFile), { recursive: true });
+    fs.appendFileSync(changelogFile, JSON.stringify(logEntry) + "\n", "utf8");
+  }
+
+  const counts = computeSyntheticCounts({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
+  const summary = { source: "synthetic-msp-copy", windowDays: w, asOf: d, ...counts };
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    windowDays: w,
+    asOf: d,
+    syncedAt,
+    counts,
+    summary,
+    openQuestionsCount: questions.total,
+    nextQuestion: questions.questions[0] || null,
+    logEntry
+  };
+}
+
+export function getSyntheticUpdates({
+  graph,
+  stateFile,
+  changelogFile,
+  dumpsFile = null,
+  limit = 20,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  const changelog = readChangelog({ changelogFile, limit });
+  if (!changelog.ok) return changelog;
+
+  const counts = computeSyntheticCounts({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
+  const summary = { source: "synthetic-msp-copy", windowDays: w, asOf: d, ...counts };
+  const questions = generateMissingInfoQuestions({ graph, stateFile, windowDays: w, asOf: d, limit: Math.min(changelog.limit, 20) });
+  const dumps = readSyntheticDumps({ dumpsFile, limit: Math.min(changelog.limit, 20) });
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    windowDays: w,
+    asOf: d,
+    triage: counts,
+    counts,
+    summary,
+    recentChangesTotal: changelog.total,
+    recentChangesCount: changelog.count,
+    recentChanges: changelog.entries,
+    openQuestions: questions.questions,
+    recentDumps: dumps.ok ? dumps.dumps : []
   };
 }

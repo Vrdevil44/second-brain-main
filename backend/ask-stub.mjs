@@ -1,4 +1,9 @@
-// Local synthetic-mode fallback for ask bundle (replaces hardcoded /root/brain/local-max/ask/v1/ask.mjs).
+// Local synthetic-mode ask engine for /api/portal-ask and /api/ask.
+// Deterministic, citation-backed, zero LLM, strictly synthetic MSP working-copy data only.
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 export const ASK_TYPES = ["person", "project", "topic", "place", "pattern", "library", "system"];
 
@@ -16,21 +21,88 @@ export function scanPrivacy(text = "") {
 }
 
 export function boxConfig() {
-  return { mode: "synthetic-local", askEnabled: false };
+  return { mode: "synthetic-local", askEnabled: true };
 }
 
 export function indexInfo() {
-  return null;
+  return { mode: "synthetic-local", source: "synthetic-msp-copy" };
 }
 
 export function buildAskLogPayload(meta = {}) {
   return { at: new Date().toISOString(), mode: "synthetic-local", ...meta };
 }
 
-export async function handleAsk() {
-  return { ok: false, status: 503, error: "ask_not_configured_in_synthetic_mode", contract_version: 1 };
+function defaultGraphPath() {
+  const dir = process.env.BRAIN_SYNTHETIC_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../portal");
+  return path.join(dir, "graph.json");
 }
 
-export async function handleAskHttp() {
-  return { status: 503, body: { error: "ask_not_configured_in_synthetic_mode", contract_version: 1 } };
+function defaultStateFile() {
+  return process.env.BRAIN_SYNTHETIC_STATE_FILE || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
+}
+
+export async function handleAsk(params = {}) {
+  const started = Date.now();
+  const request_id = "ask-" + randomBytes(6).toString("hex");
+  const question = typeof params.question === "string" ? params.question.trim() : "";
+  if (!question) {
+    return { ok: false, status: 400, refusal_reason: "question_required", request_id, contract_version: 1 };
+  }
+  const priv = scanPrivacy(question);
+  if (!priv.clean) {
+    return { ok: false, status: 422, refusal_reason: "privacy_refused", patterns: priv.patterns, request_id, contract_version: 1 };
+  }
+
+  let graph = null;
+  try {
+    graph = JSON.parse(fs.readFileSync(defaultGraphPath(), "utf8"));
+  } catch {
+    return { ok: false, status: 503, refusal_reason: "synthetic_graph_unavailable", request_id, contract_version: 1 };
+  }
+
+  const { askSyntheticRecords } = await import("./msp-self-healing.mjs");
+  const res = askSyntheticRecords({
+    graph,
+    stateFile: defaultStateFile(),
+    q: question,
+    limit: 5
+  });
+  if (!res.ok) {
+    return { ok: false, status: res.status || 400, refusal_reason: res.error || "bad_request", request_id, contract_version: 1 };
+  }
+
+  const matches = Array.isArray(res.matches) ? res.matches : [];
+  const citations = matches.map((m) => ({
+    fid: m.clientId,
+    confidence: 1,
+    snippet: `${m.label || m.clientId} [${m.state}${m.lastVerified ? `, verified ${m.lastVerified}` : ""}]`
+  }));
+  const hits = matches.map((m) => ({
+    fid: m.clientId,
+    score: typeof m.score === "number" ? m.score : 1,
+    confidence: 1
+  }));
+
+  return {
+    ok: true,
+    status: 200,
+    request_id,
+    contract_version: 1,
+    thinker: "self_state",
+    intent: "synthetic_msp_lookup",
+    answer: res.answer,
+    citations,
+    retrieval_debug: { hits, history_turns: 0 },
+    timings: { total_ms: Date.now() - started }
+  };
+}
+
+export async function handleAskHttp({ rawBody = "" } = {}) {
+  let data = null;
+  try { data = JSON.parse(String(rawBody || "{}")); } catch {}
+  if (!data || typeof data !== "object") {
+    return { status: 400, body: { ok: false, error: "invalid_json", contract_version: 1 } };
+  }
+  const r = await handleAsk({ question: data.question || data.q || "" });
+  return { status: r.status || 200, body: r };
 }

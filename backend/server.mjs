@@ -26,13 +26,14 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
-import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord } from "./msp-self-healing.mjs";
+import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
 
 const mspWriteLimiter = createWriteRateLimiter();
 
 const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
 const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
 const SYNTHETIC_CHANGELOG_FILE = process.env.BRAIN_SYNTHETIC_CHANGELOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-changelog.jsonl");
+const SYNTHETIC_DUMPS_FILE = process.env.BRAIN_SYNTHETIC_DUMPS_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-dumps.jsonl");
 const APP_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8")).version || null; } catch (e) { return null; }
 })();
@@ -1287,7 +1288,7 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path.startsWith("/api/msp/records/")
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path === "/api/msp/export" || path === "/api/msp/import" || path === "/api/msp/meta" || path === "/api/msp/search" || path === "/api/msp/ask" || path === "/api/msp/dump" || path === "/api/msp/dumps" || path === "/api/msp/sync" || path === "/api/msp/updates" || path.startsWith("/api/msp/records/")
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
@@ -1765,6 +1766,115 @@ const server = http.createServer((req, res) => {
       res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET, PATCH" }, corsH));
       return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" }));
     }
+  } else if (path === "/api/msp/dump") {
+    if (req.method !== "POST") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "POST" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
+    const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+    if (!authCheck.ok) {
+      res.writeHead(401, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 401, error: authCheck.error }));
+    }
+    const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+    if (!rl.ok) {
+      res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+    }
+    const MAX_BODY_BYTES = 16384;
+    const chunks = []; let size = 0; let tooLarge = false;
+    req.on("data", (c) => {
+      if (tooLarge) return;
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        tooLarge = true;
+        res.writeHead(413, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        res.end(JSON.stringify({ ok: false, status: 413, error: "payload_too_large", maxBytes: MAX_BODY_BYTES }));
+        req.resume();
+      } else {
+        chunks.push(c);
+      }
+    });
+    req.on("end", () => {
+      if (tooLarge) return;
+      let data = null;
+      try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) {}
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        res.writeHead(400, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 400, error: "invalid JSON body" }));
+      }
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) {
+          res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+          return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+        }
+        const out = submitSyntheticDump({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          changelogFile: SYNTHETIC_CHANGELOG_FILE,
+          dumpsFile: SYNTHETIC_DUMPS_FILE,
+          body: data,
+          windowDays: data.windowDays !== undefined ? data.windowDays : DEFAULT_WINDOW_DAYS,
+          asOf: data.asOf || undefined
+        });
+        res.writeHead(out.status || 201, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        res.end(JSON.stringify(out));
+      });
+    });
+  } else if (path === "/api/msp/dumps") {
+    if (req.method !== "GET") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
+    const sp = new URL(req.url, "http://x").searchParams;
+    const out = readSyntheticDumps({
+      dumpsFile: SYNTHETIC_DUMPS_FILE,
+      limit: sp.has("limit") ? sp.get("limit") : undefined
+    });
+    res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+    res.end(JSON.stringify(out));
+  } else if (path === "/api/msp/sync") {
+    if (req.method !== "POST") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "POST" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
+    const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
+    if (!authCheck.ok) {
+      res.writeHead(401, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 401, error: authCheck.error }));
+    }
+    const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+    if (!rl.ok) {
+      res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+    }
+    showMaster("portal/graph.json").then((buf) => {
+      if (!buf) {
+        res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+      }
+      const sp = new URL(req.url, "http://x").searchParams;
+      const out = runSyntheticSync({
+        graph: JSON.parse(buf.toString("utf8")),
+        stateFile: SYNTHETIC_STATE_FILE,
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
+        asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+      });
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    });
+  } else if (path === "/api/msp/updates") {
+    if (req.method !== "GET") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
+    showMaster("portal/graph.json").then((buf) => {
+      if (!buf) {
+        res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+      }
+      const sp = new URL(req.url, "http://x").searchParams;
+      const out = getSyntheticUpdates({
+        graph: JSON.parse(buf.toString("utf8")),
+        stateFile: SYNTHETIC_STATE_FILE,
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        dumpsFile: SYNTHETIC_DUMPS_FILE,
+        limit: sp.has("limit") ? sp.get("limit") : undefined,
+        windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
+        asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+      });
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    });
   } else if (path === "/api/msp/changelog") {
     if (req.method !== "GET") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
     showMaster("portal/graph.json").then((buf) => {
