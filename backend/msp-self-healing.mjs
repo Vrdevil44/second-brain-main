@@ -9,6 +9,9 @@ import path from "node:path";
 import { scanPrivacy } from "./ask-stub.mjs";
 
 export const DEFAULT_WINDOW_DAYS = 30;
+export const MAX_ANSWER_LEN = 2000;
+export const DEFAULT_CHANGELOG_LIMIT = 50;
+export const MAX_CHANGELOG_LIMIT = 200;
 const DAY_MS = 86400 * 1000;
 
 function todayUtcDate(now = new Date()) {
@@ -163,10 +166,20 @@ export function applyConversationalUpdate({
   windowDays = DEFAULT_WINDOW_DAYS,
   asOf = todayUtcDate()
 }) {
-  const cid = String(clientId || "").trim();
-  const ans = String(answer || "").trim();
-  if (!cid) return { ok: false, status: 400, error: "clientId is required" };
-  if (!ans || ans.length > 2000) return { ok: false, status: 400, error: "answer must be 1..2000 characters" };
+  if (typeof clientId !== "string" || !clientId.trim()) {
+    return { ok: false, status: 400, error: "clientId is required" };
+  }
+  if (typeof answer !== "string") {
+    return { ok: false, status: 400, error: "answer must be a non-empty string" };
+  }
+  const cid = clientId.trim();
+  const ans = answer.trim();
+  if (!ans) {
+    return { ok: false, status: 400, error: "answer must not be empty or whitespace" };
+  }
+  if (ans.length > MAX_ANSWER_LEN) {
+    return { ok: false, status: 413, error: `answer exceeds ${MAX_ANSWER_LEN} character limit`, maxLength: MAX_ANSWER_LEN, actualLength: ans.length };
+  }
 
   const priv = scanPrivacy(ans);
   if (!priv.clean) {
@@ -223,5 +236,30 @@ export function applyConversationalUpdate({
     after,
     remainingQuestions: remaining.questionCount,
     logEntry
+  };
+}
+
+export function readChangelog({ changelogFile, limit = DEFAULT_CHANGELOG_LIMIT } = {}) {
+  const cap = Math.min(MAX_CHANGELOG_LIMIT, Math.max(1, Number(limit) || DEFAULT_CHANGELOG_LIMIT));
+  if (!changelogFile || !fs.existsSync(changelogFile)) {
+    return { source: "synthetic-msp-copy", total: 0, count: 0, limit: cap, entries: [] };
+  }
+  const raw = fs.readFileSync(changelogFile, "utf8").trim();
+  if (!raw) {
+    return { source: "synthetic-msp-copy", total: 0, count: 0, limit: cap, entries: [] };
+  }
+  const parsed = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try { parsed.push(JSON.parse(line)); } catch (e) { /* ignore corrupt line */ }
+  }
+  const newestFirst = parsed.reverse();
+  const entries = newestFirst.slice(0, cap);
+  return {
+    source: "synthetic-msp-copy",
+    total: newestFirst.length,
+    count: entries.length,
+    limit: cap,
+    entries
   };
 }
