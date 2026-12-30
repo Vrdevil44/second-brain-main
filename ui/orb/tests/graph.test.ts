@@ -12,7 +12,7 @@ describe('graph adapter shape', () => {
     const g = await new MockGraphSource(make()).loadGraph();
     expect(g.nodes).toHaveLength(19);
     for (const n of g.nodes) {
-      expect(Object.keys(n).sort()).toEqual(['ageDays', 'flagged', 'id', 'label', 'question', 'region', 'state']);
+      expect(Object.keys(n).sort()).toEqual(['ageDays', 'flagged', 'id', 'label', 'missingInfo', 'question', 'region', 'state']);
       expect(['fresh', 'stale', 'missing']).toContain(n.state);
       expect(Number.isInteger(n.ageDays)).toBe(true);
     }

@@ -6,7 +6,7 @@ import { LiveSource } from '../src/data/LiveSource';
 import { toGraph } from '../src/data/graph';
 import { BRAIN_AXES, cortexAt, fissure } from '../src/scene/cortex';
 import { startRecovery } from '../src/ui/actions';
-import { createTextFilters } from '../src/ui/filter';
+import { createTextFilters, visibleIds } from '../src/ui/filter';
 import { createQueue } from '../src/ui/queue';
 import { createShell, type ShellHandlers } from '../src/ui/shell';
 import { createStrip } from '../src/ui/strip';
@@ -195,5 +195,17 @@ describe('quiet stale list', () => {
   });
   it('the page opens it only from the Stale or Missing chip', () => {
     expect(read('src/main.ts')).toMatch(/c === 'stale' \|\| c === 'missing'\)[^]*queue\.toggle\(\)/);
+  });
+});
+
+describe('Missing chip matches the Missing count', () => {
+  it('a stale record that also has missing information is in the Missing list, and the list size equals the summary count', async () => {
+    const srv = fakeServer(), src = new HybridSource(new LiveSource(BASE, srv.fetch, 500)), st = await src.loadState();
+    const g = toGraph(st), payload = (await (await srv.fetch(`${BASE}/api/msp/summary`)).json()) as { missingInfo: number };
+    const ids = visibleIds(g, null, new Set(['missing'] as const));
+    expect(ids!.size).toBe(payload.missingInfo); expect(payload.missingInfo).toBeGreaterThan(0);
+    expect(g.nodes.some((n) => n.state === 'stale' && n.missingInfo)).toBe(true); // overlaps with stale, as the backend reports
+    const items = queueFromGraph(g).filter((i) => ids!.has(i.factId));
+    expect(items.length).toBeGreaterThan(0);
   });
 });

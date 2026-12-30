@@ -8,7 +8,7 @@ import type { BrainState } from './types';
  * Only the synthetic mock below is wired in. No network call exists in this file.
  */
 export type NodeState = 'fresh' | 'stale' | 'missing';
-export interface GraphNode { id: number; label: string; region: string; state: NodeState; flagged: boolean; ageDays: number; question: string | null }
+export interface GraphNode { id: number; label: string; region: string; state: NodeState; flagged: boolean; missingInfo: boolean; ageDays: number; question: string | null }
 export interface GraphPayload { nodes: GraphNode[] }
 export interface GraphSource { loadGraph(): Promise<GraphPayload> }
 
@@ -16,7 +16,7 @@ export function toGraph(st: BrainState): GraphPayload {
   const nodes = st.facts.map((f): GraphNode => ({
     id: f.id, label: f.key, region: f.region,
     state: f.state === 'fresh' ? 'fresh' : f.state === 'missing' ? 'missing' : 'stale',
-    flagged: f.state === 'alarm',
+    flagged: f.state === 'alarm', missingInfo: f.state === 'missing' || f.missingInfo === true,
     ageDays: f.daysSinceVerified,
     question: st.asks.find((a) => a.factId === f.id)?.question ?? null,
   }));

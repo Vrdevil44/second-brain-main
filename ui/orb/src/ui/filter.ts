@@ -6,6 +6,8 @@ export const CHIPS: Chip[] = ['fresh', 'stale', 'missing', 'alarm'];
 
 /** Which count a node belongs to. Same rule as the strip: flagged nodes are counted apart from plain stale ones. */
 export const chipOf = (n: GraphNode): Chip => (n.flagged ? 'alarm' : n.state);
+/** Does a node belong to a chip? Missing is the backend's missing-information flag, which can overlap with stale, so the chip and its count agree with the summary. */
+export const inChip = (n: GraphNode, c: Chip): boolean => (c === 'missing' ? n.missingInfo : chipOf(n) === c);
 
 /** Words in the query must all appear in the record's name or question. Empty query matches nothing special (returns null = no text filter). */
 export function localMatch(g: GraphPayload, query: string): Set<number> | null {
@@ -35,7 +37,7 @@ export function visibleIds(g: GraphPayload, text: Set<number> | null, chips: Rea
   const out = new Set<number>();
   for (const n of g.nodes) {
     if (text && !text.has(n.id)) continue;
-    if (chips.size > 0 && !chips.has(chipOf(n))) continue;
+    if (chips.size > 0 && ![...chips].some((c) => inChip(n, c))) continue;
     out.add(n.id);
   }
   return out;

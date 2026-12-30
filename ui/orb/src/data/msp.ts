@@ -88,7 +88,7 @@ export function mspToState(g: MspGraph, questions: MspQuestion[]): { state: Brai
     ids.set(i, n.id);
     return {
       id: i, nodeId: n.id, region: REGIONS[i % REGIONS.length]!.name, kind: 'client', key: n.label, value: n.lastVerified ?? '',
-      source: g.summary.source, daysSinceVerified: n.ageDays ?? OLD, state: factState(n.state),
+      source: g.summary.source, daysSinceVerified: n.ageDays ?? OLD, state: factState(n.state), ...(n.hasMissingInfo ? { missingInfo: true } : {}),
     };
   });
   const byClient = new Map(questions.map((q) => [q.clientId, q] as const));

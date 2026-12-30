@@ -13,6 +13,7 @@ export interface Fact {
   source: string;
   daysSinceVerified: number;
   state: FactState;      // computed by the source, never stored
+  missingInfo?: boolean; // the backend's missing-information flag (can be set on a stale record)
 }
 
 export interface Answered { before: Fact; after: Fact }
