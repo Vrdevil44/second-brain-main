@@ -2346,6 +2346,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     (aggregateStateParts.length === 1 ||
       (aggregateStateParts.length === 2 && combinedStates)) &&
     (meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) ||
+      // Bare reverse form without a clients token ("aakhri
+      // manager stale mein kaun hai?", "last manager in
+      // stale?"): last directly before the group noun, or an
+      // ordinal before last, is unambiguous like the ordinal
+      // form; before, those answered the generic matched list.
+      reverseOrdinal(stateGroupKinds[0].words) !== null ||
       meaningful.some((t) => ["second", "third", "fourth", "fifth",
         "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
         "twelfth", "thirteenth", "fourteenth", "fifteenth",
@@ -2355,7 +2361,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t))) &&
     meaningful.some((t) => ["most", "fewest", "least", "each", "per",
       "many", "highest", "lowest", "percentage", "percent",
-      "proportion", "by", "grouped", "top", "share",
+      "proportion", "by", "grouped", "top", "bottom", "last",
+      "share",
       "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
       "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
       "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first", "thirty-second", "thirty-third", "thirty-fourth", "thirty-fifth", "thirty-sixth", "thirty-seventh", "thirty-eighth", "thirty-ninth", "fortieth",
@@ -2384,6 +2391,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     stateGroupKinds.length === 1 &&
     meaningful.some((t) => ["per", "each", "most", "fewest",
       "least", "by", "grouped", "share", "percentage", "percent",
+      "top", "bottom", "last",
       "proportion", "largest", "highest", "lowest", "second",
       "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
       "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
@@ -2528,7 +2536,35 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             return `${cap} distinct level by ${stateLabel} clients per ${stateGroupAsk.noun}: ${names} (${level} each${sharePart}; ${wantsFewest ? "lowest" : "top"} level ${levels[0]} held by ${topNames}).`;
           })()
         : null);
-      const headline = ordinalHeadline || poolShareHeadline || (byShare
+      // Top/bottom-N state slice ("bottom 2 managers by stale
+      // clients", "top 2 cities by missing-info clients") wants
+      // that slice of the count ranking, ties at the cutoff
+      // shown; before, bottom-N fell out of this path entirely
+      // (a decision record answered) and top-N got only the
+      // most headline. Parsed locally: the shared topN/bottomN
+      // are defined further down. The percentage-rate form
+      // keeps its own headline below.
+      const sliceAt = meaningful.findIndex((t, i) =>
+        ["top", "bottom", "last"].includes(t) &&
+        /^\d+$/.test(meaningful[i + 1] || ""));
+      const sliceHeadline = sliceAt >= 0 && !byShare && !ordinalHeadline
+        ? (() => {
+            const n = Number(meaningful[sliceAt + 1]);
+            const isBottom = meaningful[sliceAt] !== "top";
+            const ranked = isBottom
+              ? [...rows].sort((a, b) => (a.count - b.count) ||
+                a.name.localeCompare(b.name))
+              : rows;
+            const shown = ranked.length <= n ? ranked
+              : ranked.filter((r, i) =>
+                i < n || r.count === ranked[n - 1].count);
+            const tieNote = shown.length > n
+              ? ` (${shown.length} shown: tie at the cutoff)` : "";
+            return `${isBottom ? "Bottom" : "Top"} ${n} ${stateGroupAsk.plural} by ${stateLabel} clients${tieNote}: ${shown.map((r) => `${r.name} ${r.count}${wantsPoolShare && poolTotal > 0 ? ` (${poolShareOf(r)} of ${stateLabel} clients)` : ""}`).join("; ")}.`;
+          })()
+        : null;
+      const headline = ordinalHeadline || sliceHeadline ||
+        poolShareHeadline || (byShare
         ? leaders.length > 1
           ? `${wantsFewest ? "Lowest" : "Highest"} ${stateLabel} share by ${stateGroupAsk.noun}: tie between ${leaderText} (${pct(edge)} each).`
           : `${wantsFewest ? "Lowest" : "Highest"} ${stateLabel} share by ${stateGroupAsk.noun}: ${leaderText} (${pct(edge)}, ${edge.count} of ${edge.total}).`
@@ -2892,8 +2928,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // leads") wants the first N of the ranking, ties at the cutoff
   // shown rather than silently picking one tied holder.
   const topAt = meaningful.indexOf("top");
+  // Hinglish mirror of the bottom form below: "sabse zyada
+  // devices wale 2 manager" normalizes sabse/zyada to most and
+  // carries the digit directly before the ranked noun.
   const topN = topAt >= 0 && /^\d+$/.test(meaningful[topAt + 1] || "")
-    ? Number(meaningful[topAt + 1]) : null;
+    ? Number(meaningful[topAt + 1])
+    : meaningful.includes("most")
+      ? (() => {
+          const i = meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
+            ["manager", "managers", "city", "cities", "tech",
+              "location", "locations", "client", "clients"]
+              .includes(meaningful[j + 1]));
+          return i >= 0 ? Number(meaningful[i]) : null;
+        })()
+      : null;
   const topSlice = (ranking) => {
     if (!topN || ranking.length <= topN) return ranking;
     const cutoff = ranking[topN - 1].count;
@@ -3888,6 +3936,30 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         } else {
           headline = `${capWord} distinct level by ${wantsGroupAverage ? "average " : "total "}${metric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
         }
+      } else if (topN && topN >= 1 && !wantsFewestSum) {
+        // Top-N group footprint ("top 2 cities by devices")
+        // wants that slice; before, only the full list (or, for
+        // the share form, the combined slice below) answered.
+        const wantsShare = meaningful.some((t) => ["share",
+          "percentage", "percent", "proportion", "combined",
+          "hold", "holds"].includes(t)) && !wantsGroupAverage;
+        if (wantsShare && topN < sums.length) {
+          const topGroups = sums.slice(0, topN);
+          const combinedSum = topGroups
+            .reduce((acc, r) => acc + r.sum, 0);
+          const grandTotal = sums
+            .reduce((acc, r) => acc + r.sum, 0);
+          const sharePct = grandTotal > 0
+            ? Math.round((combinedSum / grandTotal) * 1000) / 10 : 0;
+          headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${combinedSum} of ${grandTotal} ${metric} combined (${sharePct.toFixed(1)}% of all ${metric}). `;
+        } else {
+          const shown = rankedSums.length <= topN ? rankedSums
+            : rankedSums.filter((r, i) =>
+              i < topN || groupValue(r) === groupValue(rankedSums[topN - 1]));
+          const tieNote = shown.length > topN
+            ? ` (${shown.length} shown: tie at the cutoff)` : "";
+          headline = `Top ${topN} ${group.label.toLowerCase()} by ${wantsGroupAverage ? `average ${metric} per client` : `total ${metric}`}${tieNote}: ${shown.map((r) => `${r.name} ${groupValue(r)}`).join("; ")}. `;
+        }
       } else if (wantsMostSum || wantsFewestSum || wantsGroupAverage) {
         const edgeValue = wantsFewestSum
           ? groupValue(rankedSums[rankedSums.length - 1])
@@ -4617,6 +4689,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
               "percentage", "percent", "proportion"].includes(t)) &&
               !wantsFootprintAverage && total > 0;
             roleHeadline = `Bottom ${bottomN} ${group.plural.toLowerCase()} by ${shareNote ? `share of total ${footprintMetric}` : footprintMetric}${tieNote}: ${shown.map((h) => `${h.holder} ${valueOf(h)} ${footprintMetric}${shareNote ? ` (${(Math.round((valueOf(h) / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric})` : ""}`).join("; ")}.`;
+          } else if (topN && topN >= 1 && !roleReverse && !wantsFewest) {
+            // Top-N role footprint ("top 2 managers by devices",
+            // Hinglish "sabse zyada devices wale 2 manager")
+            // wants that slice; before, only the most headline
+            // and the full list answered.
+            const valueOf = (h) => wantsFootprintAverage ? h.average : h.sum;
+            const descending = [...holders].sort((a, b) =>
+              (valueOf(b) - valueOf(a)) || a.holder.localeCompare(b.holder));
+            const shown = descending.length <= topN ? descending
+              : descending.filter((h, i) =>
+                i < topN || valueOf(h) === valueOf(descending[topN - 1]));
+            const tieNote = shown.length > topN
+              ? ` (${shown.length} shown: tie at the cutoff)` : "";
+            const shareNote = meaningful.some((t) => ["share",
+              "percentage", "percent", "proportion"].includes(t)) &&
+              !wantsFootprintAverage && total > 0;
+            roleHeadline = `Top ${topN} ${group.plural.toLowerCase()} by ${shareNote ? `share of total ${footprintMetric}` : footprintMetric}${tieNote}: ${shown.map((h) => `${h.holder} ${valueOf(h)} ${footprintMetric}${shareNote ? ` (${(Math.round((valueOf(h) / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric})` : ""}`).join("; ")}.`;
           } else if (roleReverse) {
             const valueOf = (h) => wantsFootprintAverage ? h.average : h.sum;
             const levels = [...new Set(holders.map(valueOf))]
@@ -5164,7 +5253,46 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const headline = ranking && !ordinalWord
           ? `${fewest ? "Fewest" : "Most"} open questions by ${wantsOpenQuestionsGroup.noun}: ${leaders.length > 1 ? `tie between ${leaderText} (${edge.count} each)` : `${leaderText} (${edge.count})`}. `
           : "";
-        parts.push(`${shareHeadline}${ordinalHeadline}${headline}Open questions per ${wantsOpenQuestionsGroup.noun}: ${rows.map((r) => `${r.name} ${r.count}${r.clients.length ? ` (${r.clients.join(", ")})` : ""}`).join("; ")}.`);
+        // Top/bottom-N and reverse open-question slices
+        // ("bottom 2 managers by open questions", "last manager
+        // by open questions") want that slice / bottom level;
+        // before, bottom-N answered the bare question list and
+        // top-N the workload ranking (same numbers by accident,
+        // wrong label).
+        const oqReverse = reverseOrdinal(
+          wantsOpenQuestionsGroup.words);
+        let sliceHeadline = "";
+        if (bottomN && bottomN >= 1 && !oqReverse) {
+          const ascending = [...rows].sort((a, b) =>
+            (a.count - b.count) || a.name.localeCompare(b.name));
+          const shown = bottomSlice(ascending, (r) => r.count);
+          const tieNote = shown.length > bottomN
+            ? ` (${shown.length} shown: tie at the cutoff)` : "";
+          sliceHeadline = `Bottom ${bottomN} ${wantsOpenQuestionsGroup.plural} by open questions${tieNote}: ${shown.map((r) => `${r.name} ${r.count}`).join("; ")}. `;
+        } else if (topN && topN >= 1 && !oqReverse && !ordinalWord) {
+          const shown = rows.length <= topN ? rows
+            : rows.filter((r, i) =>
+              i < topN || r.count === rows[topN - 1].count);
+          const tieNote = shown.length > topN
+            ? ` (${shown.length} shown: tie at the cutoff)` : "";
+          sliceHeadline = `Top ${topN} ${wantsOpenQuestionsGroup.plural} by open questions${tieNote}: ${shown.map((r) => `${r.name} ${r.count}`).join("; ")}. `;
+        } else if (oqReverse) {
+          const ascLevels = [...new Set(rows.map((r) => r.count))]
+            .sort((a, b) => a - b);
+          const label = reverseOrdinalLabel(oqReverse);
+          if (oqReverse <= ascLevels.length) {
+            const level = ascLevels[oqReverse - 1];
+            const names = rows.filter((r) => r.count === level)
+              .map((r) => r.name).join(" and ");
+            const bottomNames = rows
+              .filter((r) => r.count === ascLevels[0])
+              .map((r) => r.name).join(" and ");
+            sliceHeadline = `${label} ${wantsOpenQuestionsGroup.noun} by open questions: ${names} (${level} each; bottom level ${ascLevels[0]} held by ${bottomNames}). `;
+          } else {
+            sliceHeadline = `${label} ${wantsOpenQuestionsGroup.noun} by open questions: none, there are only ${ascLevels.length} distinct levels (${ascLevels.join(", ")}). `;
+          }
+        }
+        parts.push(`${sliceHeadline}${sliceHeadline ? "" : shareHeadline}${sliceHeadline ? "" : ordinalHeadline}${sliceHeadline ? "" : headline}Open questions per ${wantsOpenQuestionsGroup.noun}: ${rows.map((r) => `${r.name} ${r.count}${r.clients.length ? ` (${r.clients.join(", ")})` : ""}`).join("; ")}.`);
       }
     }
     if (wantsCallFirst) {

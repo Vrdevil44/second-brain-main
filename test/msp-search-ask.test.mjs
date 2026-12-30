@@ -6597,3 +6597,59 @@ test('74) ask reverse state/window share + bottom-N', (t) => {
   assert.match(ask('who is the second last manager by workload?').answer,
     /Second last manager by workload: Harpreet Gill and Lucia Fernandez/);
 });
+
+test('75) ask bare-last state + top-N footprint/state/open-questions', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-topn-state-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, bare-last state asks without a clients token
+  // ("aakhri manager stale mein") answered the generic matched
+  // list, top-N footprint/state asks got only the most headline
+  // or the full list, bottom-N state fell out of the path (a
+  // decision record answered), and bottom/top-N open questions
+  // answered the bare list / workload ranking. Expected values
+  // derived read-only from graph.json by the QA seat: stale per
+  // manager Harpreet/Lucia 4, Kevin/Tom 1; manager devices Kevin
+  // 276, Tom 272 of 863; tech-lead users Emily 254, Yuki 227,
+  // Marcus 43; cities Metro Vancouver 396, Calgary 338.
+  assert.match(ask('aakhri manager stale mein kaun hai?').answer,
+    /Last manager by stale clients: Kevin Nakamura and Tom Becker \(1 each/);
+  assert.match(ask('who is the last manager in stale?').answer,
+    /Last manager by stale clients: Kevin Nakamura and Tom Becker \(1 each/);
+  assert.match(ask('show the top 2 managers by devices').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
+  assert.match(ask('sabse zyada devices wale 2 manager dikhao').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
+  assert.match(ask('show the top 3 tech leads by users').answer,
+    /Top 3 tech leads by users: Emily Sorensen 254 users; Yuki Tanabe 227 users; Marcus Whitfield 43 users\./);
+  assert.match(ask('show the top 2 managers by share of total devices').answer,
+    /Top 2 managers by share of total devices: Kevin Nakamura 276 devices \(32\.0% of all devices\); Tom Becker 272 devices \(31\.5% of all devices\)\./);
+  assert.match(ask('show the top 2 cities by devices').answer,
+    /Top 2 locations by total devices: Metro Vancouver, BC 396; Calgary, AB 338\./);
+  assert.match(ask('show the bottom 2 managers by stale clients').answer,
+    /Bottom 2 managers by stale clients: Kevin Nakamura 1; Tom Becker 1\./);
+  assert.match(ask('show the top 2 managers by stale clients').answer,
+    /Top 2 managers by stale clients: Harpreet Gill 4; Lucia Fernandez 4\./);
+  assert.match(ask('show the bottom 2 cities by missing-info clients').answer,
+    /Bottom 2 cities by missing info clients \(3 shown: tie at the cutoff\): Calgary, AB 1; Portland, OR 1; Seattle, WA 1\./);
+  assert.match(ask('show the bottom 2 managers by open questions').answer,
+    /Bottom 2 managers by open questions: Kevin Nakamura 1; Tom Becker 1\./);
+  assert.match(ask('show the top 2 managers by open questions').answer,
+    /Top 2 managers by open questions: Harpreet Gill 4; Lucia Fernandez 4\./);
+  assert.doesNotMatch(ask('show the top 2 managers by open questions').answer,
+    /Top 2 managers by client count/);
+  assert.match(ask('who is the last manager by open questions?').answer,
+    /Last manager by open questions: Kevin Nakamura and Tom Becker \(1 each/);
+  // Guards: most, ordinal, bottom-N and top-N workload unchanged.
+  assert.match(ask('which manager has the most stale clients?').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('who is the second manager by devices?').answer,
+    /Second distinct level by devices per manager: Tom Becker/);
+  assert.match(ask('show the bottom 2 managers by devices').answer,
+    /Bottom 2 managers by devices: Harpreet Gill 128 devices; Lucia Fernandez 187 devices\./);
+  assert.match(ask('list the top 2 managers by workload').answer,
+    /Top 2 managers by client count: Harpreet Gill 4/);
+});
