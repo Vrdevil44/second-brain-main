@@ -897,6 +897,19 @@ function readBody(req, cb) {
 // with seat=false and no filing hints, so the seat and filing paths are
 // unreachable from here. Gate: tailnet reach + the exact-origin allowlist.
 const PORTAL_ORIGINS = process.env.PORTAL_ORIGINS ? process.env.PORTAL_ORIGINS.split(",") : ["http://127.0.0.1:4173"];
+const MSP_LOCAL_ORIGINS = new Set([
+  "http://127.0.0.1:4173",
+  "http://localhost:4173",
+  ...PORTAL_ORIGINS.map((o) => o.trim()).filter(Boolean)
+]);
+function mspCorsOrigin(req) {
+  const o = String(req.headers.origin || "").trim();
+  return o && MSP_LOCAL_ORIGINS.has(o) ? o : null;
+}
+function mspCorsHeaders(req) {
+  const o = mspCorsOrigin(req);
+  return o ? { "Access-Control-Allow-Origin": o, "Vary": "Origin" } : { "Vary": "Origin" };
+}
 const PORTAL_ASK_GAP_MS = 10000;
 const PORTAL_ASK_DAILY_CAP = 200;
 const portalAskLast = new Map();
@@ -1219,6 +1232,21 @@ const server = http.createServer((req, res) => {
   if (path === "/api/auth/device") return portalAuthDevice(req, res);
   if (path === "/api/window-session" && windowOpen()) return portalWindowSession(req, res);
   if (req.method === "OPTIONS") {
+    // Scoped CORS for /api/msp/*: local orb origin only, never wildcard '*'.
+    if (path.startsWith("/api/msp/")) {
+      const origin = mspCorsOrigin(req);
+      if (!origin) {
+        res.writeHead(403, { "Content-Type": "application/json", "Vary": "Origin" });
+        return res.end(JSON.stringify({ ok: false, status: 403, error: "origin_not_allowed" }));
+      }
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Vary": "Origin"
+      });
+      return res.end();
+    }
     // Auth on: exact-match echo only. Auth off: legacy wildcard.
     const h = { "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization", "Vary": "Origin" };
@@ -1239,8 +1267,11 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
   // Gated routes echo an allowlisted Origin when auth is on; wildcard only in legacy mode.
+  // /api/msp/* is ALWAYS scoped to local orb origins (never wildcard '*').
   const acao = authEnabled() ? corsEcho(req) : "*";
-  const corsH = acao ? { "Access-Control-Allow-Origin": acao, "Vary": "Origin" } : { "Vary": "Origin" };
+  const corsH = path.startsWith("/api/msp/")
+    ? mspCorsHeaders(req)
+    : (acao ? { "Access-Control-Allow-Origin": acao, "Vary": "Origin" } : { "Vary": "Origin" });
   if (path === "/api/live-state" || path === "/live-state") {
     refreshLiveFacts().then(() => {
       res.writeHead(200, Object.assign({ "Content-Type": "application/json" }, corsH));

@@ -6,19 +6,21 @@ Run everything locally on loopback (`127.0.0.1`) using **synthetic MSP data only
 
 ---
 
-## 1. Start Locally (Two Terminals)
+## 1. Start Locally (One Command)
 
 Requires **Node.js 24+** from `c:\Users\vrdik\Desktop\Max\second-brain-main`:
 
 ```powershell
-# Terminal 1 — Local synthetic MSP backend (127.0.0.1:3000)
-npm.cmd run dev:backend
+# Start BOTH backend (127.0.0.1:3000) and 3D portal (127.0.0.1:4173) with startup health check:
+npm.cmd run dev:all
 
-# Terminal 2 — Local 3D portal UI (127.0.0.1:4173)
-npm.cmd run dev
+# Or reset synthetic working copy first and start both:
+npm.cmd run dev:reset
 ```
 
-Open **`http://127.0.0.1:4173`** in your browser for the 3D knowledge-graph portal.
+*(Or run individually in two terminals: `npm.cmd run dev:backend` and `npm.cmd run dev`.)*
+
+Open **`http://127.0.0.1:4173`** in your browser for the 3D knowledge-graph portal. Press **`Ctrl+C`** to stop both servers cleanly.
 
 ---
 

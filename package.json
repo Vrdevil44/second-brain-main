@@ -9,6 +9,8 @@
     "build:demo": "node scripts/build-msp-demo-portal.mjs --limit 10",
     "dev": "node scripts/serve-portal.mjs",
     "dev:backend": "node backend/server.mjs",
+    "dev:all": "node scripts/dev-all.mjs",
+    "dev:reset": "node scripts/dev-all.mjs --reset",
     "test": "node scripts/run-tests.mjs",
     "test:legacy": "node scripts/run-tests.mjs --legacy",
     "test:msp": "node --test test/msp-demo-portal.test.mjs"
