@@ -2132,6 +2132,7 @@ function matchScore(text, query) {
     if (!S) return;
     motionStop();
     orbitStop();
+    atmosphereStop();
     sparksStop(true);
     stopLiving(); // clears timers, fx meshes, ticker/HUD; S still set
     const s = S;
@@ -3247,11 +3248,13 @@ function matchScore(text, query) {
         const p0 = S.graph.graph2ScreenCoords(cx, cy, cz);
         const p1 = S.graph.graph2ScreenCoords(cx + e[0] * S._shellW, cy + e[1] * S._shellW, cz + e[2] * S._shellW);
         const r = Math.max(120, Math.min(1400, Math.hypot(p1.x - p0.x, p1.y - p0.y)));
+        if (S.atm) { const wR = S.atm.R; const q1 = S.graph.graph2ScreenCoords(cx + e[0] * wR, cy + e[1] * wR, cz + e[2] * wR); return { x: rect.left + p0.x, y: rect.top + p0.y, r: Math.max(120, Math.min(1400, Math.hypot(q1.x - p0.x, q1.y - p0.y))) }; }
         return { x: rect.left + p0.x, y: rect.top + p0.y, r };
       } catch { return null; }
     },
     // Export per view: exactly what is on screen right now (isolation and filters applied), nothing from outside it.
     isolate: (id) => isolate(id),
+    outwardPulse: () => { if (S && S.atm) S.atm.outwardAt = performance.now(); },
     visibleSubgraph: () => { try { const v = computeVisible(); const iso = S.isolated ? (S.data.byId.get ? S.data.byId.get(S.isolated) : S.data.byId[S.isolated]) : null; return { isolatedId: S.isolated || null, isolatedLabel: iso ? (iso.label || iso.name || iso.id) : null, nodes: v.vNodes, edges: v.vEdges }; } catch { return null; } },
     pulseNode: (id) => pulseNodeRelations(id, 4),
     // Core patrol: light the node and send packets along its relations and out of the core.
@@ -3985,11 +3988,140 @@ function matchScore(text, query) {
     return arr;
   };
 
+  // ---- 3D atmosphere: hollow glass sphere, plasma-globe arcs, orbits and the outward moon ------------------
+  // Lives inside the Three.js scene, so rotate, zoom and dive all move it with the graph and the nodes sit
+  // INSIDE it (front glass over them, back glass behind them). Radius is smoothed so it never shakes while
+  // nodes drift. Everything is cheap: two shell meshes and one shared line layer for arcs, orbits and rays.
+  const ATM_BOLTS = 14, ATM_SEGS = 9;
+  function startAtmosphere() {
+    if (!S || !S.graph || S.atm) return;
+    const s0 = S;
+    if (!glowTpl && !captureGlowTemplate()) { setTimeout(() => { if (S === s0) startAtmosphere(); }, 700); return; }
+    const scene = liveScene(); if (!scene) { setTimeout(() => { if (S === s0) startAtmosphere(); }, 700); return; }
+    try {
+      let proto = glowTpl.geo.constructor.prototype;
+      while (proto && !Object.prototype.hasOwnProperty.call(proto, 'setAttribute')) proto = Object.getPrototypeOf(proto);
+      const Geo = proto && proto.constructor; const Attr = glowTpl.geo.attributes.position.constructor;
+      if (!Geo || !Attr) return;
+      const A = { R: 160, Rt: 160, outward: 0, outwardAt: 0, moonA: 1.1, bolts: [], last: performance.now(), nodesAt: 0, pts: [], reduce: false };
+      try { A.reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch { /* no matchMedia */ }
+      // smooth unit sphere built here (the node template sphere is low-poly and shows facets on the rim)
+      const SW = 72, SH = 40; const sp = [], sn = [], si = [];
+      for (let y = 0; y <= SH; y++) { const v = y / SH, ph = v * Math.PI; for (let x = 0; x <= SW; x++) { const th = (x / SW) * Math.PI * 2; const px = Math.cos(th) * Math.sin(ph), py = Math.cos(ph), pz = Math.sin(th) * Math.sin(ph); sp.push(px, py, pz); sn.push(px, py, pz); } }
+      for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) { const a = y * (SW + 1) + x, b = a + SW + 1; si.push(a, b, a + 1, b, b + 1, a + 1); }
+      const sphereGeo = new Geo(); sphereGeo.setAttribute('position', new Attr(new Float32Array(sp), 3)); sphereGeo.setAttribute('normal', new Attr(new Float32Array(sn), 3)); sphereGeo.setIndex(si);
+      A.sphereGeo = sphereGeo;
+      const kShell = { value: 0.3 }, kBack = { value: 0.1 };
+      const shellMat = (k, side) => {
+        const m = glowTpl.matProto.clone(); m.transparent = true; m.blending = BLEND_ADDITIVE; m.depthWrite = false; m.opacity = 1; m.side = side;
+        m.onBeforeCompile = (sh) => {
+          sh.uniforms.uK = k;
+          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAN; varying vec3 vAV;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vAN = normalize(normalMatrix * normal); vec4 amv = modelViewMatrix * vec4(position, 1.0); vAV = normalize(-amv.xyz);');
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vAN; varying vec3 vAV; uniform float uK;').replace('#include <dithering_fragment>', `#include <dithering_fragment>
+ vec3 an = normalize(vAN); float nv = clamp(abs(dot(an, normalize(vAV))), 0.0, 1.0);
+ float fres = pow(1.0 - nv, 3.4);
+ vec3 L = normalize(vec3(0.55, 0.65, 0.5)); float lit = pow(max(dot(an, L), 0.0), 1.7);
+ float a = uK * fres * (0.30 + 1.5 * lit);
+ vec3 c = mix(vec3(0.42, 0.50, 1.0), vec3(1.0, 0.84, 0.72), lit);
+ gl_FragColor = vec4(c * a, 1.0);`);
+        };
+        m.customProgramCacheKey = () => 'atm-shell-' + side;
+        return m;
+      };
+      const mk = (mat, ro, g) => { const m = new glowTpl.Mesh(g || glowTpl.geo, mat); m.renderOrder = ro; m.raycast = function () {}; m.frustumCulled = false; scene.add(m); return m; };
+      A.front = mk(shellMat(kShell, 0), 6, sphereGeo); A.back = mk(shellMat(kBack, 1), 1, sphereGeo);
+      A.front.scale.setScalar(A.R); A.back.scale.setScalar(A.R);
+      // moon (the outward window) with a soft halo
+      const moonMat = glowTpl.matProto.clone(); moonMat.color.set('#8fdcff');
+      A.moon = mk(moonMat, 4);
+      const moonGlow = glowTpl.matProto.clone(); moonGlow.color.set('#6fd0ff'); moonGlow.transparent = true; moonGlow.opacity = 0.18; moonGlow.blending = BLEND_ADDITIVE; moonGlow.depthWrite = false;
+      A.moonGlow = mk(moonGlow, 3);
+      // shared line layer: arcs + orbits + rays
+      const verts = 2400; const geo = new Geo();
+      const posA = new Attr(new Float32Array(verts * 3), 3), colA = new Attr(new Float32Array(verts * 3), 3);
+      posA.setUsage(35048); colA.setUsage(35048); geo.setAttribute('position', posA); geo.setAttribute('color', colA); geo.setDrawRange(0, 0);
+      const lm = glowTpl.matProto.clone(); lm.vertexColors = true; lm.transparent = true; lm.blending = BLEND_ADDITIVE; lm.depthWrite = false; lm.opacity = 1;
+      lm.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor = vec4( vColor, 1.0 );'); };
+      lm.customProgramCacheKey = () => 'atm-lines';
+      const lines = new glowTpl.Mesh(geo, lm); lines.isMesh = false; lines.isLine = true; lines.isLineSegments = true; lines.frustumCulled = false; lines.renderOrder = 5; lines.raycast = function () {}; scene.add(lines);
+      A.lines = lines; A.geo = geo; A.pos = posA.array; A.col = colA.array; A.posA = posA; A.colA = colA; A.scene = scene;
+      for (let i = 0; i < ATM_BOLTS; i++) A.bolts.push({ born: -1, life: 1, dir: [0, 1, 0], tgt: null });
+      S.atm = A;
+      atmosphereFrame();
+    } catch (e) { console.error('atmosphere unavailable', e); }
+  }
+  function atmosphereFrame() {
+    const A = S && S.atm; if (!A) return;
+    const s0 = S; A.raf = requestAnimationFrame(() => { if (S === s0) atmosphereFrame(); });
+    const now = performance.now(); const dt = Math.min(0.1, (now - A.last) / 1000); A.last = now; const t = now / 1000;
+    // radius: slow percentile of node distance, eased, so rotating and drifting never shakes the shell
+    if (now - A.nodesAt > 1500) {
+      A.nodesAt = now; const nodes = S.graph.graphData().nodes; const ds = []; A.pts = [];
+      for (const n of nodes) { if (n.x == null) continue; ds.push(Math.hypot(n.x, n.y, n.z || 0)); if (A.pts.length < 200 && Math.random() < 0.5) A.pts.push(n); }
+      ds.sort((a, b) => a - b); if (ds.length) A.Rt = Math.max(90, ds[Math.floor(ds.length * 0.97)] * 1.12);
+    }
+    A.R += (A.Rt - A.R) * Math.min(1, dt * 0.8);
+    const R = A.R; A.front.scale.setScalar(R); A.back.scale.setScalar(R);
+    // moon orbit
+    A.moonA += dt * 0.06; const mr = R * 1.5, ma = A.moonA, tilt = 0.25;
+    const mx = Math.cos(ma) * mr, my = Math.sin(ma) * mr * Math.sin(tilt), mz = Math.sin(ma) * mr * Math.cos(tilt);
+    A.moon.position.set(mx, my, mz); A.moonGlow.position.set(mx, my, mz);
+    const busy = now - A.outwardAt < 9000; const msz = R * (busy ? 0.035 : 0.028);
+    A.moon.scale.setScalar(msz); A.moonGlow.scale.setScalar(msz * (busy ? 3.2 + 0.5 * Math.sin(t * 6) : 2.2));
+    A.moonGlow.material.opacity = busy ? 0.22 : 0.08;
+    // line layer
+    const P = A.pos, C = A.col; let v = 0;
+    const seg = (x1, y1, z1, x2, y2, z2, r, g, b) => { if (v + 2 > 2400) return; let i = v * 3; P[i] = x1; P[i + 1] = y1; P[i + 2] = z1; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; i = v * 3; P[i] = x2; P[i + 1] = y2; P[i + 2] = z2; C[i] = r; C[i + 1] = g; C[i + 2] = b; v++; };
+    // orbit rings (thin, quiet)
+    for (const [rad, tl, rot, cr, cg, cb] of [[1.5, 0.45, 0, 0.13, 0.15, 0.3], [1.28, -0.35, 1.2, 0.1, 0.16, 0.26]]) {
+      const cs = Math.cos(rot), sn = Math.sin(rot); let px = null;
+      for (let k = 0; k <= 72; k++) {
+        const a = (k / 72) * Math.PI * 2; const ex = Math.cos(a) * R * rad, ey = Math.sin(a) * R * rad;
+        const X = ex * cs - ey * Math.sin(tl) * sn, Y = ex * sn + ey * Math.sin(tl) * cs, Z = ey * Math.cos(tl);
+        if (px) seg(px[0], px[1], px[2], X, Y, Z, cr, cg, cb); px = [X, Y, Z];
+      }
+    }
+    // plasma arcs: core outward to the glass, or to a real node ("reaching for data")
+    if (!A.reduce) for (const b of A.bolts) {
+      if (b.born < 0 || t - b.born > b.life) {
+        if (Math.random() < dt * 5) {
+          b.born = t; b.life = 0.5 + Math.random() * 0.9;
+          const n = A.pts.length && Math.random() < 0.6 ? A.pts[(Math.random() * A.pts.length) | 0] : null;
+          if (n && n.x != null) { b.tgt = [n.x, n.y, n.z || 0]; } else { const u = Math.random() * 2 - 1, th = Math.random() * 6.283, q = Math.sqrt(1 - u * u); b.tgt = [q * Math.cos(th) * R * 0.97, u * R * 0.97, q * Math.sin(th) * R * 0.97]; }
+        } else continue;
+      }
+      const age = (t - b.born) / b.life; const env = Math.sin(Math.min(1, age) * Math.PI) * (0.55 + 0.45 * Math.random());
+      const tg = b.tgt; const L = Math.hypot(tg[0], tg[1], tg[2]) || 1; const jit = L * 0.05;
+      let lx = 0, ly = 0, lz = 0;
+      for (let k = 1; k <= ATM_SEGS; k++) {
+        const f = k / ATM_SEGS; const w = Math.sin(f * Math.PI);
+        const x = tg[0] * f + (Math.random() - 0.5) * jit * w, y = tg[1] * f + (Math.random() - 0.5) * jit * w, z = tg[2] * f + (Math.random() - 0.5) * jit * w;
+        const g = env * (1 - f * 0.45); seg(lx, ly, lz, x, y, z, 0.55 * g, 0.5 * g, 1.0 * g); lx = x; ly = y; lz = z;
+      }
+    }
+    // outward moon: rays arrive while it works, a faint thread otherwise
+    const rays = busy ? 7 : (Math.sin(t * 0.7) > 0.93 ? 1 : 0);
+    for (let k = 0; k < rays; k++) {
+      const a = t * 1.7 + k * 0.9; const far = R * 2.6; const sx = mx + Math.cos(a) * far, sy = my + Math.sin(a * 1.3) * far * 0.6, sz = mz + Math.sin(a) * far;
+      let lx = sx, ly = sy, lz = sz; const g = busy ? 0.55 + 0.4 * Math.random() : 0.25;
+      for (let q = 1; q <= 5; q++) { const f = q / 5; const x = sx + (mx - sx) * f + (Math.random() - 0.5) * R * 0.03, y = sy + (my - sy) * f + (Math.random() - 0.5) * R * 0.03, z = sz + (mz - sz) * f + (Math.random() - 0.5) * R * 0.03; seg(lx, ly, lz, x, y, z, 0.35 * g * f, 0.8 * g * f, 1.0 * g * f); lx = x; ly = y; lz = z; }
+    }
+    if (busy) { const f = 1 / Math.hypot(mx, my, mz); seg(mx, my, mz, mx * f * R, my * f * R, mz * f * R, 0.3, 0.7, 0.9); } // data landing on the glass
+    A.geo.setDrawRange(0, v); A.posA.needsUpdate = true; A.colA.needsUpdate = true;
+  }
+  function atmosphereStop() {
+    const A = S && S.atm; if (!A) return; if (A.raf) cancelAnimationFrame(A.raf);
+    for (const m of [A.front, A.back, A.moon, A.moonGlow, A.lines]) { try { A.scene.remove(m); if (m.material) m.material.dispose(); } catch { /* ignore */ } }
+    try { A.geo.dispose(); } catch { /* ignore */ }
+    S.atm = null;
+  }
+
   // Pools, key set and node map come from the CURRENT rendered links; link
   // objects are never held across a refresh.
   function sparksOnData(links) {
     if (!S) return;
     if (!S.sparks) { sparksTryStart(0); }
+    if (!S.atm && !S.atmStarting) { S.atmStarting = true; startAtmosphere(); }
     const SP = S.sparks;
     if (!SP) return;
     const ctx = SP.ctx;

@@ -2459,3 +2459,15 @@ body.view-2d .u-legend { max-width: min(560px, calc(100vw - 460px)); }
 /* Node panel stack: status card and suggestion chips step aside, the panel stops above the Ask bar */
 body:has(.u-panel:not([hidden])) #vitals-strip, body:has(.u-panel:not([hidden])) .ask-chips, body:has(#node-panel:not([hidden])) #vitals-strip { display: none !important; }
 .u-panel { top: 76px; bottom: 96px; right: 12px; border: 0; border-radius: 18px; background: var(--glass); box-shadow: var(--fx-edge), 0 24px 70px rgba(0, 0, 0, .5); }
+
+/* Less boxes (owner 2026-12-30): labels and tags stand free, hover gives them a tile */
+.mode-chip, .badge, .badge-demo, .live-chip, .head-chip { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 6px !important; letter-spacing: .14em; text-transform: uppercase; font-size: 10px !important; font-weight: 600; color: rgba(200, 205, 235, .6) !important; }
+.badge-demo { color: rgba(255, 190, 120, .85) !important; }
+.live-chip::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #5be0a8; margin-right: 6px; box-shadow: 0 0 8px #5be0a8; vertical-align: 1px; }
+#vitals-strip { background: transparent !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; align-items: flex-end; text-align: right; }
+.topbar-actions .btn-icon { background: transparent; box-shadow: none; }
+.topbar-actions .btn-icon:hover, .topbar-actions .btn-icon:focus-visible, .topbar-actions .btn-icon[aria-pressed="true"] { background: rgba(110, 100, 220, .22); }
+.ask-chips button { background: transparent; box-shadow: none; color: rgba(200, 205, 240, .6); padding: 6px 8px; }
+.ask-chips button:hover { background: rgba(110, 100, 220, .2); }
+.topbar-actions .btn:not(.btn-primary):not(.btn-icon) { background: transparent !important; box-shadow: none !important; border-color: transparent !important; }
+.topbar-actions .btn:not(.btn-primary):not(.btn-icon):hover { background: rgba(110, 100, 220, .22) !important; }
