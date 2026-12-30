@@ -1394,7 +1394,11 @@ const MAX_SEARCH_Q_LEN = 200;
 const ASK_STOPWORDS = new Set([
   "who", "what", "where", "when", "why", "how", "is", "are", "the", "a",
   "an", "of", "for", "to", "in", "on", "at", "me", "tell", "about",
-  "show", "find", "does", "do", "did", "their", "by"
+  "show", "find", "does", "do", "did", "their", "by",
+  // Possessive tail ("manager's clients", "Lucia's clients") splits
+  // into a bare "s" token; without this the aggregate vocabulary
+  // check failed on it and the ask fell into token noise.
+  "s"
 ]);
 
 function buildGraphContextIndex(graph) {
@@ -1633,7 +1637,14 @@ const AGGREGATE_VOCAB = new Set([
   // Overall person ranking ("which person works on the most
   // clients overall?"): without these the ask fell out of the
   // vocabulary into a stray node card.
-  "person", "people", "overall", "works", "work", "working"
+  "person", "people", "overall", "works", "work", "working",
+  // Footprint slice / ordinal / range asks ("bottom 3 clients by
+  // users", "second largest client", "clients with between 50 and
+  // 100 users", "range of users"): without these the ask fell out
+  // of the vocabulary into a decision-record card.
+  "bottom", "second", "third", "fourth", "fifth",
+  "2nd", "3rd", "4th", "5th", "between", "range", "spread",
+  "ranked", "ranking"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1672,8 +1683,11 @@ const HINGLISH_TOKENS = new Map([
   ["sheheron", "locations"], ["shehron", "locations"],
   ["unke", "their"], ["unki", "their"], ["uske", "their"],
   ["juda", "connected"], ["jude", "connected"], ["sambandh", "connections"],
-  ["bada", "biggest"], ["badi", "biggest"], ["chhota", "smallest"],
-  ["chhoti", "smallest"], ["kul", "total"], ["ausat", "average"],
+  ["bada", "biggest"], ["badi", "biggest"], ["bade", "biggest"],
+  ["chhota", "smallest"], ["chhoti", "smallest"], ["chhote", "smallest"],
+  ["beech", "between"], ["dusra", "second"], ["dusre", "second"],
+  ["teesra", "third"], ["hisaab", null], ["hisab", null],
+  ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   ["pratishat", "percentage"],
   ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
@@ -1854,9 +1868,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const cutoff = ranking[topN - 1].count;
     return ranking.filter((r, i) => i < topN || r.count === cutoff);
   };
-  const wantsManagerRanking = wantsWhoHasMostClients ||
+  // Role footprint ranking ("which manager's clients have the most
+  // users in total?", "tech lead with the most devices across their
+  // clients") ranks holders by summed footprint, not client count;
+  // the client-count rankings below must not also answer it.
+  const roleFootprintMetric = meaningful.some((t) => ["devices", "device"].includes(t))
+    ? "devices"
+    : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest"].includes(t)) ? "users" : null;
+  const wantsRoleFootprintRanking = roleFootprintMetric !== null &&
+    (meaningful.some((t) => ["manager", "managers", "manages", "managed"].includes(t)) ||
+      (meaningful.includes("tech") &&
+        meaningful.some((t) => ["lead", "leads"].includes(t))));
+  const wantsManagerRanking = !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
-    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top"].includes(t)));
+    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top"].includes(t))));
   // Shared-role asks ("which clients share the same manager?", "clients
   // grouped by tech lead") want holders with 2+ clients grouped; token
   // search matched one stray record whose facts contain "same".
@@ -1878,7 +1903,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "list managers" / "show managers" want the managers themselves with
   // their clients; token search trailed a stray record match instead.
   const wantsManagerList =
-    !wantsManagerRanking &&
+    !wantsManagerRanking && !wantsRoleFootprintRanking &&
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     !meaningful.some((t) => ["clients", "client", "records", "record",
       "fresh", "stale", "missing", "questions", "question", "attention",
@@ -1932,6 +1957,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // a stray systems node never named them. Coverage asks ("no tech
   // lead") stay on the roleCoverage path above.
   const wantsTechLeadList =
+    !wantsRoleFootprintRanking &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t)) &&
     !roleCoverage.length && !wantsSharedTechLead &&
@@ -2205,8 +2231,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     ? "devices"
     : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users" : null;
   const wantsFootprintRanking = footprintMetric !== null &&
-    !meaningful.some((t) => ["manager", "managers", "manages", "managed",
-      "tech", "lead", "leads", "fresh", "stale", "missing", "questions",
+    !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
       "question", "attention", "oldest", "newest"].includes(t));
   let clientFootprintRanking = null;
   if (wantsFootprintRanking && evaluatedRecords.length) {
@@ -2293,7 +2318,104 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           break;
         }
       }
-      if (thresholdMatch && Number.isFinite(thresholdValue)) {
+      // Between-range asks ("clients with between 50 and 100
+      // users", Hinglish "50 aur 100 ke beech users wale clients",
+      // "50-100 users") want the inclusive band, never a decision
+      // record whose text mentions a user range.
+      const betweenMatch = rawQ.match(/\bbetween\s+(\d[\d,]*)\s+and\s+(\d[\d,]*)/)
+        || rawQ.match(/\b(\d[\d,]*)\s+(?:aur|and|to)\s+(\d[\d,]*)\s+(?:ke\s+)?beech\b/)
+        || rawQ.match(/\b(\d[\d,]*)\s*[-–]\s*(\d[\d,]*)\s+(?:users|devices)\b/);
+      // Ordinal asks ("second largest client by users", Hinglish
+      // "dusra sabse bada client") want that rank position.
+      const ORDINALS = { second: 2, "2nd": 2, third: 3, "3rd": 3,
+        fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
+      const ordinalWord = meaningful.find((t) => ORDINALS[t]);
+      const ordinal = ordinalWord ? ORDINALS[ordinalWord] : null;
+      // Slice asks ("top 3 clients by users", "smallest 3",
+      // "bottom 3", Hinglish "sabse bade 3 clients") want only
+      // that slice, ties at the cutoff shown, not the full roster
+      // under a most/fewest headline.
+      let sliceN = topN;
+      if (!sliceN) {
+        for (let i = 0; i < meaningful.length; i += 1) {
+          if (!/^\d+$/.test(meaningful[i])) continue;
+          const near = [meaningful[i - 1], meaningful[i + 1]];
+          if (near.some((t) => ["top", "bottom", "biggest", "largest",
+            "smallest", "fewest"].includes(t))) {
+            sliceN = Number(meaningful[i]);
+            break;
+          }
+        }
+      }
+      const wantsRange = meaningful.some((t) => ["range", "spread"].includes(t));
+      const ascending = [...clientFootprintRanking]
+        .sort((a, b) => (a.count - b.count)
+          || String(a.clientId).localeCompare(String(b.clientId)));
+      const sliceOf = (ranking, n) => {
+        if (ranking.length <= n) return ranking;
+        const cutoff = ranking[n - 1].count;
+        return ranking.filter((r, i) => i < n || r.count === cutoff);
+      };
+      if (betweenMatch) {
+        const lo = Math.min(Number(betweenMatch[1].replace(/,/g, "")),
+          Number(betweenMatch[2].replace(/,/g, "")));
+        const hi = Math.max(Number(betweenMatch[1].replace(/,/g, "")),
+          Number(betweenMatch[2].replace(/,/g, "")));
+        const inBand = clientFootprintRanking.filter((r) => r.count >= lo && r.count <= hi);
+        parts.push(inBand.length
+          ? `Clients with between ${lo} and ${hi} ${footprintMetric} (${inBand.length} of ${clientCount}): ${inBand.map((r) => `${r.label} ${r.count}`).join("; ")}.`
+          : `Clients with between ${lo} and ${hi} ${footprintMetric} (0 of ${clientCount}): none.`);
+      } else if (wantsRoleFootprintRanking) {
+        const byClientId = new Map(clientFootprintRanking.map((r) => [r.clientId, r]));
+        const roleGroups = [
+          ...(meaningful.some((t) => ["manager", "managers", "manages", "managed"].includes(t))
+            ? [{ type: "MANAGED_BY", noun: "manager", plural: "Managers" }] : []),
+          ...(meaningful.includes("tech") && meaningful.some((t) => ["lead", "leads"].includes(t))
+            ? [{ type: "TECH_LEAD", noun: "tech lead", plural: "Tech leads" }] : [])
+        ];
+        for (const group of roleGroups) {
+          const byHolder = new Map();
+          for (const e of edges) {
+            if (e?.type !== group.type || !byClientId.has(e.source)) continue;
+            const holder = nodeById.get(e.target)?.label || String(e.target);
+            if (!byHolder.has(holder)) byHolder.set(holder, []);
+            byHolder.get(holder).push(byClientId.get(e.source));
+          }
+          const holders = [...byHolder.entries()].map(([holder, clients]) => {
+            const sum = clients.reduce((acc, c) => acc + c.count, 0);
+            return { holder, clients, sum,
+              average: Math.round((sum / clients.length) * 10) / 10 };
+          }).sort((a, b) => ((wantsFootprintAverage ? b.average - a.average : b.sum - a.sum))
+            || a.holder.localeCompare(b.holder));
+          const ordered = wantsFewest ? [...holders].reverse() : holders;
+          const lead = ordered[0];
+          const leadFigure = wantsFootprintAverage
+            ? `${lead.average} ${footprintMetric} average per client (${lead.sum} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"})`
+            : `${lead.sum} ${footprintMetric} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}`;
+          parts.push(`${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}). ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
+        }
+      } else if (ordinal && ordinal <= clientCount) {
+        const ranked = wantsFewest ? ascending : clientFootprintRanking;
+        const pick = ranked[ordinal - 1];
+        const word = ordinalWord.replace(/^\d/, (d) => ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
+        parts.push(`${word[0].toUpperCase()}${word.slice(1)} ${wantsFewest ? "smallest" : "largest"} client by ${footprintMetric}: ${pick.label} (${pick.count} ${footprintMetric}, rank ${ordinal} of ${clientCount} clients, ${total} ${footprintMetric} total).`);
+      } else if (wantsRange) {
+        const smallest = ascending[0];
+        const largest = clientFootprintRanking[0];
+        const smallestAll = ascending.filter((r) => r.count === smallest.count);
+        const largestAll = clientFootprintRanking.filter((r) => r.count === largest.count);
+        parts.push(`${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} range: ${smallest.count} to ${largest.count} ${footprintMetric} (spread ${largest.count - smallest.count}), smallest ${smallestAll.map((r) => r.label).join(" and ")} (${smallest.count}${smallestAll.length > 1 ? " each" : ""}), largest ${largestAll.map((r) => r.label).join(" and ")} (${largest.count}${largestAll.length > 1 ? " each" : ""}), across ${clientCount} clients (total ${total}, average ${average}, median ${median}).`);
+      } else if (sliceN && sliceN >= 1 && !thresholdMatch) {
+        const ranked = wantsFewest || meaningful.includes("bottom")
+          ? ascending : clientFootprintRanking;
+        const shown = sliceOf(ranked, Math.min(sliceN, clientCount));
+        const tieNote = shown.length > sliceN
+          ? ` (${shown.length} shown: tie at the cutoff)` : "";
+        const label = ranked === ascending
+          ? `Smallest ${sliceN} clients by ${footprintMetric}`
+          : `Top ${sliceN} clients by ${footprintMetric}`;
+        parts.push(`${label}${tieNote}: ${shown.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+      } else if (thresholdMatch && Number.isFinite(thresholdValue)) {
         const inThreshold = clientFootprintRanking.filter((r) =>
           thresholdMatch.op === "gt" ? r.count > thresholdValue
             : thresholdMatch.op === "gte" ? r.count >= thresholdValue

@@ -4031,3 +4031,116 @@ test('26) ask person footprint average/median, common percentage denominator and
       /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
   }
 });
+
+test('27) ask top-N / smallest-N / ordinal / range / role-sum footprint questions answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-footprint-rank-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // QA-derived from graph.json footprint facts + edges. Users desc:
+  // CL-007 187, CL-002 164, CL-005 62, CL-004 43, CL-006 40,
+  // CL-009 39, CL-001 21, CL-003 5, CL-008 2, CL-010 2 (total 565).
+  // Manager sums: Tom Becker 187 (1 client), Kevin Nakamura 164 (1),
+  // Lucia Fernandez 128 (4), Harpreet Gill 86 (4).
+  // Tech-lead sums: Emily Sorensen 254 (3), Yuki Tanabe 227 (4),
+  // Marcus Whitfield 43, Aisha Bello 39, Chris Petrakis 2.
+
+  // Top 3 is a slice, not the full ranking: the 4th client
+  // (CL-004, 43) must not appear at all. No tie at the cutoff.
+  const top3 = ask('top 3 clients by users');
+  assert.equal(top3.ok, true);
+  assert.equal(top3.aggregate.exclusive, true);
+  assert.equal(top3.matchedCount, 0);
+  assert.match(top3.answer,
+    /CL-007 · Ahmed Medical Clinic[^\d]*187[\s\S]*CL-002 · Alder Manufacturing[^\d]*164[\s\S]*CL-005 · MacLeod & Lindgren Engineering[^\d]*62/);
+  assert.ok(!top3.answer.includes('CL-004'), 'top 3 must not list the 4th client');
+  assert.doesNotMatch(top3.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Smallest 3 ascending: the minimum tie (CL-008 + CL-010, 2 each)
+  // fits inside the slice, third is CL-003 (5); no tie at the
+  // cutoff, so no expansion and CL-001 (21) stays out.
+  const smallest3 = ask('smallest 3 clients by users');
+  assert.equal(smallest3.aggregate.exclusive, true);
+  assert.equal(smallest3.matchedCount, 0);
+  assert.match(smallest3.answer,
+    /CL-008 · Juniper Machining[^\d]*2[\s\S]*CL-010 · Johansson Property Management[^\d]*2[\s\S]*CL-003 · Rossi Foundation[^\d]*5/);
+  assert.ok(!smallest3.answer.includes('CL-001'),
+    'smallest 3 must not list the 4th-smallest client');
+  assert.doesNotMatch(smallest3.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Ordinal: second largest is CL-002 (164), not the largest.
+  const second = ask('second largest client by users');
+  assert.equal(second.aggregate.exclusive, true);
+  assert.equal(second.matchedCount, 0);
+  assert.match(second.answer, /[Ss]econd largest/);
+  assert.match(second.answer, /CL-002 · Alder Manufacturing[^\d]*164/);
+  assert.ok(!second.answer.includes('CL-007'),
+    'second largest must not headline the largest client');
+
+  // Inclusive range 50-100: only CL-005 (62) qualifies (1 of 10);
+  // neighbours CL-004 (43, below) and CL-002 (164, above) stay out.
+  // (No client sits exactly on 50/100, so the bounds themselves
+  // are not observable in this data.)
+  const between = ask('clients with between 50 and 100 users');
+  assert.equal(between.aggregate.exclusive, true);
+  assert.equal(between.matchedCount, 0);
+  assert.match(between.answer, /between 50 and 100 users \(1 of 10\)/);
+  assert.ok(between.answer.includes('CL-005 · MacLeod & Lindgren Engineering 62'));
+  for (const id of ['CL-004', 'CL-002', 'CL-007']) {
+    assert.ok(!between.answer.includes(id), `between-range must not list ${id}`);
+  }
+  assert.doesNotMatch(between.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Range: min 2 (CL-008 + CL-010 tied), max 187 (CL-007),
+  // spread 185.
+  const range = ask('range of users across clients');
+  assert.equal(range.aggregate.exclusive, true);
+  assert.equal(range.matchedCount, 0);
+  assert.match(range.answer, /CL-007 · Ahmed Medical Clinic/);
+  assert.match(range.answer, /CL-008 · Juniper Machining/);
+  assert.match(range.answer, /CL-010 · Johansson Property Management/);
+  assert.match(range.answer, /\b187\b/);
+  assert.match(range.answer, /\b185\b/);
+  assert.doesNotMatch(range.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Manager ranking is by summed users, not client count: Tom
+  // Becker's single client (187) beats Lucia's four (128).
+  const mgrUsers = ask("which manager's clients have the most users in total?");
+  assert.equal(mgrUsers.aggregate.exclusive, true);
+  assert.equal(mgrUsers.matchedCount, 0);
+  assert.match(mgrUsers.answer,
+    /Tom Becker[^\d]*187[\s\S]*Kevin Nakamura[^\d]*164[\s\S]*Lucia Fernandez[^\d]*128[\s\S]*Harpreet Gill[^\d]*86/);
+  assert.doesNotMatch(mgrUsers.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Tech-lead ranking likewise: Emily Sorensen 254 over Yuki
+  // Tanabe 227, despite Yuki leading more clients (4 vs 3).
+  const leadUsers = ask("which tech lead's clients have the most users in total?");
+  assert.equal(leadUsers.aggregate.exclusive, true);
+  assert.equal(leadUsers.matchedCount, 0);
+  assert.match(leadUsers.answer,
+    /Emily Sorensen[^\d]*254[\s\S]*Yuki Tanabe[^\d]*227[\s\S]*Marcus Whitfield[^\d]*43[\s\S]*Aisha Bello[^\d]*39[\s\S]*Chris Petrakis[^\d]*2/);
+  assert.doesNotMatch(leadUsers.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Hinglish top-3 answers identically to the English form.
+  const hinglishTop3 = ask('sabse bade 3 clients users ke hisaab se');
+  assert.equal(hinglishTop3.aggregate.exclusive, true);
+  assert.equal(hinglishTop3.matchedCount, 0);
+  assert.equal(hinglishTop3.answer, top3.answer);
+
+  // Guards: plain manager ranking stays by client count, plain
+  // most-users headline and threshold list unchanged.
+  const mgrCount = ask('who manages the most clients?');
+  assert.match(mgrCount.answer, /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  const mostUsers = ask('which client has the most users?');
+  assert.match(mostUsers.answer, /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
+  const threshold = ask('clients with more than 50 users');
+  assert.match(threshold.answer, /Clients with more than 50 users \(3 of 10\)/);
+});
