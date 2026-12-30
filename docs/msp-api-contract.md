@@ -16,6 +16,19 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
 | `windowDays` | integer (`1..3650`) | `30` | Invalid value → `HTTP 400` `{ ok: false, status: 400, error }` (zero state change) |
 | `asOf` | `YYYY-MM-DD` (valid calendar date) | Today (UTC) | Invalid format/calendar date → `HTTP 400` `{ ok: false, status: 400, error }` (zero state change) |
 
+### Top-Level Counts Contract (`computeSyntheticCounts` — Single Source of Truth)
+Both `GET /api/msp/summary` and `GET /api/msp/graph` (`counts` and `summary`) are computed by the single shared function `computeSyntheticCounts()` in `backend/msp-self-healing.mjs` over the live `.brain/synthetic-msp-state.json` working copy (never sample/mock):
+| Field | Exact Definition |
+| :--- | :--- |
+| `totalRecords` | Total synthetic client records currently in live working state (`10` seeded + any created via `POST /api/msp/records`). |
+| `fresh` | Records with zero active staleness or missing-info flags (`!flagged`). |
+| `stale` | Flagged records whose `ageDays === null` or `ageDays > windowDays` (past freshness window). |
+| `missingInfo` | Flagged records missing a verified date, compliance confirmation, or legacy `ARCH-08` migration plan (**note:** a record can be BOTH `stale` and `missingInfo`, so `fresh + stale + missingInfo` is NOT a disjoint partition of `totalRecords`; `fresh + openQuestions === totalRecords`). |
+| `openQuestions` | Total flagged records with an open human verification question (`totalRecords - fresh`). |
+| `changelogTotal` | Total audit entries in `.brain/synthetic-msp-changelog.jsonl`. |
+
+> **FOR-CLAUDE (Counts Reconciliation):** Always render top-bar and Focus counts directly from `graph.counts` (or `summary`), never from local fallback/seed counts (`0/10/0`) or by adding `fresh + stale + missingInfo`. On live synthetic state with 1 created record + 4 answered records, `totalRecords=11`, `fresh=4`, `stale=7`, `missingInfo=4`, `openQuestions=7` — `summary` and `graph.counts` are guaranteed 1:1 identical from `computeSyntheticCounts`.
+
 ### Node & Edge Shape (Orb Jaali)
 - **Every node:** `id`, `name` (also mirrored as `label`), `domain`, `status` (`"fresh" | "stale" | "missing-info"` for client records, `"reference"` for synthetic reference nodes), `stalenessDays` (integer days or `null` when undated, mirrored as `ageDays` on client records), plus `isClientRecord`, `state`, `hasMissingInfo`, `lastVerified`, `reasons`, `openQuestionField`, `openQuestionId`.
 - **Every edge:** `source`, `target`, `relation` (also mirrored as `type`), `weight`. Derived from synthetic dataset links plus deterministic `record.relations` matching; unresolved targets are skipped so **every edge endpoint exists in `nodes`**.
