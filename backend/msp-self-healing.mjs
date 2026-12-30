@@ -1595,7 +1595,9 @@ const AGGREGATE_VOCAB = new Set([
   "action", "actions", "next", "first", "manages", "managed", "manager",
   "managers", "most", "fewest", "least", "busiest", "per", "each",
   "changed", "changes", "change", "update", "updates", "should", "i",
-  "information", "hello", "hi", "hey", "help", "can", "you", "capabilities"
+  "information", "hello", "hi", "hey", "help", "can", "you", "capabilities",
+  "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
+  "great", "nice", "cool"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1635,14 +1637,37 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsClientList =
     meaningful.some((t) => ["list", "all"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
-    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing"].includes(t));
+    !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale"].includes(t));
   // "what changed recently?" is about the changelog, not the newest record.
   const wantsChanges = meaningful.some((t) => ["changed", "changes", "change", "update", "updates"].includes(t));
   // Greeting / help asks ("hello", "help", "what can you do?") want the
   // capability list, not a stray node whose facts contain "can".
+  const SMALLTALK = ["hello", "hi", "hey", "help", "capabilities", "can", "you",
+    "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
+    "great", "nice", "cool"];
   const wantsHelp =
     meaningful.some((t) => ["hello", "hi", "hey", "help", "capabilities"].includes(t)) ||
-    (meaningful.includes("can") && meaningful.includes("you"));
+    (meaningful.includes("can") && meaningful.includes("you")) ||
+    // Pure smalltalk ("thank you", "ok", "bye") gets the capability list,
+    // not a stray node/record whose text contains the word. The all-tokens
+    // guard keeps "no open questions" on the questions path.
+    meaningful.every((t) => SMALLTALK.includes(t));
+  // "which clients are fresh?" / "show stale records" want the records in
+  // that state itself; token search matched every record for "fresh" even
+  // though none are fresh. Exclusive for the same reason as attention.
+  const wantsStatusList =
+    meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
+    !meaningful.some((t) => ["manages", "managed", "manager", "managers",
+      "missing", "questions", "question", "oldest", "newest", "attention",
+      "changed", "changes", "change", "update", "updates"].includes(t));
+  // "list projects" / "show topics" want that domain's labels (already in
+  // parts above) without client-record token matches trailing behind.
+  const wantsDomainList =
+    meaningful.some((t) => AGGREGATE_DOMAINS.includes(t)) &&
+    !meaningful.some((t) => ["clients", "client", "records", "record",
+      "fresh", "stale", "missing", "questions", "question", "manages",
+      "managed", "manager", "managers", "attention", "oldest", "newest",
+      "changed", "changes", "change", "update", "updates"].includes(t));
   // "which clients are missing information?" wants the missing-info queue
   // itself; token search matched stale-noise records instead.
   const wantsMissingList =
@@ -1684,7 +1709,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push("No MANAGED_BY relations in the graph, so no manager ranking exists.");
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsClientList || wantsChanges || wantsHelp || wantsMissingList;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1692,6 +1717,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const describe = (r) => `${r.label} (${r.ageDays === null ? "unverified" : `${r.ageDays}d since ${r.lastVerified}`}${r.reasons?.length ? `, ${r.reasons.join(", ")}` : ""})`;
     if (wantsHelp) {
       parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Dump saves a note locally; Sync re-reads the graph and freshness summary.");
+    }
+    if (wantsStatusList) {
+      for (const state of ["fresh", "stale"]) {
+        if (!meaningful.includes(state)) continue;
+        const inState = oldestFirst.filter((r) => r.status === state);
+        parts.push(inState.length
+          ? `${state[0].toUpperCase()}${state.slice(1)} records (${inState.length}, oldest first): ${inState.map(describe).join("; ")}.`
+          : `No records are ${state}: ${state === "fresh" ? "every record is flagged stale or incomplete" : "every record is fresh"}.`);
+      }
     }
     if (wantsMissingList) {
       const missing = oldestFirst.filter((r) => hasMissingInfoReasons(r.reasons));

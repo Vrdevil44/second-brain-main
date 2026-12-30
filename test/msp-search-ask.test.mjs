@@ -256,6 +256,28 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(whyStale.answer, /CL-001 · Rossi Fabrication \[stale/);
   assert.doesNotMatch(whyStale.answer, /CL-002/);
 
+  // Fresh/stale status asks list records in that state (honest empty for
+  // fresh), domain lists carry no client-record noise, and pure smalltalk
+  // gets the capability list instead of stray token matches.
+  const fresh = ask('which clients are fresh?');
+  assert.equal(fresh.aggregate.exclusive, true);
+  assert.match(fresh.answer, /No records are fresh: every record is flagged/);
+  assert.doesNotMatch(fresh.answer, /Matched \d+ synthetic MSP record/);
+  const stale = ask('show stale records');
+  assert.equal(stale.aggregate.exclusive, true);
+  assert.match(stale.answer, /Stale records \(10, oldest first\): CL-001/);
+  assert.doesNotMatch(stale.answer, /Clients \(10\)/);
+  const projects = ask('list projects');
+  assert.equal(projects.aggregate.exclusive, true);
+  assert.match(projects.answer, /Projects \(10\):/);
+  assert.doesNotMatch(projects.answer, /Matched \d+ synthetic MSP record/);
+  for (const q of ['thank you', 'ok', 'bye']) {
+    const small = ask(q);
+    assert.equal(small.aggregate.exclusive, true, q);
+    assert.match(small.answer, /Ask me about the synthetic MSP graph/, q);
+    assert.doesNotMatch(small.answer, /Portal Sidebar Layout|Matched \d+ synthetic/, q);
+  }
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
