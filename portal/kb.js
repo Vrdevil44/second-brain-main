@@ -65,7 +65,7 @@
     const opened = store.get('sb.kb.open', {});
     const card = (id, title, sub, docsNote, acc = true) => { const body = el('div', { class: 'kb-body' }); const note = el('p', { class: 'kb-docs-note', text: docsNote }); R.sec[id] = body;
       if (!acc) return el('section', { class: 'kb-card', id: 'kb-sec-' + id }, el('h2', { text: title }), el('div', { class: 'kb-sub', text: sub }), note, body);
-      const d = el('details', { class: 'kb-card', id: 'kb-sec-' + id }, el('summary', {}, title), el('div', { class: 'kb-sub', text: sub }), note, body); d.open = opened[id] !== false; d.addEventListener('toggle', () => { const o = store.get('sb.kb.open', {}); o[id] = d.open; store.set('sb.kb.open', o); }); return d; };
+      const d = el('details', { class: 'kb-card', id: 'kb-sec-' + id }, el('summary', {}, title), el('div', { class: 'kb-sub', text: sub }), note, body); d.open = true; d.addEventListener('toggle', () => { const o = store.get('sb.kb.open', {}); o[id] = d.open; store.set('sb.kb.open', o); }); return d; };
     const d = (id) => SECTIONS.find((s) => s[0] === id)[1];
     main.replaceChildren(
       el('div', { class: 'kb-h' }, el('i', { class: 'kb-dot' }), 'How the brain works, right now'), R.tiles,
@@ -86,6 +86,7 @@
       card('log', d('log'), 'The ship\u2019s log, newest first, written only when something actually happened.', 'Keeps loading as you scroll.'),
       card('build', d('build'), 'The workshop board: what is built, what is on the bench, what is still on the drawing board.', 'Phases with their status.'),
       card('standing', d('standing'), 'How fresh and how complete the brain is overall.', 'Freshness of client records and how many documents a person has verified.'));
+    main.querySelectorAll('.kb-card').forEach((c, i) => c.style.setProperty('--i', String(i)));
     // current-section highlight
     const secEls = SECTIONS.map(([id]) => document.getElementById('kb-sec-' + id));
     const onScroll = () => { let cur = SECTIONS[0][0]; for (const [i, e] of secEls.entries()) if (e && e.getBoundingClientRect().top < 170) cur = SECTIONS[i][0]; nav.querySelectorAll('.kb-chip').forEach((b) => b.classList.toggle('cur', b.dataset.s === cur)); };
