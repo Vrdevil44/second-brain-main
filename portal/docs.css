@@ -53,3 +53,13 @@ table.dx-table { width: 100%; border-collapse: collapse; }
 @media (max-width: 760px) { .dx-org { grid-template-columns: 1fr; } .dx-form { grid-template-columns: 1fr; } }
 .dx-asset { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
 @media (max-width: 900px) { .dx-asset { grid-template-columns: 1fr; } }
+.dx-badge.live { color: var(--teal); border-color: rgba(63,224,207,.5); }
+.dx-badge.off { color: var(--red); border-color: rgba(255,107,107,.6); }
+.dx-note.err { color: var(--red); border-color: rgba(255,107,107,.6); }
+.dx-subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
+.dx-subtabs button { background: transparent; color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; }
+.dx-subtabs button.on { border-color: var(--teal); color: var(--teal); }
+.dx-top-actions { margin: 0 0 14px; }
+.dx-inner { margin: 10px 0; }
+.dx-table .vault { font-family: ui-monospace, Consolas, monospace; color: var(--purple); }
+.dx-form input.vault { font-family: ui-monospace, Consolas, monospace; color: var(--purple); }

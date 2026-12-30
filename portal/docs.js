@@ -1,127 +1,151 @@
-/* Documentation view: organizations, assets from templates, revisions, verify, templates, guides.
- * Synthetic fixture (docs-data.json). Edits are kept in this browser (localStorage) until the backend
- * endpoints exist. No network except same-origin docs-data.json. */
+/* Documentation view, live on the synthetic doc API (/api/doc/*) of the local backend.
+ * Organizations, documents at three levels with revisions, passwords (vault pointers only),
+ * configurations, templates, adaptive onboarding. No fixture: if the backend is down it says so. */
 (() => {
   'use strict';
-  const KEY = 'sb.docs.edits.v1';
-  const GROUP_ORDER = ['At a Glance', 'Agreements and Exceptions', 'Infrastructure Register', 'Network Detail', 'Services and Applications', 'Protection', 'Lifecycle Records'];
-  const main = document.getElementById('dx-main');
-  let D = null; let edits = {}; let view = { tab: 'orgs', org: null, group: null, asset: null, q: '' };
+  const BASE = ((window.BRAIN_CONFIG && window.BRAIN_CONFIG.MSP_BASE) || 'http://127.0.0.1:3000') + '/api/doc';
+  const LEVELS = [['', 'All'], ['guide', 'Guides'], ['client-profile', 'Client profile'], ['user-profile', 'User profile']];
+  const STATUSES = ['draft', 'reviewed', 'verified', 'stale'];
+  const main = document.getElementById('dx-main'); const modeEl = document.getElementById('dx-mode');
+  let view = { tab: 'orgs', orgId: null, sub: 'documents', level: '', docId: null, pwId: null, cfgId: null };
+  let msg = null;
 
   const el = (tag, attrs, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v); }
-    for (const kid of kids.flat()) if (kid != null) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
     return n;
   };
-  const load = () => { try { edits = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { edits = {}; } };
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(edits)); } catch { /* storage full or blocked */ } };
-  const tpl = (slug) => D.templates.find((t) => t.slug === slug);
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-  const asset = (a) => { const e = edits[a.id]; return e ? { ...a, values: { ...a.values, ...(e.values || {}) }, lastVerified: e.lastVerified || a.lastVerified, revisions: [...a.revisions, ...(e.revisions || [])] } : a; };
-  const assetsOf = (orgId) => D.assets.filter((a) => a.orgId === orgId).map(asset);
-  const ageDays = (iso) => Math.floor((Date.parse(today() + 'T00:00:00Z') - Date.parse(iso + 'T00:00:00Z')) / 86400000);
-  const isEmpty = (v) => v === '' || v == null || (Array.isArray(v) && !v.length);
-  function stateOf(a) {
-    const t = tpl(a.template);
-    if (t.fields.some((f) => f.required && f.type !== 'checkbox' && isEmpty(a.values[f.name]))) return 'missing';
-    return ageDays(a.lastVerified) > D.freshnessDays ? 'stale' : 'fresh';
+  async function api(path, opts) {
+    let r;
+    try { r = await fetch(BASE + path, opts ? { ...opts, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opts.body) } : { cache: 'no-store' }); }
+    catch { const e = new Error('offline'); e.offline = true; throw e; }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) { const e = new Error(j.error || ('HTTP ' + r.status)); e.detail = j; throw e; }
+    return j;
   }
-  const pill = (s, n) => el('span', { class: 'pill ' + s, text: (n != null ? n + ' ' : '') + s });
-  const health = (list) => { const c = { fresh: 0, stale: 0, missing: 0 }; list.forEach((a) => { c[stateOf(a)]++; }); return c; };
+  const setMode = (live) => { modeEl.textContent = live ? 'LIVE · synthetic · ' + new URL(BASE).host : 'BOX OFFLINE · ' + new URL(BASE).host; modeEl.className = 'dx-badge ' + (live ? 'live' : 'off'); };
+  const pill = (s, text) => el('span', { class: 'pill ' + s, text: text || s });
+  const stPill = (s) => pill(s === 'verified' ? 'fresh' : s === 'stale' ? 'stale' : s === 'draft' || s === 'needs-review' ? 'missing' : '', s);
+  const note = () => msg ? el('div', { class: 'dx-note' + (msg.err ? ' err' : ''), role: 'status', text: msg.text }) : null;
+  const go = (patch) => { view = { ...view, ...patch }; msg = null; render(); };
+  const fail = (e) => { if (e.offline) { setMode(false); main.replaceChildren(el('div', { class: 'dx-note err', text: 'The backend is not answering. Start it with npm run dev:all, then Reload.' })); } else { msg = { err: true, text: 'Not saved: ' + e.message }; render(); } };
 
-  function render() {
+  async function render() {
     document.querySelectorAll('#dx-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === view.tab));
-    main.replaceChildren();
-    if (!D) return;
-    if (view.tab === 'templates') return renderTemplates();
-    if (view.tab === 'guides') return renderGuides();
-    if (view.org && view.asset) return renderAsset();
-    if (view.org) return renderOrg();
-    renderOrgs();
+    try {
+      main.replaceChildren(el('p', { class: 'dx-muted', text: 'Loading…' }));
+      let node;
+      if (view.tab === 'templates') node = await renderTemplates();
+      else if (view.tab === 'onboard') node = await renderOnboard();
+      else if (view.orgId && view.docId) node = await renderDoc();
+      else if (view.orgId && view.pwId) node = await renderPw();
+      else if (view.orgId && view.cfgId) node = await renderCfg();
+      else if (view.orgId) node = await renderOrg();
+      else node = await renderOrgs();
+      setMode(true); main.replaceChildren(note(), node);
+    } catch (e) { fail(e); }
   }
 
-  function renderOrgs() {
-    const q = view.q.toLowerCase();
-    const search = el('input', { class: 'dx-search', type: 'search', placeholder: 'Search organizations', value: view.q, 'aria-label': 'Search organizations', oninput: (e) => { view.q = e.target.value; const pos = e.target.selectionStart; render(); const i = main.querySelector('.dx-search'); i.focus(); i.setSelectionRange(pos, pos); } });
-    const rows = D.orgs.filter((o) => !q || (o.name + ' ' + o.industry + ' ' + o.id).toLowerCase().includes(q)).map((o) => {
-      const h = health(assetsOf(o.id));
-      return el('tr', { class: 'row', tabindex: '0', onclick: () => { view = { ...view, org: o.id, group: null, asset: null }; render(); }, onkeydown: (e) => { if (e.key === 'Enter') { view = { ...view, org: o.id, group: null, asset: null }; render(); } } },
-        el('td', { text: o.id }), el('td', { text: o.name }), el('td', { text: o.industry }), el('td', { text: o.users + ' users · ' + o.devices + ' devices' }), el('td', { text: o.lead || '' }),
-        el('td', {}, pill('fresh', h.fresh), pill('stale', h.stale), pill('missing', h.missing)));
-    });
-    main.append(el('p', { class: 'dx-muted', text: D.orgs.length + ' synthetic organizations. Every organization shows the same sidebar, like IT Glue.' }), search,
-      el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['ID', 'Organization', 'Industry', 'Size', 'Technical lead', 'Health'].map((h) => el('th', { text: h })))), el('tbody', {}, rows)));
+  async function renderOrgs() {
+    const { organizations } = await api('/orgs');
+    const body = organizations.length ? el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Organization', 'Identity', 'Users', 'Documents', 'Open questions'].map((h) => el('th', { text: h })))),
+      el('tbody', {}, organizations.map((o) => { const c = o.counts || {}; return el('tr', { class: 'row', tabindex: '0', onclick: () => go({ orgId: o.orgId, sub: 'documents', level: '' }), onkeydown: (e) => { if (e.key === 'Enter') go({ orgId: o.orgId, sub: 'documents', level: '' }); } },
+        el('td', { text: o.name }), el('td', { text: o.identityModel }), el('td', { text: o.userCount }), el('td', {}, pill('fresh', (c.verifiedDocs || 0) + ' verified'), pill('missing', (c.draftDocs || 0) + ' draft')), el('td', { text: c.openQuestions || 0 })); })))
+      : el('div', { class: 'dx-card' }, el('h2', { text: 'No organizations yet' }), el('p', { class: 'dx-muted', text: 'Onboard a client and the brain builds the expected structure, or load three synthetic demo clients (cloud, hybrid, on-prem).' }));
+    return el('div', {}, el('div', { class: 'dx-actions dx-top-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: () => go({ tab: 'onboard' }), text: 'Onboard a new client' }), el('button', { type: 'button', class: 'dx-btn', onclick: loadDemo, text: 'Load 3 demo clients' })), body);
+  }
+  async function loadDemo() {
+    const demos = [{ name: 'Demo Cloud Studio', identityModel: 'cloud', userCount: 14, backupPlatform: 'M365 Backup' }, { name: 'Demo Hybrid Clinic', identityModel: 'hybrid', userCount: 38, mfaProvider: 'Duo', backupPlatform: 'Veeam' }, { name: 'Demo OnPrem Workshop', identityModel: 'on-prem', userCount: 22, m365Enabled: false, backupPlatform: 'Datto' }];
+    try { for (const d of demos) { try { await api('/onboard', { method: 'POST', body: d }); } catch (e) { if (e.offline) throw e; } } msg = { text: 'Demo clients created from the onboarding rules. All of it is draft until reviewed.' }; render(); } catch (e) { fail(e); }
   }
 
-  function renderOrg() {
-    const o = D.orgs.find((x) => x.id === view.org); const all = assetsOf(o.id);
-    const groups = GROUP_ORDER.map((g) => ({ g, items: all.filter((a) => tpl(a.template).group === g) })).filter((x) => x.items.length || x.g === 'At a Glance' || x.g === 'Agreements and Exceptions');
-    if (!view.group) view.group = groups[0].g;
-    const side = el('nav', { class: 'dx-side', 'aria-label': 'Organization sections' });
-    side.append(el('button', { type: 'button', class: view.group === '__all' ? 'on' : '', onclick: () => { view.group = '__all'; render(); } }, el('span', { text: 'All items' }), el('span', { class: 'count', text: all.length })));
-    for (const { g, items } of groups) {
-      const bad = items.filter((a) => stateOf(a) !== 'fresh').length;
-      side.append(el('button', { type: 'button', class: view.group === g ? 'on' : '', onclick: () => { view.group = g; render(); } }, el('span', { text: g }), el('span', { class: 'count', text: items.length + (bad ? ' · ' + bad + '!' : '') })));
-    }
-    const shown = view.group === '__all' ? all : (groups.find((x) => x.g === view.group) || { items: [] }).items;
-    const h = health(all);
-    const list = shown.length ? el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Item', 'Type', 'Owner', 'Last verified', 'State'].map((t) => el('th', { text: t })))),
-      el('tbody', {}, shown.map((a) => el('tr', { class: 'row', tabindex: '0', onclick: () => { view.asset = a.id; render(); }, onkeydown: (e) => { if (e.key === 'Enter') { view.asset = a.id; render(); } } },
-        el('td', { text: a.name }), el('td', { text: tpl(a.template).name }), el('td', { text: a.owner }), el('td', { text: a.lastVerified + ' (' + ageDays(a.lastVerified) + 'd)' }), el('td', {}, pill(stateOf(a))))))) : el('p', { class: 'dx-muted', text: 'Nothing documented in this group yet. This group always shows; the brain flags it as missing.' });
-    main.append(el('div', { class: 'dx-crumbs' }, el('a', { onclick: () => { view = { ...view, org: null, asset: null }; render(); }, text: 'Organizations' }), ' / ' + o.name),
-      el('div', { class: 'dx-card' }, el('h2', { text: o.name }), el('div', { class: 'dx-muted', text: o.legal + ' · ' + o.industry + ' · ' + o.tier + ' · stack ' + o.archetype + ' · account manager ' + o.manager }), el('div', {}, pill('fresh', h.fresh), pill('stale', h.stale), pill('missing', h.missing))),
-      el('div', { class: 'dx-org' }, side, el('div', {}, list)));
-  }
-
-  function renderAsset() {
-    const base = D.assets.find((a) => a.id === view.asset); const a = asset(base); const t = tpl(a.template); const o = D.orgs.find((x) => x.id === a.orgId);
-    const inputs = {};
+  async function renderOnboard() {
+    const { questions } = await api('/onboard/questions');
+    const fields = {};
     const form = el('div', { class: 'dx-form' });
-    for (const f of t.fields) {
-      const v = a.values[f.name]; let inp;
-      if (f.type === 'long_text') inp = el('textarea', { rows: '3' }); else if (f.type === 'select') inp = el('select', {}, ...(f.options || []).map((op) => el('option', { value: op, text: op }))); else if (f.type === 'checkbox') inp = el('input', { type: 'checkbox' }); else if (f.type === 'number') inp = el('input', { type: 'number' }); else if (f.type === 'date') inp = el('input', { type: 'date' }); else inp = el('input', { type: 'text' });
-      if (f.type === 'checkbox') inp.checked = !!v; else if (f.type === 'multi_select') inp.value = Array.isArray(v) ? v.join(', ') : String(v || ''); else inp.value = v == null ? '' : v;
-      if (f.type === 'vault_ref') inp.classList.add('vault');
-      if (f.required && f.type !== 'checkbox' && isEmpty(v)) inp.classList.add('empty');
-      inputs[f.name] = inp;
-      form.append(el('label', { class: f.type === 'long_text' ? 'wide' : '' }, el('span', {}, f.label, f.required ? el('span', { class: 'req', text: ' *' }) : null, f.type === 'vault_ref' ? ' · vault reference only, no secret stored' : ''), inp));
+    for (const q of questions) {
+      let inp;
+      if (q.options) inp = el('select', {}, ...q.options.map((o) => el('option', { value: o, text: o })));
+      else if (q.type === 'boolean') { inp = el('input', { type: 'checkbox' }); inp.checked = q.default !== false; }
+      else if (q.type === 'number') { inp = el('input', { type: 'number' }); inp.value = q.default ?? ''; }
+      else { inp = el('input', { type: 'text' }); inp.value = Array.isArray(q.default) ? q.default.join(', ') : (q.default ?? ''); }
+      fields[q.id] = { q, inp };
+      form.append(el('label', { class: q.type === 'string' && q.id === 'name' ? 'wide' : '' }, el('span', {}, q.question, q.required ? el('span', { class: 'req', text: ' *' }) : null), inp));
     }
-    const getValues = () => { const out = {}; for (const f of t.fields) { const i = inputs[f.name]; out[f.name] = f.type === 'checkbox' ? i.checked : f.type === 'number' ? (i.value === '' ? '' : Number(i.value)) : f.type === 'multi_select' ? i.value.split(',').map((s) => s.trim()).filter(Boolean) : i.value; } return out; };
-    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-    const doSave = (verifyOnly) => {
-      const cur = verifyOnly ? a.values : getValues(); const e = edits[a.id] || { values: {}, revisions: [] };
-      const changed = t.fields.filter((f) => !same(cur[f.name], a.values[f.name]));
-      if (!changed.length && !verifyOnly) return;
-      const rev = { rev: a.revisions.length + 1, at: today(), by: 'You (demo)', note: verifyOnly ? 'Verified, still correct' : 'Edited ' + changed.map((f) => f.label).join(', '), diff: changed.map((f) => ({ f: f.label, from: a.values[f.name], to: cur[f.name] })) };
-      e.values = { ...e.values, ...Object.fromEntries(changed.map((f) => [f.name, cur[f.name]])) }; e.lastVerified = today(); e.revisions = [...(e.revisions || []), rev];
-      edits[a.id] = e; save(); render();
+    const preview = el('div', { class: 'dx-muted' });
+    const answers = () => { const a = {}; for (const [id, { q, inp }] of Object.entries(fields)) { if (q.type === 'boolean') a[id] = inp.checked; else if (q.type === 'number') { if (inp.value !== '') a[id] = Number(inp.value); } else if (q.type === 'string[]') a[id] = inp.value.split(',').map((s) => s.trim()).filter(Boolean); else if (inp.value !== '') a[id] = inp.value; } return a; };
+    const refresh = async () => {
+      const im = fields.identityModel.inp.value; const { templates } = await api('/templates?condition=' + encodeURIComponent(im));
+      preview.replaceChildren(el('strong', { text: 'The brain will create, as drafts to review: ' }), templates.length + ' documents (' + templates.map((t) => t.title).join(', ') + '), plus password pointers and configuration skeletons for the ' + im + ' setup.');
     };
-    const fmt = (x) => Array.isArray(x) ? x.join(', ') : String(x == null || x === '' ? '(empty)' : x);
-    const revs = [...a.revisions].reverse().map((r) => el('div', { class: 'dx-rev' }, el('div', {}, 'r' + r.rev + ' · ', el('small', { text: r.at + ' · ' + r.by })), el('div', { text: r.note }), ...(r.diff || []).map((d) => el('div', { class: 'dx-diff' }, d.f + ': ', el('del', { text: fmt(d.from) }), ' → ', el('ins', { text: fmt(d.to) })))));
-    const rel = a.related.map((id) => { const r = D.assets.find((x) => x.id === id); return r ? el('a', { onclick: () => { view.asset = id; render(); }, text: r.name + ' · ' + stateOf(asset(r)) }) : null; });
-    main.append(el('div', { class: 'dx-crumbs' }, el('a', { onclick: () => { view = { ...view, org: null, asset: null }; render(); }, text: 'Organizations' }), ' / ', el('a', { onclick: () => { view.asset = null; render(); }, text: o.name }), ' / ' + t.name),
-      el('div', { class: 'dx-asset' },
-        el('div', {}, el('div', { class: 'dx-card' }, el('h2', { text: a.name }), el('div', { class: 'dx-muted', text: t.description || t.group }), el('div', {}, pill(stateOf(a)), el('span', { class: 'dx-muted', text: ' owner ' + a.owner + ' · last verified ' + a.lastVerified + ' · re-verify every ' + D.freshnessDays + ' days' })), form,
-          el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: () => doSave(false), text: 'Save revision' }), el('button', { type: 'button', class: 'dx-btn', onclick: () => doSave(true), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: () => { view.asset = null; render(); }, text: 'Back' })))),
-        el('div', {}, el('div', { class: 'dx-card' }, el('h2', { text: 'Related items' }), el('div', { class: 'dx-rel' }, ...(rel.some(Boolean) ? rel : [el('span', { class: 'dx-muted', text: 'None linked yet.' })]))), el('div', { class: 'dx-card' }, el('h2', { text: 'Revision history' }), ...revs))));
+    fields.identityModel.inp.addEventListener('change', refresh); refresh().catch(() => {});
+    const go2 = async () => { const a = answers(); if (!a.name) { msg = { err: true, text: 'A client name is needed.' }; render(); return; } try { const r = await api('/onboard', { method: 'POST', body: a }); msg = { text: 'Created ' + r.organization.name + ': ' + r.created.documents + ' documents, ' + r.created.passwords + ' password pointers, ' + r.created.configurations + ' configurations. Review each one.' }; view = { ...view, tab: 'orgs', orgId: r.orgId, sub: 'documents', level: '' }; render(); } catch (e) { fail(e); } };
+    return el('div', { class: 'dx-card' }, el('h2', { text: 'Onboard a new client' }), el('p', { class: 'dx-muted', text: 'Answer a few questions. The expected structure is created at once as drafts: documents at three levels, password pointers (no secrets), configuration skeletons. You then review and edit everything.' }), form, el('div', { class: 'dx-card dx-inner' }, preview), el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: go2, text: 'Create the structure' }), el('button', { type: 'button', class: 'dx-btn', onclick: () => go({ tab: 'orgs' }), text: 'Cancel' })));
   }
 
-  function renderTemplates() {
-    const byGroup = GROUP_ORDER.map((g) => ({ g, items: D.templates.filter((t) => t.group === g) })).filter((x) => x.items.length);
-    main.append(el('p', { class: 'dx-muted', text: D.templates.length + ' asset templates. A template is the expected structure for a kind of item; each client gets the ones it needs, and the brain checks the required fields.' }),
-      ...byGroup.map(({ g, items }) => el('div', { class: 'dx-card' }, el('h2', { text: g }), ...items.map((t) => el('details', {}, el('summary', { text: t.name + ' · ' + t.fields.length + ' fields · ' + t.fields.filter((f) => f.required).length + ' required' }), el('div', { class: 'dx-muted', text: t.description }), el('ul', {}, ...t.fields.map((f) => el('li', { text: f.label + ' (' + f.type + (f.required ? ', required' : '') + ')' }))))))));
+  async function renderOrg() {
+    const o = await api('/orgs/' + encodeURIComponent(view.orgId)); const org = o.organization; const c = o.counts;
+    const subs = [['documents', 'Documents', c.documents], ['passwords', 'Passwords', c.passwords], ['configurations', 'Configurations', c.configurations], ['questions', 'To review', (o.openQuestions || []).length]];
+    const tabs = el('div', { class: 'dx-subtabs' }, subs.map(([k, label, n]) => el('button', { type: 'button', class: view.sub === k ? 'on' : '', onclick: () => go({ sub: k }), text: label + ' · ' + n })));
+    let content;
+    if (view.sub === 'documents') {
+      const lv = el('div', { class: 'dx-subtabs' }, LEVELS.map(([k, label]) => el('button', { type: 'button', class: view.level === k ? 'on' : '', onclick: () => go({ level: k }), text: label })));
+      const { documents } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/documents' + (view.level ? '?level=' + view.level : ''));
+      content = el('div', {}, lv, el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Document', 'Level', 'Domain', 'Version', 'State'].map((h) => el('th', { text: h })))),
+        el('tbody', {}, documents.map((d) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ docId: d.docId }), onkeydown: (e) => { if (e.key === 'Enter') go({ docId: d.docId }); } }, el('td', { text: d.title }), el('td', { text: d.level }), el('td', { text: d.domain }), el('td', { text: 'v' + d.version }), el('td', {}, stPill(d.status), d.contentSource && d.contentSource.includes('placeholder') ? pill('missing', 'placeholder') : null))))));
+    } else if (view.sub === 'passwords') {
+      const { passwords } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/passwords');
+      content = el('div', {}, el('p', { class: 'dx-muted', text: 'Pointers to the vault only. A secret is never stored or shown here.' }), el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Name', 'Category', 'Vault', 'Reference', 'MFA', 'Last rotated'].map((h) => el('th', { text: h })))),
+        el('tbody', {}, passwords.map((p) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ pwId: p.pwId }), onkeydown: (e) => { if (e.key === 'Enter') go({ pwId: p.pwId }); } }, el('td', { text: p.name }), el('td', { text: p.category }), el('td', { text: p.vaultProvider }), el('td', { class: 'vault', text: p.vaultRef }), el('td', { text: p.mfaRequired ? 'yes' : 'no' }), el('td', {}, p.lastRotated || pill('missing', 'never')))))));
+    } else if (view.sub === 'configurations') {
+      const { configurations } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/configurations');
+      content = el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Name', 'Type', 'Vendor / model', 'Environment', 'Status'].map((h) => el('th', { text: h })))),
+        el('tbody', {}, configurations.map((g) => el('tr', { class: 'row', tabindex: '0', onclick: () => go({ cfgId: g.cfgId }), onkeydown: (e) => { if (e.key === 'Enter') go({ cfgId: g.cfgId }); } }, el('td', { text: g.name }), el('td', { text: g.type }), el('td', { text: [g.vendor, g.model].filter(Boolean).join(' ') || '(not filled in)' }), el('td', { text: g.environment }), el('td', {}, stPill(g.status))))));
+    } else {
+      content = el('div', {}, (o.openQuestions || []).length ? (o.openQuestions).map((q) => el('div', { class: 'dx-card dx-inner' }, el('a', { onclick: () => { if (q.targetType === 'document') go({ docId: q.targetId }); }, text: q.question }), el('div', { class: 'dx-muted', text: q.level + ' · ' + q.domain }))) : el('p', { class: 'dx-muted', text: 'Nothing waiting for review.' }));
+    }
+    return el('div', {}, el('div', { class: 'dx-crumbs' }, el('a', { onclick: () => go({ orgId: null }), text: 'Organizations' }), ' / ' + org.name),
+      el('div', { class: 'dx-card' }, el('h2', { text: org.name }), el('div', { class: 'dx-muted', text: org.identityModel + ' identity · ' + org.userCount + ' users · MFA ' + org.mfaProvider + ' · backup ' + org.backupPlatform + ' · domains: ' + org.domains.join(', ') }), pill('fresh', c.verifiedDocs + ' verified'), pill('missing', c.draftDocs + ' draft')), tabs, content);
   }
 
-  function renderGuides() {
-    main.append(el('div', { class: 'dx-note', text: 'Placeholders only. The MSP standard guide library (user creation with hybrid, cloud and on-prem branches, profiles, main operations) has not been supplied. Nothing here is real guidance.' }),
-      el('div', { class: 'dx-card' }, el('h2', { text: 'Three levels' }), el('p', { class: 'dx-muted', text: 'Guides apply to every client. Client profile documents belong to one organization. User profile documents belong to one person.' })),
-      ...D.guides.map((g) => el('div', { class: 'dx-card' }, el('h2', { text: g.title }), el('pre', { text: g.body }))));
+  const back = (key) => () => go({ [key]: null });
+  async function renderDoc() {
+    const { document: d } = await api('/documents/' + encodeURIComponent(view.docId)); const revs = (await api('/documents/' + encodeURIComponent(view.docId) + '/revisions')).revisions || [];
+    const title = el('input', { type: 'text', value: d.title }); const bodyEl = el('textarea', { rows: '12' }); bodyEl.value = d.body; const reason = el('input', { type: 'text', placeholder: 'Why this change (kept in the revision)' });
+    const save = (extra) => async () => { try { await api('/documents/' + encodeURIComponent(d.docId), { method: 'PATCH', body: { title: title.value, body: bodyEl.value, reason: reason.value || undefined, ...extra } }); msg = { text: extra ? 'Marked ' + extra.status + '.' : 'Saved as a new revision.' }; render(); } catch (e) { fail(e); } };
+    const rv = [...revs].reverse().map((r) => el('div', { class: 'dx-rev' }, el('div', {}, 'v' + (r.version ?? r.rev ?? '?') + ' · ', el('small', { text: (r.at || r.createdAt || '') + (r.reason ? ' · ' + r.reason : '') })), el('div', { class: 'dx-diff', text: (r.title || '') + (r.body ? ' — ' + String(r.body).slice(0, 90) : '') })));
+    return el('div', {}, el('div', { class: 'dx-crumbs' }, el('a', { onclick: () => go({ orgId: null, docId: null }), text: 'Organizations' }), ' / ', el('a', { onclick: back('docId'), text: 'Documents' }), ' / ' + d.title),
+      el('div', { class: 'dx-asset' }, el('div', { class: 'dx-card' }, el('h2', {}, d.title), el('div', {}, stPill(d.status), pill('', d.level), pill('', d.domain), pill('', 'v' + d.version), d.contentSource && d.contentSource.includes('placeholder') && d.version <= 1 ? pill('missing', 'placeholder: guide content not supplied yet') : null),
+        el('div', { class: 'dx-form' }, el('label', { class: 'wide' }, 'Title', title), el('label', { class: 'wide' }, 'Body (markdown)', bodyEl), el('label', { class: 'wide' }, 'Reason', reason)),
+        el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save revision' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'reviewed' }), text: 'Mark reviewed' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('docId'), text: 'Back' }))),
+        el('div', { class: 'dx-card' }, el('h2', { text: 'Revision history' }), ...(rv.length ? rv : [el('span', { class: 'dx-muted', text: 'No revisions.' })]))));
+  }
+  async function renderPw() {
+    const { passwords } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/passwords'); const p = passwords.find((x) => x.pwId === view.pwId);
+    const f = { vaultRef: el('input', { type: 'text', class: 'vault' }), username: el('input', { type: 'text' }), rotationDays: el('input', { type: 'number' }), notes: el('textarea', { rows: '3' }) };
+    f.vaultRef.value = p.vaultRef; f.username.value = p.username || ''; f.rotationDays.value = p.rotationDays ?? ''; f.notes.value = p.notes || '';
+    const save = (extra) => async () => { try { await api('/passwords/' + encodeURIComponent(p.pwId), { method: 'PATCH', body: { vaultRef: f.vaultRef.value, username: f.username.value, rotationDays: f.rotationDays.value === '' ? undefined : Number(f.rotationDays.value), notes: f.notes.value, ...extra } }); msg = { text: 'Saved.' }; render(); } catch (e) { fail(e); } };
+    return el('div', { class: 'dx-card' }, el('div', { class: 'dx-crumbs' }, el('a', { onclick: back('pwId'), text: '← Passwords' })), el('h2', { text: p.name }), el('p', { class: 'dx-muted', text: p.category + ' · ' + p.vaultProvider + ' · MFA ' + (p.mfaRequired ? 'required' : 'not required') + ' · the secret itself lives in the vault, never here' }),
+      el('div', { class: 'dx-form' }, el('label', { class: 'wide' }, 'Vault reference', f.vaultRef), el('label', {}, 'Username', f.username), el('label', {}, 'Rotation (days)', f.rotationDays), el('label', { class: 'wide' }, 'Notes', f.notes)),
+      el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ lastRotated: today() }), text: 'Mark rotated today' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('pwId'), text: 'Back' })));
+  }
+  async function renderCfg() {
+    const { configurations } = await api('/orgs/' + encodeURIComponent(view.orgId) + '/configurations'); const g = configurations.find((x) => x.cfgId === view.cfgId);
+    const f = {}; for (const k of ['vendor', 'model', 'serial', 'os']) { f[k] = el('input', { type: 'text' }); f[k].value = g[k] || ''; } f.notes = el('textarea', { rows: '3' }); f.notes.value = g.notes || '';
+    const save = (extra) => async () => { try { await api('/configurations/' + encodeURIComponent(g.cfgId), { method: 'PATCH', body: { vendor: f.vendor.value, model: f.model.value, serial: f.serial.value, os: f.os.value, notes: f.notes.value, ...extra } }); msg = { text: 'Saved.' }; render(); } catch (e) { fail(e); } };
+    return el('div', { class: 'dx-card' }, el('div', { class: 'dx-crumbs' }, el('a', { onclick: back('cfgId'), text: '← Configurations' })), el('h2', { text: g.name }), el('p', { class: 'dx-muted', text: g.type + ' · ' + g.environment + ' · status ' + g.status }),
+      el('div', { class: 'dx-form' }, el('label', {}, 'Vendor', f.vendor), el('label', {}, 'Model', f.model), el('label', {}, 'Serial', f.serial), el('label', {}, 'OS / firmware', f.os), el('label', { class: 'wide' }, 'Notes', f.notes)),
+      el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('cfgId'), text: 'Back' })));
+  }
+  async function renderTemplates() {
+    const t = await api('/templates');
+    return el('div', {}, t.standardContentStatus ? el('div', { class: 'dx-note', text: 'Standard content status: ' + t.standardContentStatus + '. These are structural templates; the real MSP guide text has not been supplied and is not invented.' }) : null,
+      ...t.templates.map((x) => el('div', { class: 'dx-card' }, el('h2', { text: x.title }), el('div', {}, pill('', x.level), pill('', x.domain), ...(x.conditions || []).map((c) => pill('', c))), el('p', { class: 'dx-muted', text: 'Sections: ' + (x.sections || []).map((s) => s.title || s).join(', ') }))));
   }
 
-  document.getElementById('dx-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; view = { tab: b.dataset.tab, org: null, group: null, asset: null, q: '' }; render(); });
-  document.getElementById('dx-reset').addEventListener('click', () => { edits = {}; save(); render(); });
-  load();
-  fetch('docs-data.json', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then((d) => { D = d; render(); })
-    .catch(() => { main.replaceChildren(el('p', { class: 'dx-muted', text: 'Could not load docs-data.json.' })); });
+  document.getElementById('dx-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go({ tab: b.dataset.tab, orgId: null, docId: null, pwId: null, cfgId: null }); });
+  document.getElementById('dx-reload').addEventListener('click', () => go({}));
+  render();
 })();

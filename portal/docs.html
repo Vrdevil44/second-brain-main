@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <title>Documentation · Second Brain</title>
@@ -16,12 +16,13 @@
     <nav class="dx-tabs" id="dx-tabs" aria-label="Documentation sections">
       <button type="button" data-tab="orgs" class="on">Organizations</button>
       <button type="button" data-tab="templates">Templates</button>
-      <button type="button" data-tab="guides">Guides</button>
+      <button type="button" data-tab="onboard">Onboard</button>
     </nav>
-    <span class="dx-badge">DEMO DATA · stored in this browser</span>
-    <button type="button" id="dx-reset" class="dx-btn dx-ghost">Reset demo edits</button>
+    <span class="dx-badge" id="dx-mode">checking…</span>
+    <button type="button" id="dx-reload" class="dx-btn dx-ghost">Reload</button>
   </header>
   <main id="dx-main" class="dx-main"><p class="dx-muted">Loading…</p></main>
+  <script src="config.js"></script>
   <script src="docs.js"></script>
 </body>
 </html>
