@@ -5,13 +5,14 @@
 #   2. Esc key (VK_ESCAPE 0x1B) checked before every batched step -> immediate abort.
 #   3. DryRun is supported natively: resolves & validates elements with zero UI mutations.
 param(
-  [ValidateSet("inspect", "batch", "benchmark")]
+  [ValidateSet("inspect", "snapshot", "batch", "benchmark")]
   [string]$Action = "inspect",
   [string]$WindowTitle = "",
   [int]$MaxDepth = 2,
   [int]$MaxElements = 60,
   [string]$StepsFile = "",
-  [switch]$DryRun
+  [switch]$DryRun,
+  [switch]$Background
 )
 
 $ErrorActionPreference = "Stop"
@@ -128,21 +129,28 @@ function Get-AccessibilityElements($rootEl, [int]$maxD, [int]$maxN) {
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-if ($Action -eq "inspect") {
+if ($Action -eq "inspect" -or $Action -eq "snapshot") {
   $targetRoot = Find-TargetRoot $WindowTitle
   if ($null -eq $targetRoot) {
     $sw.Stop()
-    @{ ok = $false; action = "inspect"; error = "window_not_found"; windowTitle = $WindowTitle; elapsedMs = $sw.ElapsedMilliseconds } | ConvertTo-Json -Depth 6 -Compress
+    @{ ok = $false; action = $Action; error = "window_not_found"; windowTitle = $WindowTitle; elapsedMs = $sw.ElapsedMilliseconds } | ConvertTo-Json -Depth 6 -Compress
     exit 0
   }
   $els = Get-AccessibilityElements $targetRoot $MaxDepth $MaxElements
+  $refMap = @{}
+  for ($i = 0; $i -lt $els.Count; $i++) {
+    $refId = "@e$($i + 1)"
+    $els[$i].ref = $refId
+    $refMap[$refId] = @{ name = $els[$i].name; automationId = $els[$i].automationId; controlType = $els[$i].controlType; isPassword = $els[$i].isPassword }
+  }
   $sw.Stop()
   @{
     ok = $true
-    action = "inspect"
+    action = $Action
     windowTitle = if ($WindowTitle) { $WindowTitle } else { "Desktop" }
     count = $els.Count
     elapsedMs = $sw.ElapsedMilliseconds
+    refs = $refMap
     elements = $els
   } | ConvertTo-Json -Depth 6 -Compress
   exit 0

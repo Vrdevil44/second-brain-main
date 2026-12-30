@@ -305,6 +305,87 @@ export async function replayProcedure({
   };
 }
 
+export async function snapshotAccessibilityTree({ windowTitle = "", maxDepth = 2, maxElements = 50, auditFile = null, runner = runUiaCommand } = {}) {
+  const args = ["-Action", "snapshot", "-MaxDepth", String(maxDepth), "-MaxElements", String(maxElements)];
+  if (windowTitle) args.push("-WindowTitle", String(windowTitle));
+  const out = await runner(args);
+  appendAudit(auditFile, {
+    action: "snapshot",
+    windowTitle: windowTitle || "Desktop",
+    ok: Boolean(out && out.ok),
+    count: out?.count || 0,
+    elapsedMs: out?.elapsedMs || 0
+  });
+  return { status: out?.ok ? 200 : 404, source: "screen-hands", ...out };
+}
+
+export async function runInstantCommand({
+  auditFile,
+  command,
+  target,
+  value = undefined,
+  windowTitle = "",
+  dryRun = true,
+  background = true,
+  approvedRisks = [],
+  runner = runUiaCommand
+} = {}) {
+  const op = String(command || "").trim();
+  if (!ALLOWED_STEP_OPS.has(op)) {
+    return { ok: false, status: 400, error: "invalid_command", allowed: Array.from(ALLOWED_STEP_OPS) };
+  }
+  const cleanTarget = typeof target === "string" ? target.trim().slice(0, 160) : "";
+  if (!cleanTarget) return { ok: false, status: 400, error: "target is required" };
+  if (value !== undefined) {
+    const priv = scanPrivacy(String(value));
+    if (!priv.clean) return { ok: false, status: 422, error: "privacy_refused", patterns: priv.patterns };
+  }
+
+  const steps = [{ op, target: cleanTarget, ...(value !== undefined ? { value: String(value).slice(0, 500) } : {}) }];
+  const gate = evaluateSafetyGate(steps, approvedRisks);
+  if (gate.passwordFieldBlocked) {
+    appendAudit(auditFile, { action: "instant_blocked", op, reason: "password_field_blocked" });
+    return { ok: false, status: 422, error: "password_field_forbidden", gate };
+  }
+  if (gate.requiresApproval) {
+    appendAudit(auditFile, { action: "instant_approval_required", op, risks: gate.unapprovedRisks, dryRun: dryRun !== false });
+    return { ok: false, status: 409, error: "approval_required", requiresApproval: true, unapprovedRisks: gate.unapprovedRisks, gate };
+  }
+
+  const tmpFile = path.join(os.tmpdir(), `screen-hands-instant-${process.pid}-${Date.now()}.json`);
+  fs.writeFileSync(tmpFile, JSON.stringify(steps), "utf8");
+  let execOut;
+  try {
+    const args = ["-Action", "batch", "-StepsFile", tmpFile];
+    if (windowTitle) args.push("-WindowTitle", String(windowTitle));
+    if (dryRun !== false) args.push("-DryRun");
+    if (background !== false) args.push("-Background");
+    execOut = await runner(args);
+  } finally {
+    try { fs.unlinkSync(tmpFile); } catch {}
+  }
+
+  appendAudit(auditFile, {
+    action: "instant",
+    op,
+    dryRun: dryRun !== false,
+    background: background !== false,
+    ok: Boolean(execOut && execOut.ok),
+    abortedByEsc: Boolean(execOut && execOut.abortedByEsc),
+    elapsedMs: execOut?.elapsedMs || 0
+  });
+
+  return {
+    ok: Boolean(execOut && execOut.ok),
+    status: execOut && execOut.ok ? 200 : 500,
+    source: "screen-hands",
+    dryRun: dryRun !== false,
+    background: background !== false,
+    gate,
+    execution: execOut
+  };
+}
+
 export function readScreenHandsAudit({ auditFile, limit = 50 } = {}) {
   let cap = 50;
   if (limit !== undefined && limit !== null && limit !== "") {

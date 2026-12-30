@@ -1,0 +1,14 @@
+# Second Brain — Tailnet Box Data Server Configuration (Env-Only Template)
+# NEVER commit real hostnames, Tailnet domains, or tokens to Git.
+# Copy to local .env (gitignored) or set in your shell / systemd / Docker env.
+
+# HTTPS URL of your always-on box data server over Tailnet (no trailing slash)
+# Example: BRAIN_BOX_URL=https://your-box.your-tailnet.ts.net
+BRAIN_BOX_URL=
+
+# Shared write/API auth token configured on the box (matches box MSP_WRITE_TOKEN)
+# Sent only over HTTPS (or 127.0.0.1 in tests); never logged or returned in API responses.
+BRAIN_BOX_TOKEN=
+
+# Request timeout in milliseconds (500..15000, default 3000)
+BRAIN_BOX_TIMEOUT_MS=3000
