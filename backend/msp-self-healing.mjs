@@ -3327,25 +3327,65 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         ["fewest", "least", "smallest", "lowest"].includes(t));
       const wantsMostSum = meaningful.some((t) =>
         ["most", "biggest", "largest", "busiest", "highest"].includes(t));
+      // Group average asks ("second city by average devices?",
+      // "which stack has the highest average users?") rank by
+      // per-client average, like the role-footprint branch;
+      // before, "average" was ignored here and the total ranking
+      // answered (Calgary named second city when it holds the
+      // top average, 169, and Metro Vancouver is second at 99).
+      const wantsGroupAverage = meaningful.some((t) =>
+        ["average", "mean"].includes(t));
+      for (const r of sums) {
+        r.average = Math.round((r.sum / r.rows.length) * 10) / 10;
+      }
+      const groupValue = (r) => wantsGroupAverage ? r.average : r.sum;
+      const rankedSums = [...sums].sort((a, b) =>
+        (groupValue(b) - groupValue(a)) || a.name.localeCompare(b.name));
       // Ordinal group asks ("second largest city by total
       // users?", Hinglish "dusra sabse bada sheher users ke
-      // hisaab se") want that rank in the group sums; before,
-      // the most-users headline answered a second-place ask.
+      // hisaab se") want that distinct level, ties named
+      // together, like every other ordinal branch; before,
+      // list position picked one of a tied pair (fourth and
+      // fifth compliance framework both 62 devices, PCI named
+      // fourth and PIPEDA fifth as if they differed).
       const GROUP_ORDINALS = { second: 2, "2nd": 2, third: 3, "3rd": 3,
         fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
       const groupOrdinalWord = meaningful.find((t) => GROUP_ORDINALS[t]);
       const groupOrdinal = groupOrdinalWord ? GROUP_ORDINALS[groupOrdinalWord] : null;
       let headline = "";
-      if (groupOrdinal && groupOrdinal <= sums.length) {
-        const ranked = wantsFewestSum ? [...sums].reverse() : sums;
-        const pick = ranked[groupOrdinal - 1];
+      if (groupOrdinal) {
+        const ranked = wantsFewestSum ? [...rankedSums].reverse() : rankedSums;
+        const levels = [...new Set(ranked.map(groupValue))];
         const word = groupOrdinalWord.replace(/^\d/, (d) =>
           ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
-        headline = `${word[0].toUpperCase()}${word.slice(1)} ${wantsFewestSum ? "smallest" : "largest"} ${group.noun} by total ${metric}: ${pick.name} (${pick.sum} ${metric} total across ${pick.rows.length} client${pick.rows.length === 1 ? "" : "s"}, rank ${groupOrdinal} of ${sums.length} ${group.label.toLowerCase()}). `;
-      } else if (wantsMostSum || wantsFewestSum) {
-        const edgeSum = wantsFewestSum ? sums[sums.length - 1].sum : sums[0].sum;
-        const leaders = sums.filter((r) => r.sum === edgeSum);
-        headline = `${wantsFewestSum ? "Fewest" : "Most"} ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeSum} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `;
+        const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+        if (groupOrdinal <= levels.length) {
+          const level = levels[groupOrdinal - 1];
+          const picks = ranked.filter((r) => groupValue(r) === level);
+          const topNames = ranked.filter((r) =>
+            groupValue(r) === levels[0]).map((r) => r.name);
+          if (wantsGroupAverage) {
+            const figure = picks.length > 1
+              ? `${level} ${metric} average per client each`
+              : `${level} ${metric} average per client (${picks[0].sum} total across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"})`;
+            headline = `${capWord} distinct level by average ${metric} per ${group.noun}: ${picks.map((r) => r.name).join(" and ")} (${figure}; top level ${levels[0]} held by ${topNames.join(" and ")}). `;
+          } else if (picks.length > 1) {
+            headline = `${capWord} distinct level by total ${metric} per ${group.noun}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total each; top level ${levels[0]} held by ${topNames.join(" and ")}). `;
+          } else {
+            const pick = picks[0];
+            headline = `${capWord} ${wantsFewestSum ? "smallest" : "largest"} ${group.noun} by total ${metric}: ${pick.name} (${pick.sum} ${metric} total across ${pick.rows.length} client${pick.rows.length === 1 ? "" : "s"}, rank ${groupOrdinal} of ${sums.length} ${group.label.toLowerCase()}). `;
+          }
+        } else {
+          headline = `${capWord} distinct level by ${wantsGroupAverage ? "average " : "total "}${metric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+        }
+      } else if (wantsMostSum || wantsFewestSum || wantsGroupAverage) {
+        const edgeValue = wantsFewestSum
+          ? groupValue(rankedSums[rankedSums.length - 1])
+          : groupValue(rankedSums[0]);
+        const leaders = rankedSums.filter((r) => groupValue(r) === edgeValue);
+        headline = wantsGroupAverage
+          ? `${wantsFewestSum ? "Lowest" : "Highest"} average ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeValue} ${metric} average per client${leaders.length > 1 ? " each" : `, ${leaders[0].sum} total across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `
+          : `${wantsFewestSum ? "Fewest" : "Most"} ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeValue} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `;
       }
       // Top-N group share asks ("what share of total users do
       // the top 2 cities hold?") want the combined slice of
@@ -3361,7 +3401,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? Math.round((combinedSum / grandTotal) * 1000) / 10 : 0;
         headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${combinedSum} of ${grandTotal} ${metric} combined (${sharePct.toFixed(1)}% of all ${metric}). `;
       }
-      parts.push(`${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
+      parts.push(wantsGroupAverage
+        ? `${headline}${group.label} by average ${metric} per client: ${rankedSums.map((r) => `${r.name} ${r.average} (${r.sum} total across ${r.rows.length} client${r.rows.length === 1 ? "" : "s"})`).join("; ")}.`
+        : `${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
       continue;
     }
     const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));

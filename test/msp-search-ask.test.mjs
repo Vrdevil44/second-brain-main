@@ -6187,3 +6187,42 @@ test('64) ask role-footprint ordinal distinct level (manager/tech lead by device
   assert.doesNotMatch(ask('which manager has the most devices?').answer,
     /distinct level/);
 });
+
+test('65) ask group-footprint average + ordinal distinct level (city/stack/industry/compliance)', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline (QA-derived): city device totals Metro 396/4,
+  // Calgary 338/2, Fraser 86/2, Seattle 36, Portland 7, so
+  // averages rank Calgary 169 > Metro 99 > Fraser 43. Stack
+  // averages ARCH-01 167 > ARCH-02 124.7; industry averages
+  // Healthcare 167 > Manufacturing 105.3. Before, "average"
+  // was ignored in the group branch and the total ranking
+  // answered (Calgary named second city).
+  for (const q of ['who is the second city by average devices?',
+    'second city average devices mein kaun hai?']) {
+    assert.match(ask(q).answer,
+      /Second distinct level by average devices per location: Metro Vancouver, BC \(99 devices average per client \(396 total across 4 clients\); top level 169 held by Calgary, AB\)\./);
+  }
+  assert.match(ask('who is the second stack by average devices?').answer,
+    /Second distinct level by average devices per stack archetype: Decision Record DR-ARCH-02: Appliance Continuity \(124\.7 devices average per client \(374 total across 3 clients\); top level 167 held by Decision Record DR-ARCH-01: Harbour Standard\)\./);
+  assert.match(ask('who is the second industry by average devices?').answer,
+    /Second distinct level by average devices per industry: Manufacturing and distribution \(105\.3 devices average per client \(316 total across 3 clients\); top level 167 held by Healthcare and dental\)\./);
+  assert.match(ask('which city has the highest average devices?').answer,
+    /Highest average devices by location: Calgary, AB \(169 devices average per client, 338 total across 2 clients\)\./);
+  // Compliance device totals 334/330/120/62/62: the tied pair
+  // is one distinct level, named together; no fifth level.
+  // Before, list position named PCI fourth and PIPEDA fifth.
+  assert.match(ask('who is the fourth compliance framework by devices?').answer,
+    /Fourth distinct level by total devices per compliance framework: PCI DSS card payments and PIPEDA privacy \(62 devices total each; top level 334 held by Provincial health privacy law\)\./);
+  assert.match(ask('who is the fifth compliance framework by devices?').answer,
+    /Fifth distinct level by total devices per compliance framework: none, there are only 4 distinct levels \(334, 330, 120, 62\)\./);
+  // Guards: total ordinal and most-total headlines unchanged.
+  assert.match(ask('who is the second city by devices?').answer,
+    /Second largest location by total devices: Calgary, AB \(338 devices total across 2 clients, rank 2 of 5 locations\)\./);
+  assert.doesNotMatch(ask('who is the second city by devices?').answer,
+    /average/);
+});
