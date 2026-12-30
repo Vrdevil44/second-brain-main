@@ -376,6 +376,26 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.equal(unverified.aggregate.exclusive, true);
   assert.match(unverified.answer, /No records are unverified: every record has a verified date \(10 of 10\)\./);
 
+  // Tech-lead list/ranking and client size ranking answer direct;
+  // coverage asks stay on the coverage path, not the list.
+  for (const q of ['list tech leads', 'who are the tech leads?']) {
+    const leads = ask(q);
+    assert.equal(leads.aggregate.exclusive, true, q);
+    assert.match(leads.answer, /Tech leads \(5\): Yuki Tanabe 4 \(CL-001/, q);
+    assert.doesNotMatch(leads.answer, /Matched \d+ synthetic MSP record/, q);
+  }
+  assert.match(ask('which tech lead has most clients?').answer,
+    /Most clients: Yuki Tanabe \(4\)\. Tech leads \(5\):/);
+  assert.match(ask('which clients have no tech lead?').answer,
+    /Every client has a tech lead \(10 of 10\)/);
+  const mostFacts = ask('which client has the most facts?');
+  assert.equal(mostFacts.aggregate.exclusive, true);
+  assert.match(mostFacts.answer, /Most facts: tie between CL-004 .* \(5 each\)\. Facts per client: CL-004/);
+  assert.doesNotMatch(mostFacts.answer, /Matched \d+ synthetic MSP record/);
+  assert.match(ask('which client has most relations?').answer,
+    /Most relations: tie between CL-004 .* \(8 each\)\. Relations per client:/);
+  assert.match(ask('how many facts per client?').answer, /Facts per client: CL-004/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

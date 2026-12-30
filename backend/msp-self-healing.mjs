@@ -1737,6 +1737,28 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // never-verified queue. Token search matched fact words or nothing.
   const wantsCompleteList = meaningful.some((t) => ["complete", "incomplete"].includes(t));
   const wantsUnverifiedList = meaningful.includes("unverified");
+  // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
+  // holders with their clients, like the manager list; totals alone and
+  // a stray systems node never named them. Coverage asks ("no tech
+  // lead") stay on the roleCoverage path above.
+  const wantsTechLeadList =
+    meaningful.includes("tech") &&
+    meaningful.some((t) => ["lead", "leads"].includes(t)) &&
+    !roleCoverage.length &&
+    !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
+      "question", "attention", "oldest", "newest", "changed", "changes",
+      "change", "update", "updates"].includes(t));
+  // "which client has the most facts/relations?" and "facts per client"
+  // want clients ranked by size; token search trailed stray nodes.
+  const clientSizeMetric = meaningful.some((t) => ["facts", "fact"].includes(t))
+    ? "facts"
+    : meaningful.some((t) => ["relations", "relation"].includes(t)) ? "relations" : null;
+  const wantsClientSizeRanking =
+    clientSizeMetric !== null &&
+    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
+    meaningful.some((t) => ["most", "fewest", "least", "per", "each"].includes(t)) &&
+    !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+      "tech", "lead", "leads"].includes(t));
   let relationTypes = null;
   if (wantsRelationTypes) {
     const byType = new Map();
@@ -1780,7 +1802,62 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push("No MANAGED_BY relations in the graph, so no managers are recorded.");
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList;
+  let techLeadRanking = null;
+  if (wantsTechLeadList) {
+    const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+    const byLead = new Map();
+    for (const e of edges) {
+      if (e?.type !== "TECH_LEAD") continue;
+      const lead = labelById.get(e.target) || String(e.target);
+      if (!byLead.has(lead)) byLead.set(lead, []);
+      byLead.get(lead).push(labelById.get(e.source) || String(e.source));
+    }
+    techLeadRanking = [...byLead.entries()]
+      .map(([lead, clients]) => ({ lead, count: clients.length, clients: clients.sort() }))
+      .sort((a, b) => (b.count - a.count) || a.lead.localeCompare(b.lead));
+    if (techLeadRanking.length) {
+      const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
+      const wantsMost = meaningful.includes("most");
+      let headline = "";
+      if (wantsMost || wantsFewest) {
+        const edgeCount = wantsFewest
+          ? techLeadRanking[techLeadRanking.length - 1].count
+          : techLeadRanking[0].count;
+        const leaders = techLeadRanking.filter((r) => r.count === edgeCount).map((r) => r.lead);
+        headline = wantsFewest
+          ? `Fewest clients: ${leaders.join(" and ")} (${edgeCount} each). `
+          : leaders.length > 1
+            ? `Most clients: tie between ${leaders.join(" and ")} (${edgeCount} each). `
+            : `Most clients: ${leaders[0]} (${edgeCount}). `;
+      }
+      parts.push(`${headline}Tech leads (${techLeadRanking.length}): ${techLeadRanking.map((r) => `${r.lead} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+    } else {
+      parts.push("No TECH_LEAD relations in the graph, so no tech leads are recorded.");
+    }
+  }
+  let clientSizeRanking = null;
+  if (wantsClientSizeRanking && evaluatedRecords.length) {
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    clientSizeRanking = evaluatedRecords.map((r) => {
+      const node = nodeById.get(r.clientId);
+      const count = clientSizeMetric === "facts"
+        ? (Array.isArray(node?.facts) ? node.facts.length : 0)
+        : edges.filter((e) => e?.source === r.clientId || e?.target === r.clientId).length;
+      return { clientId: r.clientId, label: r.label, count };
+    }).sort((a, b) => (b.count - a.count) || String(a.clientId).localeCompare(String(b.clientId)));
+    const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
+    const edgeCount = wantsFewest
+      ? clientSizeRanking[clientSizeRanking.length - 1].count
+      : clientSizeRanking[0].count;
+    const leaders = clientSizeRanking.filter((r) => r.count === edgeCount).map((r) => r.label);
+    const headline = wantsFewest
+      ? `Fewest ${clientSizeMetric}: ${leaders.join(" and ")} (${edgeCount} each).`
+      : leaders.length > 1
+        ? `Most ${clientSizeMetric}: tie between ${leaders.join(" and ")} (${edgeCount} each).`
+        : `Most ${clientSizeMetric}: ${leaders[0]} (${edgeCount}).`;
+    parts.push(`${headline} ${clientSizeMetric[0].toUpperCase()}${clientSizeMetric.slice(1)} per client: ${clientSizeRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+  }
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -1899,7 +1976,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     relationCount: edges.length,
     domains: Object.fromEntries(domainCounts),
     managerRanking,
-    relationTypes
+    relationTypes,
+    techLeadRanking,
+    clientSizeRanking
   };
 }
 
