@@ -132,3 +132,25 @@ test('no inline style attributes anywhere the CSP would drop them', () => {
   // Search/Ask bar is open by default, so the toggle must say so.
   assert.match(html, /id="onebar-toggle"[^>]*aria-expanded="true"/);
 });
+
+test('growth timeline history is a readable genesis row, not a summary stub', () => {
+  // The clock button parses graph-history.jsonl with parseHistory: it needs
+  // a genesis row with born_nodes/born_edges/counts/at, and every synthetic
+  // id (client-*, msp-*) must pass the id regex in both files, or the whole
+  // log is dropped and the timeline says "History unavailable".
+  const row = JSON.parse(readFileSync('portal/graph-history.jsonl', 'utf8').trim().split('\n')[0]);
+  assert.equal(row.genesis, true);
+  assert.equal(row.v, 1);
+  assert.equal(typeof row.at, 'string');
+  const graph = JSON.parse(readFileSync('portal/graph.json', 'utf8'));
+  assert.equal(row.born_nodes.length, graph.nodes.length);
+  assert.equal(row.born_edges.length, graph.edges.length);
+  assert.equal(row.counts.nodes, graph.nodes.length);
+  assert.equal(row.counts.edges, graph.edges.length);
+  assert.match(row.graph_blob, /^[0-9a-f]{40}$/);
+  assert.ok(app.includes('client-[a-z0-9-]+|msp-[a-z0-9-]+'), 'portal id regex accepts synthetic ids');
+  const gh = readFileSync('scripts/graph-history.mjs', 'utf8');
+  assert.ok(gh.includes('client-[a-z0-9-]+|msp-[a-z0-9-]+'), 'backend id regex accepts synthetic ids');
+  const builder = readFileSync('scripts/build-msp-demo-portal.mjs', 'utf8');
+  assert.match(builder, /genesis: true/);
+});

@@ -8890,7 +8890,7 @@ function expandQueryVariants(q, groups) {
   const S5_UNAVAILABLE_WORDS = 'History unavailable';
   const S5_NO_RECORD_WORDS = 'No verified consolidation record for this row.';
   const S5_HISTORY_URL = 'graph-history.jsonl';
-  const S5_ID_RE = /^(F-\d+|C-\d+|core|domain-[a-z0-9-]+|skill-[a-z0-9-]+|dict-[a-z0-9-]+|person-[a-z0-9-]+|place-[a-z0-9-]+|topic-[a-z0-9-]+|proj-[a-z0-9-]+|pattern-[a-z0-9-]+|lib-[a-z0-9-]+|flower-[a-z0-9-]+)$/; // = graph-history.mjs ID_RE
+  const S5_ID_RE = /^(F-\d+|C-\d+|core|domain-[a-z0-9-]+|skill-[a-z0-9-]+|dict-[a-z0-9-]+|person-[a-z0-9-]+|place-[a-z0-9-]+|topic-[a-z0-9-]+|proj-[a-z0-9-]+|pattern-[a-z0-9-]+|lib-[a-z0-9-]+|flower-[a-z0-9-]+|client-[a-z0-9-]+|msp-[a-z0-9-]+)$/; // = graph-history.mjs ID_RE
 
   // Slider thumb value -> row index. Always a row, never a beat number.
   sliderSleep.inputToRow = function (value, n) {

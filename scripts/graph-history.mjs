@@ -8,13 +8,13 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const ID_RE = /^(F-\d+|C-\d+|core|domain-[a-z0-9-]+|skill-[a-z0-9-]+|dict-[a-z0-9-]+|person-[a-z0-9-]+|place-[a-z0-9-]+|topic-[a-z0-9-]+|proj-[a-z0-9-]+|pattern-[a-z0-9-]+|lib-[a-z0-9-]+|flower-[a-z0-9-]+)$/;
+export const ID_RE = /^(F-\d+|C-\d+|core|domain-[a-z0-9-]+|skill-[a-z0-9-]+|dict-[a-z0-9-]+|person-[a-z0-9-]+|place-[a-z0-9-]+|topic-[a-z0-9-]+|proj-[a-z0-9-]+|pattern-[a-z0-9-]+|lib-[a-z0-9-]+|flower-[a-z0-9-]+|client-[a-z0-9-]+|msp-[a-z0-9-]+)$/;
 // C-NNNN = the historical core-capsule node scheme (pre-F-ID, e.g. beat 97);
 // the backfill walks the full graph.json history, so rows must accept it.
 // skill-<slug> / dict-<slug> = the skill and dictionary hub nodes build-graph.mjs added after beat 1117. They are
 // slugs of file names, not fact text. The old four-shape regex rejected every row built from a graph holding them,
 // so capture skipped nightly ("born_nodes has a non-id entry") and the log froze at beat 1117.
-// person-/place-/topic-/proj-/pattern-/lib-/flower- = the thing-node prefixes of the 2026-11-15 restructure
+// person-/place-/topic-/proj-/pattern-/lib-/flower-/client-/msp- = the thing-node prefixes (client-/msp- are the synthetic MSP demo nodes) of the 2026-11-15 restructure
 // (one thing = one node, facts inside things). Without them the same freeze recurred at the restructure: every
 // capture row was rejected and the portal dropped the whole log. The prefix list is the kind-prefix registry;
 // test/graph-history.test.mjs derives the required set from the live graph, so a future kind fails loudly there

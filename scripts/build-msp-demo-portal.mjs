@@ -6,6 +6,7 @@
 // Usage: node scripts/build-msp-demo-portal.mjs [--limit 10]
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -411,9 +412,22 @@ writeFileSync(path.join(PORTAL, 'sync-status.json'), JSON.stringify(syncStatus, 
 writeFileSync(path.join(PORTAL, 'aliases.json'), JSON.stringify({}, null, 2));
 writeFileSync(path.join(PORTAL, 'phases.json'), JSON.stringify(phases, null, 2));
 writeFileSync(path.join(PORTAL, 'dev-progress.json'), JSON.stringify(devProgress, null, 2));
+// Growth timeline row in the format portal/app.js parseHistory reads:
+// a genesis row carrying every synthetic node/edge id, so the clock button
+// shows Beat 1 instead of "History unavailable". graph_blob is the git blob
+// hash of the graph.json bytes written above.
+const graphJson = JSON.stringify(graph, null, 2);
+const graphBlob = createHash('sha1').update('blob ' + Buffer.byteLength(graphJson) + '\0' + graphJson).digest('hex');
 writeFileSync(
   path.join(PORTAL, 'graph-history.jsonl'),
-  JSON.stringify({ beat: 1, ts: liveState.ts, nodes: nodes.length, edges: edges.length, facts: totalFacts }) + '\n'
+  JSON.stringify({
+    v: 1, beat: 1, at: liveState.ts, genesis: true,
+    born_nodes: nodes.map((n) => n.id).sort(),
+    born_edges: edges.map((e) => [e.source, e.target, e.type]).sort(),
+    died_nodes: [],
+    counts: { nodes: nodes.length, edges: edges.length, facts: totalFacts },
+    graph_blob: graphBlob,
+  }) + '\n'
 );
 
 // Build knowledge-base.json from portal/knowledge-base/*.md
