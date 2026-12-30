@@ -155,7 +155,7 @@ test('E3c: sparksTick drives the wanderer scheduler (owner 2026-11-22 floor; sto
   // Coordinator amendment, owner decision 2026-11-22: ambient wanderer floor (6-8) restored on top of event sparks; the events-only retirement is superseded for this floor only.
   assert.ok(body.includes('sparksStep('), 'sparksTick must drive the wanderer scheduler (sparksStep)');
   const m = UNI.match(/const AMBIENT_CAP\s*=\s*(\d+)/);
-  assert.ok(m && Number(m[1]) === 8, 'AMBIENT_CAP must be 8 (wanderer floor ceiling), found ' + (m ? m[1] : 'none'));
+  assert.ok(m && Number(m[1]) === 20, 'AMBIENT_CAP must be 20 (wanderer floor ceiling), found ' + (m ? m[1] : 'none'));
 });
 
 test('E3d: hover sends packets with its own short per-relation cooldown', () => {

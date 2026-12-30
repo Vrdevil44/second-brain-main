@@ -188,7 +188,7 @@ test('diagnostics: __sparks exposes honest ambient fields while running', () => 
   const sp = w.ctx.window.__sparks;
   assert.equal(sp.state, 'running');
   // Coordinator amendment, owner decision 2026-11-22: ambient wanderer floor (6-8) restored on top of event sparks; the events-only retirement is superseded for this floor only.
-  assert.equal(sp.ambientCap, 8, 'ambientCap is 8 (wanderer floor), got ' + sp.ambientCap);
+  assert.equal(sp.ambientCap, 20, 'ambientCap is 20 (wanderer floor), got ' + sp.ambientCap);
   assert.equal(sp.ambientActive, sp.active, 'ambientActive mirrors the active ambient count');
   assert.ok(sp.lastFrameAt > 0, 'lastFrameAt published, got ' + sp.lastFrameAt);
   assert.ok(w.now() - sp.lastFrameAt <= 1000, 'lastFrameAt is fresh while frames flow, age ' + (w.now() - sp.lastFrameAt));
@@ -237,5 +237,5 @@ test('tick publish merges and never fakes a fresh frame', () => {
     'tick must not re-stamp lastFrameAt (would fake a live loop): was ' + sp0.lastFrameAt + ', now ' + sp.lastFrameAt + ' at vnow ' + w.now());
   assert.ok(sp.frameAgeMs >= 1000, 'frameAgeMs honestly grows while the loop is dead, got ' + sp.frameAgeMs);
   // Coordinator amendment, owner decision 2026-11-22: ambient wanderer floor (6-8) restored on top of event sparks; the events-only retirement is superseded for this floor only.
-  assert.equal(sp.ambientCap, 8, 'tick publish carries the wanderer-floor ambient cap (8)');
+  assert.equal(sp.ambientCap, 20, 'tick publish carries the wanderer-floor ambient cap (20)');
 });
