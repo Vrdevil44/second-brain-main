@@ -1660,7 +1660,16 @@ const AGGREGATE_VOCAB = new Set([
   // devices", "biggest footprint", "most devices under them"):
   // without these the ask fell out of the vocabulary into a
   // decision-record card or token noise.
-  "footprint", "plus", "them"
+  "footprint", "plus", "them",
+  // Distinct-count / sorted-roster / distribution asks ("how many
+  // unique cities", "list clients alphabetically", "sort clients
+  // by users descending", "distribution of clients by industry"):
+  // without these the ask fell out of the vocabulary into a stray
+  // decision-record card or a no-match.
+  "unique", "distinct", "alphabetically", "alphabetical", "sort",
+  "sorted", "ascending", "descending", "distribution", "distributed",
+  "breakdown", "represented", "represent", "represents", "name",
+  "names", "order", "ordered"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1791,7 +1800,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsOldest = meaningful.includes("oldest");
   // "list all clients" wants the roster itself, not token matches on "all".
   const wantsClientList =
-    meaningful.some((t) => ["list", "all", "summary"].includes(t)) &&
+    meaningful.some((t) => ["list", "all", "summary", "sort", "sorted",
+      "alphabetically", "alphabetical"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
     !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale", "without", "tech", "lead", "complete", "incomplete", "information", "unverified", "locations", "location", "industries", "industry", "stacks", "stack", "standards", "standard", "compliance", "users", "devices", "biggest", "largest", "smallest"].includes(t));
   // "what changed recently?" / "show me the changelog" is about the
@@ -2091,7 +2101,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
       const edgeCount = wantsFewest ? managerRanking[managerRanking.length - 1].count : managerRanking[0].count;
       const leaders = managerRanking.filter((r) => r.count === edgeCount).map((r) => r.manager);
-      let headline = wantsFewest
+      // Average/median workload ("average clients per manager")
+      // wants the per-holder statistic, not the most-clients
+      // headline "per" used to trigger.
+      const roleStats = (ranking, noun, plural) => {
+        const counts = ranking.map((r) => r.count).sort((a, b) => a - b);
+        const totalClients = counts.reduce((sum, c) => sum + c, 0);
+        const avg = Math.round((totalClients / counts.length) * 10) / 10;
+        const mid = Math.floor(counts.length / 2);
+        const med = counts.length % 2 ? counts[mid]
+          : (counts[mid - 1] + counts[mid]) / 2;
+        return meaningful.includes("median")
+          ? `Median clients per ${noun}: ${med} (${totalClients} clients across ${counts.length} ${plural}, average ${avg}).`
+          : `Average clients per ${noun}: ${avg} (${totalClients} clients across ${counts.length} ${plural}, median ${med}).`;
+      };
+      let headline = meaningful.some((t) => ["average", "mean", "median"].includes(t))
+          && !meaningful.some((t) => ["most", "fewest", "least"].includes(t))
+        ? roleStats(managerRanking, "manager", "managers")
+        : wantsFewest
         ? `Fewest clients: ${leaders.join(" and ")} (${edgeCount} each).`
         : leaders.length > 1
           ? `Most clients: tie between ${leaders.join(" and ")} (${edgeCount} each).`
@@ -2154,6 +2181,18 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
       const wantsMost = meaningful.includes("most");
       let headline = "";
+      if (meaningful.some((t) => ["average", "mean", "median"].includes(t))
+        && !wantsMost && !wantsFewest) {
+        const counts = techLeadRanking.map((r) => r.count).sort((a, b) => a - b);
+        const totalClients = counts.reduce((sum, c) => sum + c, 0);
+        const avg = Math.round((totalClients / counts.length) * 10) / 10;
+        const mid = Math.floor(counts.length / 2);
+        const med = counts.length % 2 ? counts[mid]
+          : (counts[mid - 1] + counts[mid]) / 2;
+        headline = meaningful.includes("median")
+          ? `Median clients per tech lead: ${med} (${totalClients} clients across ${counts.length} tech leads, average ${avg}). `
+          : `Average clients per tech lead: ${avg} (${totalClients} clients across ${counts.length} tech leads, median ${med}). `;
+      }
       if ((wantsMost || wantsFewest) && !wantsOverallPersonClients) {
         const edgeCount = wantsFewest
           ? techLeadRanking[techLeadRanking.length - 1].count
@@ -2209,11 +2248,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       ? clientSizeRanking[clientSizeRanking.length - 1].count
       : clientSizeRanking[0].count;
     const leaders = clientSizeRanking.filter((r) => r.count === edgeCount).map((r) => r.label);
-    const headline = wantsFewest
-      ? `Fewest ${clientSizeLabel}: ${leaders.join(" and ")} (${edgeCount} each).`
-      : leaders.length > 1
-        ? `Most ${clientSizeLabel}: tie between ${leaders.join(" and ")} (${edgeCount} each).`
-        : `Most ${clientSizeLabel}: ${leaders[0]} (${edgeCount}).`;
+    const sizeCounts = clientSizeRanking.map((r) => r.count).sort((a, b) => a - b);
+    const sizeTotal = sizeCounts.reduce((sum, c) => sum + c, 0);
+    const sizeAvg = Math.round((sizeTotal / sizeCounts.length) * 10) / 10;
+    const sizeMid = Math.floor(sizeCounts.length / 2);
+    const sizeMed = sizeCounts.length % 2 ? sizeCounts[sizeMid]
+      : (sizeCounts[sizeMid - 1] + sizeCounts[sizeMid]) / 2;
+    const headline = meaningful.some((t) => ["average", "mean", "median"].includes(t))
+        && !meaningful.some((t) => ["most", "fewest", "least"].includes(t))
+      ? meaningful.includes("median")
+        ? `Median ${clientSizeLabel} per client: ${sizeMed} (${sizeTotal} ${clientSizeLabel} total across ${sizeCounts.length} clients, average ${sizeAvg}).`
+        : `Average ${clientSizeLabel} per client: ${sizeAvg} (${sizeTotal} ${clientSizeLabel} total across ${sizeCounts.length} clients, median ${sizeMed}).`
+      : wantsFewest
+        ? `Fewest ${clientSizeLabel}: ${leaders.join(" and ")} (${edgeCount} each).`
+        : leaders.length > 1
+          ? `Most ${clientSizeLabel}: tie between ${leaders.join(" and ")} (${edgeCount} each).`
+          : `Most ${clientSizeLabel}: ${leaders[0]} (${edgeCount}).`;
     parts.push(`${headline} ${clientSizeLabel[0].toUpperCase()}${clientSizeLabel.slice(1)} per client: ${clientSizeRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
   }
   let nodeConnectionRanking = null;
@@ -2359,6 +2409,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         : meaningful.includes("common") || meaningful.includes("popular")
           ? `Most common ${group.noun}: ${leaders.join(" and ")} (${edgeCount} clients${leaders.length > 1 ? " each" : ""}). `
           : `Most clients by ${group.noun}: ${leaders.join(" and ")} (${edgeCount}${leaders.length > 1 ? " each" : ""}). `;
+    }
+    if (!headline && meaningful.some((t) => ["unique", "distinct"].includes(t))) {
+      headline = `Unique ${group.label.toLowerCase()}: ${ranking.length}. `;
+    }
+    if (!headline && meaningful.some((t) =>
+      ["distribution", "distributed", "breakdown"].includes(t))) {
+      headline = `Distribution of clients by ${group.noun}: `;
     }
     parts.push(`${headline}${group.label} (${ranking.length}): ${ranking.map((r) => `${r.name} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
   }
@@ -2644,6 +2701,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(inThreshold.length
           ? `Clients with ${thresholdMatch.phrase} ${thresholdValue} ${footprintMetric} (${inThreshold.length} of ${clientCount}): ${inThreshold.map((r) => `${r.label} ${r.count}`).join("; ")}.`
           : `Clients with ${thresholdMatch.phrase} ${thresholdValue} ${footprintMetric} (0 of ${clientCount}): none.`);
+      } else if (meaningful.some((t) => ["sort", "sorted"].includes(t))) {
+        const isAscending = meaningful.includes("ascending");
+        const ordered = isAscending ? ascending : clientFootprintRanking;
+        parts.push(`Clients sorted by ${footprintMetric} ${isAscending ? "ascending" : "descending"} (${clientCount}): ${ordered.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
       } else {
         parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => footprintMetric === "users+devices" ? `${r.label} ${r.count} (${r.users} users + ${r.devices} devices)` : `${r.label} ${r.count}`).join("; ")}.`);
       }
@@ -2753,8 +2814,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         : "Nothing needs attention: no records are flagged.");
     }
     if (wantsClientList) {
-      const roster = [...evaluatedRecords].sort((a, b) => String(a.clientId).localeCompare(String(b.clientId)));
-      parts.push(`Clients (${roster.length}): ${roster.map((r) => r.label).join("; ")}.`);
+      const alphabetical = meaningful.some((t) =>
+        ["alphabetically", "alphabetical", "name", "names"].includes(t));
+      const nameOf = (r) => String(r.label).split("·").pop().trim();
+      const roster = [...evaluatedRecords].sort((a, b) => alphabetical
+        ? nameOf(a).localeCompare(nameOf(b))
+        : String(a.clientId).localeCompare(String(b.clientId)));
+      parts.push(alphabetical
+        ? `Clients alphabetically (${roster.length}): ${roster.map((r) => r.label).join("; ")}.`
+        : `Clients (${roster.length}): ${roster.map((r) => r.label).join("; ")}.`);
     }
     if (wantsChanges) {
       const total = Number(summary.changelogTotal || 0);
@@ -4407,6 +4475,15 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (has("questions", "question", "attention",
     "oldest", "newest", "most", "fewest", "least", "biggest", "largest",
     "smallest", "changed", "changelog")) return null;
+  // Distribution / distinct-count asks ("distribution of clients
+  // by industry", "how many unique cities") are aggregate group
+  // questions; "distribution" also sits inside the industry name
+  // "Manufacturing and distribution", so this path used to claim
+  // the ask and answer with that one industry's clients.
+  if (has("distribution", "distributed", "breakdown", "unique", "distinct")
+    && has("industry", "industries", "city", "cities", "location",
+      "locations", "stack", "stacks", "compliance", "framework",
+      "frameworks", "region", "regions")) return null;
   // Total/average/median without a metric keep their aggregate path;
   // with users/devices they are this target's footprint figure.
   if (!footprintMetrics.length
@@ -5491,7 +5568,8 @@ export function askSyntheticRecords({
     const shareAsk = /\b(percentage|percent|share|pratishat)\b/.test(rawLower);
     const countAsk = /\b(users?|devices?|footprint)\b/.test(rawLower);
     const otherIntent = /\b(manager|manages|tech|lead|location|located|city|stack|industry|stale|fresh|missing|question|attention|changed|connections?|relations?|facts?)\b/.test(rawLower);
-    if ((ratioAsk || shareAsk || countAsk) && !otherIntent) {
+    const rankAsk = /\b(rank|ranked|ranking|position)\b/.test(rawLower);
+    if ((ratioAsk || shareAsk || countAsk || rankAsk) && !otherIntent) {
       const rows = (graph?.nodes || [])
         .filter((n) => String(n?.id || "").startsWith("client-"))
         .map((n) => {
@@ -5520,6 +5598,15 @@ export function askSyntheticRecords({
           clientFootprintDirect = row[den] > 0
             ? `${row.label}: ${(Math.round((row[num] / row[den]) * 100) / 100).toFixed(2)} ${unit} (${row.devices} devices, ${row.users} users).`
             : `${row.label}: no ${unit} ratio can be computed (${row.devices} devices, ${row.users} users).`;
+        } else if (rankAsk) {
+          const metric = /\bdevices?\b/.test(rawLower) ? "devices"
+            : /\bfootprint\b/.test(rawLower) ? "combined" : "users";
+          const valueOf = (r) => metric === "combined"
+            ? r.users + r.devices : r[metric];
+          const rank = 1 + rows.filter((r) => valueOf(r) > valueOf(row)).length;
+          const suffix = rank % 100 >= 11 && rank % 100 <= 13 ? "th"
+            : ["th", "st", "nd", "rd"][rank % 10] || "th";
+          clientFootprintDirect = `${row.label} ranks ${rank}${suffix} of ${rows.length} clients by ${metric} (${valueOf(row)} ${metric}).`;
         } else if (shareAsk) {
           const wantsDevices = /\bdevices?\b/.test(rawLower);
           const wantsUsers = /\busers?\b/.test(rawLower);

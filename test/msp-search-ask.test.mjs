@@ -4452,3 +4452,63 @@ test('32) ask group footprint, state footprint total and person support-form ans
   const total = ask('total users');
   assert.match(total.answer, /Total users: 565 users total across 10 clients/);
 });
+
+test('33) ask distinct counts, sorted roster, per-role averages, distribution and client rank answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-distinct-sorted-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json edges: 5 LOCATED_IN targets,
+  // 7 IN_INDUSTRY targets (Manufacturing 3, Healthcare 2, rest 1).
+  const cities = ask('how many unique cities do we have clients in?');
+  assert.match(cities.answer, /Unique locations: 5/);
+  assert.match(cities.answer, /Locations \(5\): Metro Vancouver, BC 4/);
+  const industries = ask('how many distinct industries are represented?');
+  assert.match(industries.answer, /Unique industries: 7/);
+  assert.match(industries.answer, /Manufacturing and distribution 3/);
+  const distribution = ask('distribution of clients by industry');
+  assert.match(distribution.answer, /Distribution of clients by industry/);
+  assert.match(distribution.answer, /Industries \(7\)/);
+  assert.match(distribution.answer, /Healthcare and dental 2/);
+
+  // Alphabetical by client name: Ahmed first, Westbrook last.
+  const alpha = ask('list clients alphabetically');
+  assert.match(alpha.answer, /Clients alphabetically \(10\): CL-007 · Ahmed Medical Clinic; CL-002 · Alder Manufacturing/);
+  assert.match(alpha.answer, /CL-006 · Westbrook Wellness Clinic\./);
+  const byName = ask('sort clients by name');
+  assert.match(byName.answer, /Clients alphabetically \(10\): CL-007 · Ahmed Medical Clinic/);
+
+  // Sorted by footprint: CL-007 187 users first descending,
+  // tied 2-user clients first ascending.
+  const desc = ask('sort clients by users descending');
+  assert.match(desc.answer, /Clients sorted by users descending \(10\): CL-007 · Ahmed Medical Clinic 187; CL-002 · Alder Manufacturing 164/);
+  const asc = ask('sort clients by users ascending');
+  assert.match(asc.answer, /Clients sorted by users ascending \(10\): CL-008 · Juniper Machining 2; CL-010 · Johansson Property Management 2/);
+
+  // Per-role averages: 10 clients / 4 managers = 2.5 (median of
+  // 4,4,1,1 is 2.5); 10 / 5 tech leads = 2 (median of 4,3,1,1,1 is 1).
+  const avgManager = ask('what is the average number of clients per manager?');
+  assert.match(avgManager.answer, /Average clients per manager: 2\.5 \(10 clients across 4 managers, median 2\.5\)/);
+  const medianManager = ask('what is the median number of clients per manager?');
+  assert.match(medianManager.answer, /Median clients per manager: 2\.5 \(10 clients across 4 managers, average 2\.5\)/);
+  const avgLead = ask('average clients per tech lead');
+  assert.match(avgLead.answer, /Average clients per tech lead: 2 \(10 clients across 5 tech leads, median 1\)/);
+
+  // Client facts sum to 44 across 10 clients (median 4).
+  const avgFacts = ask('average facts per client');
+  assert.match(avgFacts.answer, /Average facts per client: 4\.4 \(44 facts total across 10 clients, median 4\)/);
+
+  // CL-001 has 21 users; six clients have more, so rank 7 of 10.
+  const rank = ask('what is CL-001 rank by users?');
+  assert.match(rank.answer, /CL-001 · Rossi Fabrication ranks 7th of 10 clients by users \(21 users\)/);
+
+  // Guards: existing ranking/list answers unchanged.
+  const most = ask('who manages the most clients?');
+  assert.match(most.answer, /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  const list = ask('list all clients');
+  assert.match(list.answer, /Clients \(10\): CL-001 · Rossi Fabrication/);
+  const mostUsers = ask('which client has the most users?');
+  assert.match(mostUsers.answer, /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
+});
