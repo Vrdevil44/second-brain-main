@@ -5381,3 +5381,56 @@ test('48) ask not-verified window, call first, verified roster and most open que
   assert.match(ask('stale clients').answer,
     /Stale records \(10, oldest first\):/);
 });
+
+test('49) ask open questions by group, call queue ordinal and fresh share honesty answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Open questions grouped by manager/tech lead/city/stack count
+  // flagged clients per group; before, the manager form answered
+  // the most-clients ranking and no question count appeared.
+  // QA-derived: Lucia/Harpreet 4 each, Yuki 4, Metro Vancouver 4,
+  // ARCH-02 3, ARCH-07 fewest at 1.
+  assert.match(ask('open questions per manager?').answer,
+    /Open questions per manager: Harpreet Gill 4 \(CL-004/);
+  assert.match(ask('which manager has the most open questions?').answer,
+    /Most open questions by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.doesNotMatch(ask('which manager has the most open questions?').answer,
+    /Most clients: tie/);
+  assert.match(ask('which manager has the fewest open questions?').answer,
+    /Fewest open questions by manager: tie between Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('which tech lead has the most open questions?').answer,
+    /Most open questions by tech lead: Yuki Tanabe \(4\)\./);
+  assert.match(ask('open questions per city?').answer,
+    /Open questions per city: Metro Vancouver, BC 4 \(CL-006/);
+  assert.match(ask('which stack has the fewest open questions?').answer,
+    /Fewest open questions by stack: Decision Record DR-ARCH-07: Practical Value \(1\)\./);
+
+  // Call/contact queue ordinals name that queue position; before,
+  // "call second" answered the stale list and "contact first"
+  // fell out of the vocabulary into topic cards. All 10 flagged
+  // share one verified date, so order is by client ID.
+  assert.match(ask('Who should I call second about stale documentation?').answer,
+    /Call second: CL-002 · Alder Manufacturing, second in the flagged queue \(10 flagged, all last verified 2026-11-24, 36d ago, so the queue order is by client ID, not age\)\./);
+  assert.match(ask('Which client should I contact first?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+
+  // Fresh-share honesty: 0 fresh clients means 0 fresh users, so
+  // the share is undefined, never a fabricated 0% of 0.
+  assert.match(ask('what percentage of fresh users sit with Tom Becker clients?').answer,
+    /That share is undefined: no fresh users to share \(0 of 0 fresh users across 0 fresh clients\)\./);
+  assert.match(ask('what share of fresh users does each manager hold?').answer,
+    /Share of users in fresh clients by manager: no fresh clients, so the share is undefined for every manager \(0 of 0 users\)\./);
+  assert.doesNotMatch(ask('what share of fresh users does each manager hold?').answer,
+    /0\.0% \(0 of 0/);
+
+  // Guards: manager ranking and client open-question ranking
+  // unchanged.
+  assert.match(ask('Which manager has the most clients?').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('Which client has the most open questions?').answer,
+    /Most open questions: tie between all 10 clients \(1 open question each\)\./);
+});
