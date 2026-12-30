@@ -2418,3 +2418,7 @@ a.dr-row:hover { background: rgba(154, 134, 255, .14); }
 @keyframes nspin { to { transform: rotate(360deg); } }
 @keyframes nbreath { 50% { opacity: .65; } }
 @media (prefers-reduced-motion: reduce) { .n-l, @media (max-width: 640px) { .n-a, .n-c, .n-dust, .n-orbit { display: none; } }
+
+/* Audit P0 (2026-12-30): one right-hand stack. The status card shrinks to its two chips while a node panel is open, so they never overprint. */
+body:has(#node-panel:not([hidden])) #vitals-strip { top: 8px !important; opacity: .0; pointer-events: none; }
+body.view-2d .u-legend { max-width: min(560px, calc(100vw - 460px)); }

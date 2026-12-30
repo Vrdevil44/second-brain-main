@@ -361,10 +361,25 @@ function matchScore(text, query) {
   // (starfield removed 2026-10-18 — background is pure void per his call)
 
   // f = focus factor (1 = normal, DIM = outside the focused neighborhood).
+  // Premium palette: pull every lens colour toward a calmer, less saturated tone (cached per hex).
+  const MUTED = new Map();
+  function mute(hex) {
+    if (typeof hex !== 'string' || hex[0] !== '#' || hex.length !== 7) return hex;
+    let m = MUTED.get(hex); if (m) return m;
+    const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b); let h = 0, s = 0; const l = (mx + mn) / 2; const d = mx - mn;
+    if (d) { s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? ((g - b) / d + (g < b ? 6 : 0)) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6; }
+    const S2 = s * 0.6, L2 = l * 0.94;
+    const f = (p, q, t) => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+    const q = L2 < 0.5 ? L2 * (1 + S2) : L2 + S2 - L2 * S2, p = 2 * L2 - q;
+    const x = (v) => Math.round(v * 255).toString(16).padStart(2, '0');
+    m = '#' + x(f(p, q, h + 1 / 3)) + x(f(p, q, h)) + x(f(p, q, h - 1 / 3));
+    MUTED.set(hex, m); return m;
+  }
   function nodeColor(n, f) {
     // Fresh nodes (just synced) glow white-hot for 60s — unmissable.
     if (isFresh(n.id)) return FRESH_COLOR;
-    const c = kindColor(n);
+    const c = mute(kindColor(n));
     // 4D: dormant/merged host nodes dim exactly like superseded facts.
     const a = (n.status === 'superseded' || n.life ? 0.35 : 1) * (f == null ? 1 : f);
     return a === 1 ? c : hexToRgba(c, a);
