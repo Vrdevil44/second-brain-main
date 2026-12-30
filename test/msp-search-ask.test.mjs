@@ -4400,3 +4400,55 @@ test('31) ask combined footprint, single-client footprint and manager-under-them
   const manager = ask('who manages CL-001?');
   assert.match(manager.answer, /CL-001 · Rossi Fabrication is managed by Lucia Fernandez/);
 });
+
+test('32) ask group footprint, state footprint total and person support-form answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-group-footprint-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // QA-derived from graph.json: Metro Vancouver 268 users / 664
+  // combined, ARCH-01 230 users (ahead of ARCH-02 225), Healthcare
+  // 334 devices, Provincial health privacy law 227 users.
+  const city = ask('which city has the most users?');
+  assert.match(city.answer, /Most users by location: Metro Vancouver, BC \(268 users total across 4 clients\)/);
+  assert.match(city.answer, /Calgary, AB 207/);
+  assert.doesNotMatch(city.answer, /Most clients by location/);
+  const footprint = ask('which location has the biggest footprint?');
+  assert.match(footprint.answer, /Most users\+devices by location: Metro Vancouver, BC \(664 users\+devices total across 4 clients\)/);
+  const stack = ask('which stack pattern has the most users in total?');
+  assert.match(stack.answer, /Most users by stack archetype: Decision Record DR-ARCH-01: Harbour Standard \(230 users total across 2 clients\)/);
+  const industry = ask('which industry has the most devices?');
+  assert.match(industry.answer, /Most devices by industry: Healthcare and dental \(334 devices total across 2 clients\)/);
+  const compliance = ask('which compliance framework has the most users?');
+  assert.match(compliance.answer, /Most users by compliance framework: Provincial health privacy law \(227 users total across 2 clients\)/);
+  const fewest = ask('which city has the fewest users?');
+  assert.match(fewest.answer, /Fewest users by location: Portland, OR \(5 users total across 1 client\)/);
+  const hinglish = ask('sabse zyada users kis sheher mein hain?');
+  assert.match(hinglish.answer, /Most users by location: Metro Vancouver, BC \(268 users/);
+
+  // State footprint totals: all 10 records stale in the 30d window,
+  // none fresh, so stale sums are the roster sums and fresh is 0.
+  const staleUsers = ask('total users of stale clients');
+  assert.match(staleUsers.answer, /Total users across stale clients: 565 users total across 10 clients/);
+  assert.doesNotMatch(staleUsers.answer, /Stale records \(10, oldest first\)/);
+  const staleDevices = ask('how many devices do stale clients have?');
+  assert.match(staleDevices.answer, /Total devices across stale clients: 863 devices total across 10 clients/);
+  const freshUsers = ask('total users of fresh clients');
+  assert.match(freshUsers.answer, /Total users across fresh clients: 0 users \(no fresh clients\)/);
+
+  // Person support-form: no role/client word, still her totals.
+  const support = ask('how many users and devices in total does Lucia support?');
+  assert.match(support.answer, /Lucia Fernandez manages 4 clients/);
+  assert.match(support.answer, /Total users across those 4 clients: 128/);
+  assert.match(support.answer, /Total devices across those 4 clients: 187/);
+
+  // Guards: bare group list and client-count ranking unchanged.
+  const list = ask('list locations');
+  assert.match(list.answer, /Locations \(5\): Metro Vancouver, BC 4/);
+  const clients = ask('which city has the most clients?');
+  assert.match(clients.answer, /Most clients by location: Metro Vancouver, BC \(4\)/);
+  const total = ask('total users');
+  assert.match(total.answer, /Total users: 565 users total across 10 clients/);
+});

@@ -1817,8 +1817,30 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // token search answered with a matched-record list and no number.
   const wantsPercentage =
     meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
+  // Footprint metric named in the ask, shared by the group and
+  // state footprint paths below: both metrics (or the word
+  // footprint) mean the combined users+devices sum.
+  const footprintMetricAsk = meaningful.includes("footprint") ||
+      (meaningful.some((t) => ["users", "user"].includes(t)) &&
+        meaningful.some((t) => ["devices", "device"].includes(t)))
+    ? "users+devices"
+    : meaningful.some((t) => ["devices", "device"].includes(t))
+      ? "devices"
+      : meaningful.some((t) => ["users", "user"].includes(t)) ? "users" : null;
+  // State footprint total ("total users of stale clients", "how
+  // many devices do fresh clients have?") wants the summed
+  // footprint of that state set; before, the stale list answered
+  // and the number asked for never appeared.
+  const wantsStateFootprintTotal = Boolean(aggregateStates) &&
+    footprintMetricAsk !== null && !wantsPercentage &&
+    !wantsStateDifference &&
+    meaningful.some((t) => ["total", "combined", "altogether", "sum",
+      "many"].includes(t)) &&
+    !meaningful.some((t) => ["manages", "managed", "manager", "managers",
+      "tech", "lead", "leads"].includes(t));
   const wantsStatusList =
     !wantsPercentage && !combinedStates && !wantsStateDifference &&
+    !wantsStateFootprintTotal &&
     meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "missing", "questions", "question", "oldest", "newest", "attention",
@@ -2246,6 +2268,45 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "tech", "lead", "leads", "fresh", "stale", "missing", "questions",
       "question", "attention", "oldest", "newest", "changed", "changes",
       "change", "update", "updates"].includes(t)));
+  // Group footprint asks ("which city has the most users?",
+  // "which stack pattern has the most users in total?", "which
+  // industry has the most devices?", Hinglish "sabse zyada users
+  // kis sheher mein hain?") rank the groups by summed footprint,
+  // not client count; before, the client-count headline answered
+  // a users/devices question. A bare group list with no metric
+  // keeps the client-count answer below.
+  const wantsGroupFootprint = wantsEdgeGroups.length > 0 &&
+    footprintMetricAsk !== null;
+  const clientFootprintById = new Map();
+  if (wantsGroupFootprint || wantsStateFootprintTotal) {
+    for (const n of nodes) {
+      if (typeof n?.id !== "string" || !n.id.startsWith("client-")) continue;
+      for (const f of Array.isArray(n.facts) ? n.facts : []) {
+        const m = String(f?.text || "").match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) {
+          const users = Number(m[1].replace(/,/g, ""));
+          const devices = Number(m[2].replace(/,/g, ""));
+          clientFootprintById.set(n.id, { users, devices,
+            "users+devices": users + devices });
+          break;
+        }
+      }
+    }
+  }
+  if (wantsStateFootprintTotal && evaluatedRecords.length) {
+    const inState = evaluatedRecords.filter((r) =>
+      clientInStateGroup(aggregateStates, r));
+    const label = stateGroupLabel(aggregateStates);
+    const metric = footprintMetricAsk;
+    const sum = inState.reduce((acc, r) =>
+      acc + (clientFootprintById.get(r.clientId)?.[metric] || 0), 0);
+    const breakdown = inState.length
+      ? ` (${inState.map((r) => `${r.label} ${clientFootprintById.get(r.clientId)?.[metric] || 0}`).join("; ")})`
+      : "";
+    parts.push(inState.length
+      ? `Total ${metric} across ${label} clients: ${sum} ${metric} total across ${inState.length} client${inState.length === 1 ? "" : "s"}${breakdown}.`
+      : `Total ${metric} across ${label} clients: 0 ${metric} (no ${label} clients).`);
+  }
   const edgeGroupRankings = {};
   for (const group of wantsEdgeGroups) {
     const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
@@ -2262,6 +2323,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     edgeGroupRankings[group.type] = ranking;
     if (!ranking.length) {
       parts.push(`No ${group.type} relations in the graph, so no ${group.label.toLowerCase()} are recorded.`);
+      continue;
+    }
+    if (wantsGroupFootprint) {
+      const metric = footprintMetricAsk;
+      const sums = [...byTarget.entries()].map(([name, clients]) => {
+        const rows = clients.map((label) => {
+          const id = nodes.find((n) => String(n.label || n.id) === label)?.id;
+          return { label, count: clientFootprintById.get(id)?.[metric] || 0 };
+        }).sort((a, b) => a.label.localeCompare(b.label));
+        return { name, rows,
+          sum: rows.reduce((acc, r) => acc + r.count, 0) };
+      }).sort((a, b) => (b.sum - a.sum) || a.name.localeCompare(b.name));
+      const wantsFewestSum = meaningful.some((t) =>
+        ["fewest", "least", "smallest", "lowest"].includes(t));
+      const wantsMostSum = meaningful.some((t) =>
+        ["most", "biggest", "largest", "busiest", "highest"].includes(t));
+      let headline = "";
+      if (wantsMostSum || wantsFewestSum) {
+        const edgeSum = wantsFewestSum ? sums[sums.length - 1].sum : sums[0].sum;
+        const leaders = sums.filter((r) => r.sum === edgeSum);
+        headline = `${wantsFewestSum ? "Fewest" : "Most"} ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeSum} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `;
+      }
+      parts.push(`${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
       continue;
     }
     const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
@@ -2299,6 +2383,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       ? "devices"
       : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users" : null;
   const wantsFootprintRanking = footprintMetric !== null &&
+    !wantsGroupFootprint && !wantsStateFootprintTotal &&
     !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
       "question", "attention", "oldest", "newest"].includes(t));
   let clientFootprintRanking = null;
@@ -2567,7 +2652,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
   }
   let stateDifference = null;
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -3368,7 +3453,14 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const has = (...words) => words.some((w) => tokens.includes(w));
   const wantsManaged = has("manages", "manage", "managed", "manager");
   const wantsTechLead = has("tech", "lead", "leads", "tech-lead", "tech-led");
-  if (!has("clients", "client") && !wantsManaged && !wantsTechLead) return null;
+  // Footprint asks naming a person without a role word ("how many
+  // users and devices in total does Lucia support?") still want
+  // that person's summed footprint; "support" is a stopword, so
+  // before only the node card answered.
+  const wantsPersonFootprint = has("users", "user", "devices", "device",
+    "footprint");
+  if (!has("clients", "client") && !wantsManaged && !wantsTechLead
+    && !wantsPersonFootprint) return null;
   // Person negation and the Hinglish remaining form ("Lucia ke alawa
   // baaki clients dikhao" = show the remaining clients besides
   // Lucia) want the roster complement, not this person's list.
