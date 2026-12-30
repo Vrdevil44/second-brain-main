@@ -2329,6 +2329,60 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   };
 }
 
+// Shared exclusion resolution for person and roster asks: excluded
+// clients resolve by explicit ID or by a distinctive name token (a
+// shared name excludes every match, Rossi = CL-001 + CL-003). An
+// exclusion that resolves to nothing ("except CL-999", "except
+// Banana") is reported honestly instead of falling into token noise.
+const EXCLUSION_GENERIC = new Set([
+  "management", "engineering", "clinic", "hotel", "foundation",
+  "manufacturing", "property", "medical", "wellness", "chartered",
+  "accountants", "machining", "group"
+]);
+const EXCLUSION_MARKERS = ["besides", "except", "excluding", "exclude",
+  "excluded", "without"];
+
+function hasExclusionIntent(tokens) {
+  return EXCLUSION_MARKERS.some((w) => tokens.includes(w))
+    || (tokens.includes("other") && tokens.includes("than"));
+}
+
+function resolveExcludedClients(nodes, tokens, explicitIds) {
+  return nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+    .filter((n) => explicitIds.some((id) =>
+      String(n.label || "").toUpperCase().startsWith(id))
+      || String(n.label || "").toLowerCase()
+        .split(/[^a-z0-9-]+/).filter(Boolean)
+        .some((t) => t.length >= 4 && !EXCLUSION_GENERIC.has(t)
+          && !/^cl-\d+$/.test(t) && tokens.includes(t)))
+    .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function findUnknownExclusions(nodes, tokens, explicitIds, excluded) {
+  const knownIds = new Set(nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+    .map((n) => String(n.label || "").split(" ")[0].toUpperCase()));
+  const unknown = explicitIds.filter((id) => !knownIds.has(id));
+  if (unknown.length || excluded.length) return unknown;
+  // No ID and nothing resolved: a leftover word that is neither ask
+  // vocabulary nor part of any node label is the unknown name the
+  // user tried to exclude ("except Banana", either word order).
+  const labelParts = new Set();
+  for (const n of nodes) {
+    for (const part of String(n?.label || "").toLowerCase()
+      .split(/[^a-z0-9-]+/).filter(Boolean)) labelParts.add(part);
+  }
+  const guard = new Set(["clients", "client", "records", "record", "than",
+    "and", "other", "others", "one", "ones", "rest", "remaining",
+    ...EXCLUSION_MARKERS]);
+  const leftover = tokens.filter((t) => t.length >= 3
+    && !AGGREGATE_VOCAB.has(t) && !ASK_STOPWORDS.has(t)
+    && !guard.has(t) && !labelParts.has(t) && !/^cl-\d+$/.test(t));
+  return leftover.length ? [leftover[0]] : [];
+}
+
 // Person-scoped client asks ("show Lucia's clients", "clients managed by
 // Lucia Fernandez", "which clients does Lucia manage?", "clients where
 // Yuki Tanabe is tech lead") want that person's clients by role, from the
@@ -2357,8 +2411,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const wantsManaged = has("manages", "manage", "managed", "manager");
   const wantsTechLead = has("tech", "lead", "leads", "tech-lead");
   if (!has("clients", "client") && !wantsManaged && !wantsTechLead) return null;
-  const exclusion = has("besides", "except", "excluding", "exclude",
-    "excluded", "without") || (has("other") && has("than"));
+  const exclusion = hasExclusionIntent(tokens);
   // An explicit client ID normally scopes the answer to that record;
   // only the exclusion form lets a person list carry IDs.
   if (explicitIds.length && !exclusion) return null;
@@ -2383,30 +2436,32 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   let techLead = clientsFor("TECH_LEAD");
   const label = String(person.label || person.id);
   let excluded = [];
+  let unknownIds = [];
+  let notHeld = [];
+  const managedBefore = managed;
+  const techLeadBefore = techLead;
   if (exclusion) {
-    const generic = new Set([
-      "management", "engineering", "clinic", "hotel", "foundation",
-      "manufacturing", "property", "medical", "wellness", "chartered",
-      "accountants", "machining", "group"
-    ]);
-    excluded = nodes
-      .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
-      .filter((n) => explicitIds.some((id) =>
-        String(n.label || "").toUpperCase().startsWith(id))
-        || String(n.label || "").toLowerCase()
-          .split(/[^a-z0-9-]+/).filter(Boolean)
-          .some((t) => t.length >= 4 && !generic.has(t)
-            && !/^cl-\d+$/.test(t) && tokens.includes(t)))
-      .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-    if (!excluded.length) return null;
+    excluded = resolveExcludedClients(nodes, tokens, explicitIds);
+    unknownIds = findUnknownExclusions(nodes, tokens, explicitIds, excluded);
+    if (!excluded.length && !unknownIds.length) return null;
+    // An excluded client this person does not hold excludes nothing:
+    // "Lucia's clients except CL-002" must not claim "4 other clients
+    // besides CL-002" when CL-002 was never hers to leave out.
+    const heldIds = new Set([
+      ...(wantsManaged || !wantsTechLead ? managedBefore : []),
+      ...(wantsTechLead || !wantsManaged ? techLeadBefore : [])
+    ].map((c) => c.id));
+    notHeld = excluded.filter((c) => !heldIds.has(c.id));
     const excludedIds = new Set(excluded.map((c) => c.id));
     managed = managed.filter((c) => !excludedIds.has(c.id));
     techLead = techLead.filter((c) => !excludedIds.has(c.id));
   }
-  const besidesPart = excluded.length
-    ? ` besides ${excluded.map((c) => c.label).join(" and ")}`
-    : "";
+  const besidesFor = (before) => {
+    const held = excluded.filter((c) => before.some((b) => b.id === c.id));
+    return held.length
+      ? ` besides ${held.map((c) => c.label).join(" and ")}`
+      : "";
+  };
   const state = has("stale") ? "stale"
     : has("fresh") ? "fresh"
     : has("missing", "incomplete") ? "missing-info"
@@ -2425,31 +2480,41 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return ev.reasons.some((r) => r.startsWith("missing_"));
     });
   };
-  const describe = (clients, verb) => {
-    const total = `${clients.length} ${excluded.length ? "other " : ""}client${clients.length === 1 ? "" : "s"}${besidesPart}`;
+  const describe = (clients, verb, before) => {
+    const besidesPart = besidesFor(before);
+    const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${besidesPart}`;
     if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.`;
     const filtered = inState(clients);
     if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}.`;
     return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}: ${filtered.map((c) => c.label).join("; ")}.`;
   };
   const parts = [];
+  if (unknownIds.length) {
+    parts.push(`No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name.`);
+  }
+  if (notHeld.length) {
+    const nothingExcluded = !excluded.some((c) => !notHeld.includes(c));
+    parts.push(`${notHeld.map((c) => c.label).join(" and ")} ${notHeld.length === 1 ? "is" : "are"} not among ${label}'s clients${nothingExcluded && !unknownIds.length ? ", so nothing was excluded" : ""}.`);
+  }
   const shownIds = new Set();
   if (wantsManaged || !wantsTechLead) {
     if (managed.length) {
-      parts.push(describe(managed, "manages"));
+      parts.push(describe(managed, "manages", managedBefore));
       for (const c of managed) shownIds.add(String(c.label).split(" ")[0]);
     } else if (wantsManaged) {
-      parts.push(excluded.length
+      const besidesPart = besidesFor(managedBefore);
+      parts.push(besidesPart
         ? `${label} manages no other clients${besidesPart}.`
         : `${label} manages no clients.`);
     }
   }
   if (wantsTechLead || !wantsManaged) {
     if (techLead.length) {
-      parts.push(describe(techLead, "is tech lead for"));
+      parts.push(describe(techLead, "is tech lead for", techLeadBefore));
       for (const c of techLead) shownIds.add(String(c.label).split(" ")[0]);
     } else if (wantsTechLead) {
-      parts.push(excluded.length
+      const besidesPart = besidesFor(techLeadBefore);
+      parts.push(besidesPart
         ? `${label} is not tech lead for any other client${besidesPart}.`
         : `${label} is not tech lead for any client.`);
     }
@@ -2461,7 +2526,98 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     personId: person.id,
     state,
     excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
+    unknownIds,
+    notHeldIds: notHeld.map((c) => String(c.label).split(" ")[0]),
     clientIds: [...shownIds].sort(),
+    text: parts.join(" ")
+  };
+}
+
+// Roster exclusion without a person ("list all clients except
+// CL-001", "which clients are stale except CL-001?", Hinglish "sab
+// clients CL-001 ke alawa dikhao") wants every client MINUS the named
+// one(s). Before this the explicit ID scoped the answer to the
+// excluded client itself, so the one client asked to leave out was
+// the only one named, exactly the inversion the person form had.
+// A state qualifier filters the remaining clients; an unknown
+// exclusion answers honest and lists the full roster. Exclusive.
+function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  if (!has("clients", "client", "records", "record")) return null;
+  if (!hasExclusionIntent(tokens)) return null;
+  // Role / relation / ranking / queue asks keep their own paths
+  // ("list clients without a manager" is the coverage answer).
+  if (has("manager", "managers", "manages", "managed", "tech", "lead",
+    "leads", "location", "located", "stack", "stacks", "industry",
+    "industries", "compliance", "standard", "standards", "share",
+    "shared", "sharing", "same", "connected", "connection",
+    "connections", "provider", "served", "most", "fewest", "biggest",
+    "smallest", "total", "average", "median", "questions", "question",
+    "verification", "attention", "oldest", "newest", "changed",
+    "changelog")) return null;
+  // A named person belongs to the person path above.
+  const personNamed = nodes
+    .filter((n) => n?.domain === "people")
+    .some((p) => String(p.label || "").toLowerCase()
+      .split(/[^a-z0-9-]+/).filter(Boolean)
+      .some((part) => tokens.includes(part)));
+  if (personNamed) return null;
+  const clients = nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+    .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  if (!clients.length) return null;
+  const excluded = resolveExcludedClients(nodes, tokens, explicitIds);
+  const unknownIds = findUnknownExclusions(nodes, tokens, explicitIds, excluded);
+  if (!excluded.length && !unknownIds.length) return null;
+  const excludedIds = new Set(excluded.map((c) => c.id));
+  const remaining = clients.filter((c) => !excludedIds.has(c.id));
+  const state = has("stale") ? "stale"
+    : has("fresh") ? "fresh"
+    : has("missing", "incomplete") ? "missing-info"
+    : has("unverified") ? "unverified"
+    : null;
+  const stateLabel = state === "missing-info" ? "missing info" : state;
+  const inState = (list) => {
+    if (!state) return list;
+    const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+    return list.filter((c) => {
+      const ev = byId.get(c.id);
+      if (!ev) return false;
+      if (state === "stale") return ev.status === "stale";
+      if (state === "fresh") return ev.status === "fresh";
+      if (state === "unverified") return ev.ageDays === null;
+      return ev.reasons.some((r) => r.startsWith("missing_"));
+    });
+  };
+  const parts = [];
+  if (unknownIds.length) {
+    parts.push(`No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name.`);
+  }
+  const besidesPart = excluded.length
+    ? ` besides ${excluded.map((c) => c.label).join(" and ")}`
+    : "";
+  let listed;
+  if (state) {
+    listed = inState(remaining);
+    const totalInState = inState(clients).length;
+    const heading = `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients`;
+    parts.push(listed.length
+      ? `${heading} (${listed.length} of ${totalInState} ${stateLabel})${besidesPart}: ${listed.map((c) => c.label).join("; ")}.`
+      : `${heading}${besidesPart}: none remain (${totalInState} of ${clients.length} clients are ${stateLabel}).`);
+  } else {
+    listed = remaining;
+    parts.push(excluded.length
+      ? `Clients (${remaining.length} of ${clients.length})${besidesPart}: ${remaining.map((c) => c.label).join("; ")}.`
+      : `Clients (${clients.length}): ${clients.map((c) => c.label).join("; ")}.`);
+  }
+  return {
+    excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
+    unknownIds,
+    clientIds: listed.map((c) => String(c.label).split(" ")[0]),
+    state,
     text: parts.join(" ")
   };
 }
@@ -2803,7 +2959,16 @@ export function askSyntheticRecords({
     matches = [];
     nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
   }
-  const siblingClients = (compare || personClients) ? null
+  // Roster exclusion ("list all clients except CL-001") is the same
+  // inversion without a person: the IDs name what to leave out.
+  const rosterExclusion = personClients ? null
+    : buildRosterExclusionAnswer(graph, search.q, evaluatedRecords, explicitIds);
+  if (rosterExclusion) {
+    if (rosterExclusion.excludedIds.length) compare = null;
+    matches = [];
+    nodeMatches = [];
+  }
+  const siblingClients = (compare || personClients || rosterExclusion) ? null
     : buildSiblingClientsAnswer(graph, search.q, evaluatedRecords, explicitId);
   if (siblingClients) {
     matches = [];
@@ -2821,7 +2986,7 @@ export function askSyntheticRecords({
   // no-record line instead of silence. Named form is exclusive: the
   // token-search trail must not follow the direct answer.
   let clientRelation = null;
-  if (!compare && !personClients && !siblingClients) {
+  if (!compare && !personClients && !rosterExclusion && !siblingClients) {
     const qTokens = normalizeAskTokens(search.q);
     const has = (...words) => words.some((w) => qTokens.includes(w));
     const intents = [
@@ -2896,7 +3061,7 @@ export function askSyntheticRecords({
   // same scoping as the named relation asks above. Exclusive: the
   // edge list stands alone, no "Matched N record(s)" trail.
   let connections = null;
-  if (!compare && !personClients && !siblingClients) {
+  if (!compare && !personClients && !rosterExclusion && !siblingClients) {
     const qTokens = normalizeAskTokens(search.q);
     const wantsConnections = qTokens.some((t) =>
       ["connected", "connection", "connections", "related", "linked", "links"].includes(t));
@@ -2953,7 +3118,7 @@ export function askSyntheticRecords({
   }
   // Named target filters are more specific than the aggregate roster:
   // "list clients in Seattle" must not return every client.
-  const targetFilter = (!compare && !personClients && !siblingClients && !clientRelation && !connections && !explicitId)
+  const targetFilter = (!compare && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !explicitId)
     ? buildTargetClientsAnswer(graph, search.q, evaluatedRecords)
     : null;
   if (targetFilter) {
@@ -2962,7 +3127,7 @@ export function askSyntheticRecords({
   }
   // Unknown-term client asks (HIPAA, Microsoft 365) answer honest and
   // exclusive instead of leading with a stray decision-record card.
-  const termFilter = (!compare && !personClients && !siblingClients && !clientRelation && !connections && !targetFilter && !explicitId)
+  const termFilter = (!compare && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !explicitId)
     ? buildTermClientsAnswer(graph, search.q)
     : null;
   if (termFilter) {
@@ -3035,6 +3200,8 @@ export function askSyntheticRecords({
     answer = siblingClients.text;
   } else if (personClients) {
     answer = personClients.text;
+  } else if (rosterExclusion) {
+    answer = rosterExclusion.text;
   } else if (connections) {
     answer = connections.text;
   } else if (clientRelation && !explicitId) {
@@ -3065,7 +3232,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if (aggregate?.exclusive && !compare && !personClients && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
+  if (aggregate?.exclusive && !compare && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
     matches = [];
     nodeMatches = [];
   }
@@ -3115,8 +3282,18 @@ export function askSyntheticRecords({
       ? {
         personId: personClients.personId,
         excludedIds: personClients.excludedIds,
+        unknownIds: personClients.unknownIds,
+        notHeldIds: personClients.notHeldIds,
         clientIds: personClients.clientIds,
         state: personClients.state
+      }
+      : null,
+    rosterExclusion: rosterExclusion
+      ? {
+        excludedIds: rosterExclusion.excludedIds,
+        unknownIds: rosterExclusion.unknownIds,
+        clientIds: rosterExclusion.clientIds,
+        state: rosterExclusion.state
       }
       : null,
     matches,

@@ -1209,35 +1209,35 @@ test('6) ask person + exclusion lists the person\'s remaining clients exclusive,
   for (const [q, personClients, answer] of [
     ["show Lucia's clients except CL-001",
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
       luciaMinus001],
     ['list clients managed by Lucia without CL-001',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
       luciaMinus001],
     ["show Lucia's clients excluding CL-001 and CL-003",
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001', 'CL-003'],
-        clientIds: ['CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
       luciaMinusRossi],
     ['Lucia ke aur clients kaun se hain CL-001 ke alawa?',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
       luciaMinus001],
     ['Lucia ke clients dikhao CL-001 chhod ke',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
-        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
       luciaMinus001],
     // Named exclusion: "Rossi" resolves to both Rossi clients,
     // deduped in excludedIds, neither listed as remaining.
     ['who else does Lucia manage besides Rossi?',
       { personId: 'person-lucia-fernandez', excludedIds: ['CL-001', 'CL-003'],
-        clientIds: ['CL-005', 'CL-006'], state: null },
+        clientIds: ['CL-005', 'CL-006'], state: null, unknownIds: [], notHeldIds: [] },
       luciaMinusRossi],
     // Tech-lead role: Yuki leads CL-001/002/006/008, so besides
     // CL-001 the remaining three answer, no manages segment.
     ['clients where Yuki Tanabe is tech lead besides CL-001',
       { personId: 'person-yuki-tanabe', excludedIds: ['CL-001'],
-        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null },
+        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null, unknownIds: [], notHeldIds: [] },
       /^Yuki Tanabe is tech lead for 3 other clients besides CL-001 · Rossi Fabrication: CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic; CL-008 · Juniper Machining\.$/]
   ]) {
     const excl = ask(q);
@@ -1266,6 +1266,8 @@ test('6) ask person + exclusion lists the person\'s remaining clients exclusive,
   assert.deepEqual(luciaPlain.personClients, {
     personId: 'person-lucia-fernandez',
     excludedIds: [],
+    unknownIds: [],
+    notHeldIds: [],
     clientIds: ['CL-001', 'CL-003', 'CL-005', 'CL-006'],
     state: null
   });
@@ -1305,4 +1307,168 @@ test('6) ask person + exclusion lists the person\'s remaining clients exclusive,
   assert.match(compareGuard.answer, /CL-001 · Rossi Fabrication/);
   assert.match(compareGuard.answer, /CL-002 · Alder Manufacturing/);
   assert.doesNotMatch(compareGuard.answer, /CL-00[3-9]|CL-010/);
+});
+
+test('7) ask roster/unknown/not-held exclusions list the remaining clients exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-roster-excl-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Verified from portal/graph.json client nodes: CL-001..CL-010 as
+  // labelled below, no CL-999 node; Lucia Fernandez MANAGED_BY set is
+  // CL-001, CL-003, CL-005, CL-006 (CL-002 is Kevin Nakamura's, so it
+  // is not Lucia's to exclude). Test baseline is 0 fresh / 10 stale.
+  const allIds = ['CL-001', 'CL-002', 'CL-003', 'CL-004', 'CL-005',
+    'CL-006', 'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+  const nineIds = allIds.slice(1);
+  const luciaIds = ['CL-001', 'CL-003', 'CL-005', 'CL-006'];
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const assertLabels = (answer, ids, q) => {
+    for (const id of ids) assert.ok(answer.includes(labels[id]), `${q}: missing ${labels[id]}`);
+  };
+
+  // Roster exclusion without a person: the other 9 clients answer,
+  // exclusive, in English or Hinglish; CL-001 is not in the list
+  // (it may still be named as the excluded client in the answer).
+  for (const q of ['list all clients except CL-001',
+    'sab clients CL-001 ke alawa dikhao']) {
+    const rosterExcl = ask(q);
+    assert.equal(rosterExcl.matchedCount, 0, q);
+    assert.deepEqual(rosterExcl.matches, [], q);
+    assert.equal(rosterExcl.personClients, null, q);
+    assert.equal(rosterExcl.siblingClients, null, q);
+    assert.deepEqual(rosterExcl.rosterExclusion, {
+      excludedIds: ['CL-001'],
+      clientIds: nineIds,
+      state: null,
+      unknownIds: []
+    }, q);
+    assert.match(rosterExcl.answer, /\b9\b/, q);
+    assertLabels(rosterExcl.answer, nineIds, q);
+    assert.doesNotMatch(rosterExcl.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  }
+
+  // State-qualified roster exclusion: stale clients minus CL-001 is
+  // the same 9 (baseline 10 stale), state carried on the field.
+  const staleExcl = ask('which clients are stale except CL-001?');
+  assert.equal(staleExcl.matchedCount, 0);
+  assert.deepEqual(staleExcl.matches, []);
+  assert.equal(staleExcl.personClients, null);
+  assert.deepEqual(staleExcl.rosterExclusion.excludedIds, ['CL-001']);
+  assert.deepEqual([...staleExcl.rosterExclusion.clientIds].sort(), nineIds);
+  assert.equal(staleExcl.rosterExclusion.state, 'stale');
+  assert.deepEqual(staleExcl.rosterExclusion.unknownIds, []);
+  assert.match(staleExcl.answer, /stale/i);
+  assert.match(staleExcl.answer, /\b9\b/);
+  assertLabels(staleExcl.answer, nineIds, 'stale except CL-001');
+  assert.doesNotMatch(staleExcl.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Unknown exclusion with a person: CL-999 is not recorded, nothing
+  // is excluded, and Lucia's 4 managed clients still list.
+  const luciaUnknown = ask("show Lucia's clients except CL-999");
+  assert.equal(luciaUnknown.aggregate, null);
+  assert.equal(luciaUnknown.matchedCount, 0);
+  assert.deepEqual(luciaUnknown.matches, []);
+  assert.equal(luciaUnknown.rosterExclusion, null);
+  assert.equal(luciaUnknown.personClients.personId, 'person-lucia-fernandez');
+  assert.deepEqual(luciaUnknown.personClients.clientIds, luciaIds);
+  assert.equal(luciaUnknown.personClients.state, null);
+  assert.deepEqual(luciaUnknown.personClients.unknownIds, ['CL-999']);
+  assert.deepEqual(luciaUnknown.personClients.notHeldIds, []);
+  assert.match(luciaUnknown.answer, /CL-999/);
+  assert.match(luciaUnknown.answer,
+    /no client CL-999 is recorded|CL-999 is not recorded|not recorded|nothing (?:was )?excluded/i);
+  assertLabels(luciaUnknown.answer, luciaIds, "Lucia except CL-999");
+  assert.doesNotMatch(luciaUnknown.answer,
+    /other clients besides CL-999|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Unknown exclusion without a person: nothing excluded, all 10 list.
+  const rosterUnknown = ask('list all clients except CL-999');
+  assert.equal(rosterUnknown.matchedCount, 0);
+  assert.deepEqual(rosterUnknown.matches, []);
+  assert.equal(rosterUnknown.personClients, null);
+  assert.deepEqual(rosterUnknown.rosterExclusion.clientIds, allIds);
+  assert.equal(rosterUnknown.rosterExclusion.state, null);
+  assert.deepEqual(rosterUnknown.rosterExclusion.unknownIds, ['CL-999']);
+  assert.match(rosterUnknown.answer, /CL-999/);
+  assert.match(rosterUnknown.answer,
+    /no client CL-999 is recorded|CL-999 is not recorded|not recorded|nothing (?:was )?excluded/i);
+  assert.match(rosterUnknown.answer, /Clients \(10\)|\b10 clients\b/);
+  assertLabels(rosterUnknown.answer, allIds, 'all except CL-999');
+  assert.doesNotMatch(rosterUnknown.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Excluded client not held by the person: CL-002 is Kevin
+  // Nakamura's, not Lucia's, so nothing is excluded from her list
+  // and the answer must not call her 4 "other clients besides CL-002".
+  const luciaNotHeld = ask("show Lucia's clients except CL-002");
+  assert.equal(luciaNotHeld.aggregate, null);
+  assert.equal(luciaNotHeld.matchedCount, 0);
+  assert.deepEqual(luciaNotHeld.matches, []);
+  assert.equal(luciaNotHeld.rosterExclusion, null);
+  assert.equal(luciaNotHeld.personClients.personId, 'person-lucia-fernandez');
+  assert.deepEqual(luciaNotHeld.personClients.clientIds, luciaIds);
+  assert.equal(luciaNotHeld.personClients.state, null);
+  assert.deepEqual(luciaNotHeld.personClients.unknownIds, []);
+  assert.deepEqual(luciaNotHeld.personClients.notHeldIds, ['CL-002']);
+  assert.match(luciaNotHeld.answer, /CL-002/);
+  assert.match(luciaNotHeld.answer,
+    /not (?:among|one of) Lucia|not Lucia's|nothing (?:was )?excluded/i);
+  assertLabels(luciaNotHeld.answer, luciaIds, "Lucia except CL-002");
+  assert.doesNotMatch(luciaNotHeld.answer,
+    /4 other clients besides CL-002|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Guards unchanged: plain roster is still the aggregate 10, the
+  // named-client relation answer is still direct for both Rossi
+  // clients, and a held exclusion still leaves Lucia's other 3.
+  const roster = ask('list all clients');
+  assert.equal(roster.aggregate.exclusive, true);
+  assert.equal(roster.rosterExclusion, null);
+  assert.match(roster.answer, /Clients \(10\): CL-001 · Rossi Fabrication; CL-002/);
+  assert.match(roster.answer, /CL-010 · Johansson Property Management\./);
+  assertLabels(roster.answer, allIds, 'list all clients');
+
+  const rossiManager = ask('who manages Rossi?');
+  assert.equal(rossiManager.aggregate, null);
+  assert.equal(rossiManager.matchedCount, 2);
+  assert.equal(rossiManager.personClients, null);
+  assert.equal(rossiManager.rosterExclusion, null);
+  assert.deepEqual(rossiManager.clientRelation,
+    { clientIds: ['CL-001', 'CL-003'], types: ['MANAGED_BY'] });
+  assert.match(rossiManager.answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\. CL-003 · Rossi Foundation is managed by Lucia Fernandez\.$/);
+  assert.doesNotMatch(rossiManager.answer, /CL-005|CL-006/);
+
+  const luciaMinus001 = ask("show Lucia's clients except CL-001");
+  assert.equal(luciaMinus001.aggregate, null);
+  assert.equal(luciaMinus001.matchedCount, 0);
+  assert.deepEqual(luciaMinus001.matches, []);
+  assert.equal(luciaMinus001.rosterExclusion, null);
+  assert.deepEqual(luciaMinus001.personClients, {
+    personId: 'person-lucia-fernandez',
+    excludedIds: ['CL-001'],
+    clientIds: ['CL-003', 'CL-005', 'CL-006'],
+    state: null,
+    unknownIds: [],
+    notHeldIds: []
+  });
+  assert.match(luciaMinus001.answer,
+    /^Lucia Fernandez manages 3 other clients besides CL-001 · Rossi Fabrication: CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+  assert.doesNotMatch(luciaMinus001.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
 });
