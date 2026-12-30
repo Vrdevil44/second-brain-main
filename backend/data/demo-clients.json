@@ -1,0 +1,14 @@
+[
+  { "name": "Harborline Freight Co", "identityModel": "hybrid", "m365Enabled": true, "mfaProvider": "Duo", "backupPlatform": "Veeam", "userCount": 64, "sites": ["HQ", "Warehouse East", "Warehouse West"] },
+  { "name": "Quillfeather Dental Group", "identityModel": "cloud", "m365Enabled": true, "mfaProvider": "Entra MFA", "backupPlatform": "Datto", "userCount": 38, "sites": ["Main Clinic", "North Clinic"] },
+  { "name": "Brightwater Legal LLP", "identityModel": "cloud", "m365Enabled": true, "mfaProvider": "Entra MFA", "backupPlatform": "M365 Backup", "userCount": 27, "sites": ["Downtown Office"] },
+  { "name": "Copperfield Engineering", "identityModel": "on-prem", "m365Enabled": false, "mfaProvider": "Okta", "backupPlatform": "Veeam", "userCount": 112, "sites": ["HQ", "Lab", "Field Depot"] },
+  { "name": "Larkspur Accounting", "identityModel": "cloud", "m365Enabled": true, "mfaProvider": "Entra MFA", "backupPlatform": "Acronis", "userCount": 15, "sites": ["HQ"] },
+  { "name": "Northgate Veterinary", "identityModel": "hybrid", "m365Enabled": true, "mfaProvider": "Duo", "backupPlatform": "Datto", "userCount": 22, "sites": ["Clinic", "Boarding Annex"] },
+  { "name": "Saltmarsh Logistics", "identityModel": "hybrid", "m365Enabled": true, "mfaProvider": "Okta", "backupPlatform": "Veeam", "userCount": 86, "sites": ["HQ", "Port Yard"] },
+  { "name": "Pinecrest Charter School", "identityModel": "on-prem", "m365Enabled": true, "mfaProvider": "Entra MFA", "backupPlatform": "Acronis", "userCount": 140, "sites": ["Campus A", "Campus B"] },
+  { "name": "Ironwood Builders", "identityModel": "cloud", "m365Enabled": true, "mfaProvider": "Duo", "backupPlatform": "M365 Backup", "userCount": 41, "sites": ["Office", "Yard"] },
+  { "name": "Marigold Pharmacy Network", "identityModel": "hybrid", "m365Enabled": true, "mfaProvider": "Entra MFA", "backupPlatform": "Veeam", "userCount": 58, "sites": ["HQ", "Store 1", "Store 2", "Store 3"] },
+  { "name": "Tidewater Architects", "identityModel": "cloud", "m365Enabled": true, "mfaProvider": "Entra MFA", "backupPlatform": "Datto", "userCount": 19, "sites": ["Studio"] },
+  { "name": "Foxglove Media", "identityModel": "cloud", "m365Enabled": false, "mfaProvider": "Okta", "backupPlatform": "TBD", "userCount": 12, "sites": ["Studio"] }
+]
