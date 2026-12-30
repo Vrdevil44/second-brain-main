@@ -3013,6 +3013,7 @@ function expandQueryVariants(q, groups) {
     try {
       const r = await mspGet('/api/msp/ask?q=' + encodeURIComponent(q.slice(0, 200)) + '&limit=5');
       ans.textContent = r.answer || 'No match.';
+      if (r.pending_action && askBar.renderPendingAction) askBar.renderPendingAction(r.pending_action);
       // Proof line (trust): who answered, what it read, as of when. Same format every time.
       const th = $('#askbar-thinker');
       if (th) {
@@ -7789,7 +7790,7 @@ function expandQueryVariants(q, groups) {
     const send = async (cancel) => {
       yes.disabled = no.disabled = true;
       try {
-        const res = await fetch(liveApiBase() + '/api/portal-ask-confirm', {
+        const res = await fetch(((typeof CONFIG !== 'undefined' && CONFIG.mspBase) || liveApiBase()) + '/api/portal-ask-confirm', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: pa.token, cancel: cancel }), credentials: 'omit', cache: 'no-store',
         });
