@@ -52,7 +52,7 @@ export class SyntheticSource implements DataSource {
   private facts: StoredFact[] = [];
   private asks: Ask[] = [];
   private history: Hist[] = [];
-  private extras = new Map<number, { notes: string | null; status: RecordStatus; complianceReviewed: boolean; migrationPlanConfirmed: boolean }>();
+  private extras = new Map<number, { notes: string | null; domain: string; status: RecordStatus; complianceReviewed: boolean; migrationPlanConfirmed: boolean }>();
 
   constructor(private now: () => number = Date.now) { this.seed(); }
 
@@ -135,7 +135,7 @@ export class SyntheticSource implements DataSource {
     return {
       factId: f.id, label: f.key, state: v.state === 'fresh' ? 'fresh' : v.state === 'missing' ? 'missing' : 'stale', ageDays: v.daysSinceVerified,
       lastVerified: f.lastVerified.slice(0, 10), status: x?.status ?? 'active', complianceReviewed: x?.complianceReviewed ?? true, migrationPlanConfirmed: x?.migrationPlanConfirmed ?? true,
-      notes: x?.notes ?? null, question: this.asks.find((a) => a.factId === f.id)?.question ?? null,
+      notes: x?.notes ?? null, domain: x?.domain ?? 'projects', question: this.asks.find((a) => a.factId === f.id)?.question ?? null,
     };
   }
   async getRecord(factId: number): Promise<RecordDetail | null> {
@@ -148,10 +148,12 @@ export class SyntheticSource implements DataSource {
     if (!f) return null;
     const v = validatePatch({ ...patch });
     if (!v.ok) throw new Error(v.message);
-    const cur = this.extras.get(f.id) ?? { notes: null, status: 'active' as RecordStatus, complianceReviewed: true, migrationPlanConfirmed: true };
+    const cur = this.extras.get(f.id) ?? { notes: null, domain: 'projects', status: 'active' as RecordStatus, complianceReviewed: true, migrationPlanConfirmed: true };
     const p = v.patch;
     if (p.lastVerified) f.lastVerified = new Date(`${p.lastVerified}T00:00:00Z`).toISOString();
-    this.extras.set(f.id, { notes: p.notes ?? cur.notes, status: p.status ?? cur.status, complianceReviewed: p.complianceReviewed ?? cur.complianceReviewed, migrationPlanConfirmed: p.migrationPlanConfirmed ?? cur.migrationPlanConfirmed });
+    if (p.name && p.name !== f.key && this.facts.some((o) => o.id !== f.id && o.key === p.name)) throw new Error('That name is already used. Nothing changed.');
+    if (p.name) f.key = p.name;
+    this.extras.set(f.id, { domain: p.domain ?? cur.domain, notes: p.notes ?? cur.notes, status: p.status ?? cur.status, complianceReviewed: p.complianceReviewed ?? cur.complianceReviewed, migrationPlanConfirmed: p.migrationPlanConfirmed ?? cur.migrationPlanConfirmed });
     if (this.status(f) === 'fresh') this.asks = this.asks.filter((a) => a.factId !== f.id);
     this.record('Edited', f.key);
     return this.detail(f);

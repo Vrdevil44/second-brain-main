@@ -2,7 +2,9 @@ import type { RecordPatch } from './types';
 
 export const NOTES_MAX = 1000;
 export const STATUSES = ['active', 'attention', 'remediation'] as const;
-const ALLOWED = ['notes', 'lastVerified', 'complianceReviewed', 'migrationPlanConfirmed', 'status'] as const;
+export const NAME_MAX = 120;
+export const DOMAINS = ['projects', 'people', 'topics', 'places', 'patterns', 'library', 'systems'] as const;
+const ALLOWED = ['name', 'domain', 'notes', 'lastVerified', 'complianceReviewed', 'migrationPlanConfirmed', 'status'] as const;
 
 export type Checked = { ok: true; patch: RecordPatch } | { ok: false; field: string; message: string };
 const no = (field: string, message: string): Checked => ({ ok: false, field, message });
@@ -25,6 +27,19 @@ export function validatePatch(input: Record<string, unknown>): Checked {
   const unknown = keys.find((k) => !(ALLOWED as readonly string[]).includes(k));
   if (unknown) return no(unknown, "That field can't be edited.");
   const out: RecordPatch = {};
+  if ('name' in input) {
+    const v = input['name'];
+    if (typeof v !== 'string') return no('name', 'Name must be text.');
+    const t = v.trim();
+    if (t === '') return no('name', "Name can't be empty.");
+    if (t.length > NAME_MAX) return no('name', `Name is too long (${NAME_MAX} max, you have ${t.length}).`);
+    out.name = t;
+  }
+  if ('domain' in input) {
+    const v = input['domain'];
+    if (typeof v !== 'string' || !(DOMAINS as readonly string[]).includes(v.trim().toLowerCase())) return no('domain', 'Pick one of the listed domains.');
+    out.domain = v.trim().toLowerCase();
+  }
   if ('notes' in input) {
     const v = input['notes'];
     if (typeof v !== 'string') return no('notes', 'Notes must be text.');

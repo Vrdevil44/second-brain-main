@@ -1,5 +1,5 @@
 import type { Answered, Fact, RecordDetail, RecordPatch, RecordStatus } from '../data/types';
-import { validatePatch } from '../data/validate';
+import { DOMAINS, validatePatch } from '../data/validate';
 import { trapTab } from './a11y';
 
 export interface RecordApi {
@@ -15,7 +15,9 @@ const ICON = {
   clock: 'M12 4a8 8 0 1 0 .1 0M12 7v5h4',
   ask: 'M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01M12 2a10 10 0 1 0 .1 0',
   leaf: 'M5 19C5 8 12 5 20 5c0 9-5 14-15 14zM5 19l8-8',
+  tag: 'M4 12V4h8l8 8-8 8zM8 8h.01',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   cal: 'M5 6h14v14H5zM5 10h14M9 3v4M15 3v4',
   shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z',
   route: 'M6 19a2 2 0 1 0 .1 0M18 5a2 2 0 1 0 .1 0M8 19h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6',
@@ -34,6 +36,7 @@ const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:64px;width:min
 .lb-panel .st.missing{color:#8fb0ff}.lb-panel .st.fresh{color:#5fe0b8}.lb-panel .st .d{margin-left:auto;font-size:13px;color:#8d97b2}.lb-panel p{margin:6px 0 10px;max-height:9em;overflow:auto}
 .lb-panel .row{display:flex;gap:8px;align-items:center}.lb-panel form{display:flex;flex-direction:column;gap:8px}
 .lb-panel input[type=text]{flex:1;min-width:0;font:inherit;color:inherit;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;padding:9px 12px}
+.lb-panel select{flex:1;min-width:0;font:inherit;color:inherit;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;padding:8px 10px}
 .lb-panel label{display:flex;align-items:center;gap:8px;color:#8d97b2;flex:1}.lb-panel label:has(input[type=checkbox]){flex:0 0 auto;cursor:pointer}.lb-panel input[type=checkbox]{width:18px;height:18px;accent-color:#6ea8ff}
 .lb-panel button{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;color:#aab3c9;background:none;border:1px solid transparent;border-radius:10px;cursor:pointer}
 .lb-panel button:hover:not(:disabled){background:#111628;color:#fff}.lb-panel button:disabled,.lb-panel input:disabled{opacity:.5;cursor:default}
@@ -48,7 +51,7 @@ const word = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const when = (d: number) => (d === 0 ? 'today' : `${d}d`);
 const line = (state: string, days: number, value: string | null) => `${word(state)} · ${when(days)}${value ? ` · ${value}` : ''}`;
 
-interface Draft { lastVerified: string; complianceReviewed: boolean; migrationPlanConfirmed: boolean; status: RecordStatus | ''; notes: string }
+interface Draft { name: string; domain: string; lastVerified: string; complianceReviewed: boolean; migrationPlanConfirmed: boolean; status: RecordStatus | ''; notes: string }
 
 /** One small panel: record detail, the exact question with an answer box, and an edit mode for the allow-listed fields. Text set with textContent only. */
 export function createPanel(
@@ -65,6 +68,8 @@ export function createPanel(
 <div class="st"></div><p class="q"></p>
 <form class="row ans"><input type="text" name="a" aria-label="Your answer" placeholder="Your answer" autocomplete="off"><button class="go" type="submit" aria-label="Save answer" title="Save answer">${svg(ICON.check)}</button></form>
 <form class="ed" hidden>
+<label title="Name">${svg(ICON.tag)}<input type="text" name="name" aria-label="Name" autocomplete="off" maxlength="120"></label>
+<label title="Domain">${svg(ICON.grid)}<select name="domain" aria-label="Domain">${DOMAINS.map((d) => `<option value="${d}">${word(d)}</option>`).join('')}</select></label>
 <label title="Last verified">${svg(ICON.cal)}<input type="text" name="lastVerified" aria-label="Last verified" placeholder="YYYY-MM-DD" inputmode="numeric" autocomplete="off"></label>
 <div class="row"><label title="Compliance reviewed">${svg(ICON.shield)}<input type="checkbox" name="complianceReviewed" aria-label="Compliance reviewed"></label>
 <label title="Migration plan confirmed">${svg(ICON.route)}<input type="checkbox" name="migrationPlanConfirmed" aria-label="Migration plan confirmed"></label></div>
@@ -77,17 +82,18 @@ export function createPanel(
   const title = $<HTMLElement>('h2'), st = $<HTMLElement>('.st'), q = $<HTMLElement>('.q'), form = $<HTMLFormElement>('form.ans'), ed = $<HTMLFormElement>('form.ed');
   const input = $<HTMLInputElement>('input[name=a]'), note = $<HTMLElement>('.note'), editToggle = el.querySelector<HTMLButtonElement>('[data-edit]');
   const f = (n: string) => ed.elements.namedItem(n) as HTMLInputElement;
+  const dom = ed.elements.namedItem('domain') as HTMLSelectElement;
   const segs = [...el.querySelectorAll<HTMLButtonElement>('[data-status]')];
   let returnTo: (() => HTMLElement | null) | null = null;
   let current: Fact | null = null, loaded: RecordDetail | null = null, editing = false, answered = false, frozen = false, status: RecordStatus | '' = '';
   const drafts = new Map<number, string>();   // typed answers survive Escape and stepping to another question
   const editDrafts = new Map<number, Draft>(); // so do half-made edits
 
-  const readDraft = (): Draft => ({ lastVerified: f('lastVerified').value, complianceReviewed: f('complianceReviewed').checked, migrationPlanConfirmed: f('migrationPlanConfirmed').checked, status, notes: f('notes').value });
+  const readDraft = (): Draft => ({ name: f('name').value, domain: dom.value, lastVerified: f('lastVerified').value, complianceReviewed: f('complianceReviewed').checked, migrationPlanConfirmed: f('migrationPlanConfirmed').checked, status, notes: f('notes').value });
   const fillDraft = (d: Draft) => {
-    f('lastVerified').value = d.lastVerified; f('complianceReviewed').checked = d.complianceReviewed; f('migrationPlanConfirmed').checked = d.migrationPlanConfirmed; f('notes').value = d.notes; setStatus(d.status);
+    f('name').value = d.name; dom.value = d.domain; f('lastVerified').value = d.lastVerified; f('complianceReviewed').checked = d.complianceReviewed; f('migrationPlanConfirmed').checked = d.migrationPlanConfirmed; f('notes').value = d.notes; setStatus(d.status);
   };
-  const fromRecord = (r: RecordDetail): Draft => ({ lastVerified: r.lastVerified ?? '', complianceReviewed: r.complianceReviewed, migrationPlanConfirmed: r.migrationPlanConfirmed, status: r.status ?? '', notes: r.notes ?? '' });
+  const fromRecord = (r: RecordDetail): Draft => ({ name: r.label, domain: r.domain ?? 'projects', lastVerified: r.lastVerified ?? '', complianceReviewed: r.complianceReviewed, migrationPlanConfirmed: r.migrationPlanConfirmed, status: r.status ?? '', notes: r.notes ?? '' });
   function setStatus(s: RecordStatus | '') { status = s; segs.forEach((b) => b.setAttribute('aria-checked', String(b.dataset['status'] === s))); }
   const stash = () => { if (!current) return; drafts.set(current.id, input.value); if (loaded) editDrafts.set(current.id, readDraft()); };
 
@@ -100,7 +106,7 @@ export function createPanel(
     ed.hidden = !editing; form.hidden = editing || answered; q.hidden = editing;
     editToggle?.setAttribute('aria-pressed', String(editing));
   };
-  const lock = (on: boolean) => { el.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, .go, [data-status]').forEach((c) => { c.disabled = on; }); };
+  const lock = (on: boolean) => { el.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, select, .go, [data-status]').forEach((c) => { c.disabled = on; }); };
 
   const close = () => {
     if (current) stash();
@@ -149,35 +155,43 @@ export function createPanel(
     note.replaceChildren(a, b);
   });
 
-  editToggle?.addEventListener('click', () => { editing = !editing; note.replaceChildren(); showMode(); if (editing) f('lastVerified').focus(); else input.focus(); });
+  const cancelEdit = () => { // Escape in edit mode: the typed changes are dropped, the saved values come back, nothing is sent
+    if (!current) return;
+    editing = false; note.className = 'note'; note.replaceChildren(); if (loaded) fillDraft(fromRecord(loaded)); editDrafts.delete(current.id); showMode(); editToggle?.focus();
+  };
+  editToggle?.addEventListener('click', () => { if (editing) { cancelEdit(); return; } editing = true; note.replaceChildren(); showMode(); f('name').focus(); });
   segs.forEach((b) => b.addEventListener('click', () => setStatus(b.dataset['status'] as RecordStatus)));
   ed.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!current || !loaded || !record || frozen) return;
     // only what changed is sent; the same checks as the backend run first and stop a bad edit here
     const d = readDraft(), o = fromRecord(loaded), patch: Record<string, unknown> = {};
+    if (d.name.trim() !== o.name.trim()) patch['name'] = d.name;
+    if (d.domain !== o.domain) patch['domain'] = d.domain;
     if (d.lastVerified.trim() !== o.lastVerified) patch['lastVerified'] = d.lastVerified;
     if (d.complianceReviewed !== o.complianceReviewed) patch['complianceReviewed'] = d.complianceReviewed;
     if (d.migrationPlanConfirmed !== o.migrationPlanConfirmed) patch['migrationPlanConfirmed'] = d.migrationPlanConfirmed;
     if (d.status !== o.status && d.status !== '') patch['status'] = d.status;
     if (d.notes.trim() !== o.notes) patch['notes'] = d.notes;
     const v = validatePatch(patch);
-    if (!v.ok) { note.textContent = v.message; return; }
+    if (!v.ok) { note.className = 'note err'; note.setAttribute('role', 'alert'); note.textContent = v.message; return; }
     const before = loaded;
+    note.className = 'note'; note.setAttribute('role', 'status'); ed.setAttribute('aria-busy', 'true'); lock(true);
     try {
       const r = await record.save(current.id, v.patch);
-      if (!r) { note.textContent = 'That record is gone.'; return; }
-      loaded = r; editDrafts.delete(current.id); fillDraft(fromRecord(r)); paintState(r.state, r.ageDays, r.lastVerified);
+      if (!r) { note.className = 'note err'; note.textContent = 'That record is gone.'; return; }
+      title.textContent = r.label; loaded = r; editDrafts.delete(current.id); fillDraft(fromRecord(r)); paintState(r.state, r.ageDays, r.lastVerified);
       if (r.question) q.textContent = r.question;
       const a = document.createElement('div'), b = document.createElement('div');
       a.textContent = `Before: ${line(before.state, before.ageDays, before.lastVerified)}`; b.textContent = `After: ${line(r.state, r.ageDays, r.lastVerified)}`; b.className = 'after';
       note.replaceChildren(a, b);
-    } catch (err) { note.textContent = err instanceof Error && err.message ? err.message : 'Not saved.'; } // typed text stays in the fields
+    } catch (err) { note.className = 'note err'; note.setAttribute('role', 'alert'); note.textContent = err instanceof Error && err.message ? err.message : 'Not saved.'; } // typed text stays in the fields; the saved record is unchanged
+    finally { ed.removeAttribute('aria-busy'); if (!frozen) lock(false); }
   });
 
   $<HTMLButtonElement>('[data-x]').addEventListener('click', close);
   el.addEventListener('keydown', (e) => { trapTab(e, el); });
-  const key = (e: KeyboardEvent) => { const tgt = (e.target as HTMLElement | null)?.dataset; if (tgt?.['search'] || tgt?.['token']) return; if (e.key === 'Escape' && !el.hidden) { e.preventDefault(); close(); } }; // capture: the panel closes first, the queue stays
+  const key = (e: KeyboardEvent) => { const tgt = (e.target as HTMLElement | null)?.dataset; if (tgt?.['search'] || tgt?.['token']) return; if (e.key === 'Escape' && !el.hidden) { e.preventDefault(); if (editing) cancelEdit(); else close(); } }; // capture: the panel closes first, the queue stays
   window.addEventListener('keydown', key, true);
   return {
     open, close,

@@ -130,7 +130,7 @@ export function parseRecord(raw: unknown, factId: number): RecordDetail {
   return {
     factId, label: str(r['label'], 'record.label'), state: state === 'missing-info' ? 'missing' : state, ageDays: numOrNull(r['ageDays'], 'record.ageDays') ?? OLD,
     lastVerified: strOrNull(r['lastVerified']), status, complianceReviewed: r['complianceReviewed'] === true, migrationPlanConfirmed: r['migrationPlanConfirmed'] === true,
-    notes: strOrNull(r['notes']), question: strOrNull(r['openQuestion']),
+    notes: strOrNull(r['notes']), domain: strOrNull(r['domain']), question: strOrNull(r['openQuestion']),
   };
 }
 

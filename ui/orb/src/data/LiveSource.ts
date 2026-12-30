@@ -9,14 +9,17 @@ function refusal(status: number, body: unknown): string {
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   const field = typeof b['field'] === 'string' ? b['field'] : '';
   if (status === 404) return 'That record is gone.';
+  if (status === 409) return 'That name is already used. Nothing changed.';
+  if (status === 429) return 'Too many edits. Try again in a minute.';
   if (status === 413) return 'Notes are too long (1000 max).';
   if (status === 422) return 'That looks like a secret. Not saved.';
   switch (b['error']) {
     case 'unknown_field': return "That field can't be edited.";
-    case 'empty_value': return field === 'notes' ? "Notes can't be empty." : "That value can't be empty.";
+    case 'name_too_long': return 'Name is too long (120 max).';
+    case 'empty_value': return field === 'notes' ? "Notes can't be empty." : field === 'name' ? "Name can't be empty." : "That value can't be empty.";
     case 'invalid_type': return 'That switch must be on or off.';
     case 'invalid_date': return 'Use a date like 2026-12-29.';
-    case 'invalid_value': return 'Pick active, attention or remediation.';
+    case 'invalid_value': return field === 'domain' ? 'Pick one of the listed domains.' : 'Pick active, attention or remediation.';
     default: return 'Not saved.';
   }
 }
@@ -27,6 +30,8 @@ export class LiveSource implements DataSource {
   private ids = new Map<number, string>();
   private facts = new Map<number, Fact>();
   private labels = new Map<string, string>();
+  /** Names the user just saved, kept for this session in case the graph still carries the old label. Dropped once the graph agrees. */
+  private renames = new Map<string, string>();
   /** Server-side summary from the last successful load (for reconciling the strip). */
   summary: MspSummary | null = null;
 
@@ -55,6 +60,7 @@ export class LiveSource implements DataSource {
     const [g, m, q] = await Promise.all([this.call('/api/msp/graph'), this.call('/api/msp/summary'), this.call('/api/msp/questions?limit=50')]);
     if (g.status !== 200 || m.status !== 200 || q.status !== 200) throw new MspDown(`http ${g.status}/${m.status}/${q.status}`);
     const graph = parseGraph(g.body), summary = parseSummary(m.body);
+    for (const n of graph.nodes) { const nm = this.renames.get(n.id); if (nm === undefined) continue; if (n.label === nm) this.renames.delete(n.id); else n.label = nm; }
     const { state, ids } = mspToState(graph, parseQuestions(q.body));
     this.labels = new Map(graph.nodes.map((n) => [n.id, n.label]));
     this.ids = ids; this.summary = summary; this.facts = new Map(state.facts.map((f) => [f.id, f]));
@@ -89,7 +95,9 @@ export class LiveSource implements DataSource {
     if (r.status === 401 || r.status === 403) throw new MspAuth(this.token() !== null);
     if (r.status >= 400 && r.status < 500) throw new MspRefused(refusal(r.status, r.body));
     if (r.status !== 200) throw new MspDown(`http ${r.status}`);
-    return parseRecord(r.body, factId);
+    const rec = parseRecord(r.body, factId);
+    if (v.patch.name) this.renames.set(clientId, rec.label);
+    return rec;
   }
 
   /** Server-side search over GET /api/msp/records. Null when that endpoint is missing or answers with something else, so the page filters locally. */

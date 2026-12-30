@@ -42,10 +42,13 @@ export interface RecordDetail {
   complianceReviewed: boolean;
   migrationPlanConfirmed: boolean;
   notes: string | null;
+  domain: string | null;
   question: string | null;
 }
 /** The only fields an edit may carry. Mirrors the backend allow-list. */
 export interface RecordPatch {
+  name?: string;
+  domain?: string;
   notes?: string;
   lastVerified?: string;
   complianceReviewed?: boolean;
