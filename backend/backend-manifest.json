@@ -1,0 +1,19 @@
+{
+  "version": "2026-11-18.1",
+  "imported_from": "box /root/brain/backend (live, 2026-10-26)",
+  "files": {
+    "server.mjs": "57c9204373231302c997ffe5ab30bda53cf8cdd560b160a40bbb1c3abcaa81d8",
+    "brain-room.html": "f5a2065f0309980f2b49d9e7903d26d679bbac2baf2e14fd1ef01b48dc83c680",
+    "localmind.sh": "5ed6e4c581c3b4002890eae63958618c1c5b4d4168902c1fff285df41279ae67",
+    "history-catchup.mjs": "966b56469e6a7663ee8d5158709686916ce1301e9f3f00e9ffd9747f4ede86e6",
+    "portal-auth.mjs": "fc181a2bc8a6bf5d73e09285650708bb2d621ed4918acd7cc8cfdd75d9eb6956",
+    "counts.mjs": "c1cb5a34d9f4f4b540f0bf1b2025c584c73ed66316b857534bbce8163bb091ab",
+    "thread-store.mjs": "9d606e6351be93e655b98f4ab2be43077cd5cdd5309e0786da03172c59b4f8f2",
+    "thread-ops.mjs": "322659ca79285c304c667c4004c1203b77702a8c8cde7bb1651e2b190e3474ad",
+    "process-events.mjs": "22c2334486bc0d5a8151a815263662e46578a68a2c542189206d1e50b2d551e2",
+    "window-block.mjs": "0073048d2d87cfa2892f3dc9c9f19eecaa8f76483318049bb93da4237c2c33bc",
+    "window-owner.mjs": "5530cfb0f24c8c49053e86e62f1bf7985e88ddba9d56dd2e38a257519482fce3",
+    "kb-feed.mjs": "a7b36b11cfe0af29ef72618e88b8b5cb9a8b94b263bdd988c532b838097f06e3",
+    "bundle-check.mjs": "372d8f57e41b04303e505f7ad7ae784edba666a3de228c8189fe0b79368c3de2"
+  }
+}

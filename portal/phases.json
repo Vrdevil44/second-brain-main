@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "current": "demo-seed",
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Synthetic MSP Seed (10 Clients)",
+      "status": "active",
+      "summary": "10 fictional Aldercrest MSP clients wired into the 3D knowledge graph."
+    },
+    {
+      "id": "phase-2",
+      "name": "Full 100-Client Universe",
+      "status": "planned",
+      "summary": "Scale generator to all 100 clients with per-client asset records and narratives."
+    },
+    {
+      "id": "phase-3",
+      "name": "Live Self-Healing Engine",
+      "status": "planned",
+      "summary": "Connect local heartbeat, mesh echo, and automated documentation hygiene checks."
+    }
+  ]
+}

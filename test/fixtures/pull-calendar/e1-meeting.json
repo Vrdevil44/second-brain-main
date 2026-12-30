@@ -1,0 +1,25 @@
+{
+  "id": "evt0001meeting",
+  "status": "confirmed",
+  "summary": "Camp network sync",
+  "location": "Zoom",
+  "start": {
+    "dateTime": "2026-10-06T17:00:00Z"
+  },
+  "end": {
+    "dateTime": "2026-10-06T18:00:00Z"
+  },
+  "attendees": [
+    {
+      "email": "self@example.com",
+      "self": true
+    },
+    {
+      "email": "alex@example.com",
+      "displayName": "Alex Chen"
+    },
+    {
+      "email": "sam.k@example.com"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "updatedAt": "2026-12-29T23:56:07.395Z",
+  "milestones": [
+    {
+      "title": "Clean repo consolidation into second-brain-main",
+      "status": "done"
+    },
+    {
+      "title": "Synthetic MSP portal graph (10 clients)",
+      "status": "done"
+    },
+    {
+      "title": "Local live portal verification",
+      "status": "in_progress"
+    }
+  ]
+}

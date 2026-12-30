@@ -1,0 +1,14 @@
+.brain/merge.lock
+.brain/*.brain-tmp-*
+
+# Per-run telemetry (TickReport + cost ledger): local only, never committed.
+reports/tick-*.json
+reports/cost-runs.jsonl
+
+# Runtime-generated .brain/ files (learn-triggers, gap-detector, gen-lobes, tick writer):
+# regenerated every run, never committed. Added 2026-10-19 — these were failing
+# r.clean() in 6 suites because the ignore list predated the steps that write them.
+.brain/tick-log/
+.brain/lobes/
+.brain/question-backlog.md
+.brain/decay-flagged.json

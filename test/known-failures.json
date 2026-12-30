@@ -1,0 +1,37 @@
+{
+ "about": "A11 (2026-10-26): the failures the full suite already had when the one test command and CI were introduced, measured on master dde884a (2115 tests, 2104 pass, 11 fail). Each entry is a real, pre-existing failure with its reason, NOT a pass. Fixing the underlying problem is the only way an entry leaves this list: scripts/run-tests.mjs fails the run if a listed failure starts passing (stale) or a new one appears. Three cold-restore entries were REMOVED 2026-10-26 after A12: the A12 landing regenerated INDEX.md, whose staleness was the doctor error underneath all three; test/restore.test.mjs passes 9/9 locally on master 85713b8 and the trio stopped failing in CI on the same sha. The council 30-day-window entry was REMOVED 2026-11-12: the test called buildCouncilBrief(root) without pinning BRAIN_NOW, so its fixed fixture dates aged against the real calendar; the test now pins BRAIN_NOW=2026-10-17 (the runCLI convention) and passes. The (bx) voice-loop edit-guard entry was REMOVED 2026-11-12: its branch-diff clauses were retired by Max's smart-bar QA amendment (the guard's marker/universe assertions remain and pass on master), so the test passes on master and the entry went stale. Remaining known failures: 6. Two portal chat-scroll entries were ADDED 2026-11-23 by the ui-fix1 lane: S2 of ui-full-review-2026-11-23 deliberately reverses the 2026-11-21 panel-pinning behaviour those guards encode; they leave this list when the QA seat rewrites portal-chat-answer-scroll to the S2 spec.",
+ "failures": [
+  {
+   "name": "happy path: structured reply, proposal validated+staged, log has both turns",
+   "note": "Pre-existing, local-max chat seat suite: the seat reply flow no longer stages the proposal the way this case expects. Parked with the local-max chat work, not caused by A11."
+  },
+  {
+   "name": "plain-prose seat reply accepted as reply only (no proposal)",
+   "note": "Pre-existing, local-max chat seat suite: same family as the happy-path case, reply handling drift."
+  },
+  {
+   "name": "seat garbage => response-invalid (exit 1), no assistant turn logged",
+   "note": "Pre-existing, local-max chat seat suite: invalid seat output handling drift."
+  },
+  {
+   "name": "proposal with email => refused (privacy), reply still delivered",
+   "note": "Pre-existing, local-max chat seat suite: privacy-refusal path drift in the seat tests."
+  },
+  {
+   "name": "token budget: oversized history reduces turns first (20->10->5->0)",
+   "note": "Pre-existing, local-max chat seat suite: token-budget trimming expectations drifted from the implementation."
+  },
+  {
+   "name": "prompt assembly carries routing note + memory pointer + recent turns",
+   "note": "Pre-existing, local-max chat seat suite: prompt assembly content drift (the LM-LIVE-1 era prompt diet changed what the prompt carries)."
+  },
+  {
+   "name": "after beginTurn + onResponse, the PANEL sits at its bottom (answer visible)",
+   "note": "Behaviour deliberately reversed 2026-11-23 (ui-fix1 lane, S2 of ui-full-review-2026-11-23): the ask panel no longer bottom-pins on send/answer — the owner's live walk found the pinning pushed the panel head and Close off screen. This guard encodes the superseded 2026-11-21 spec; it leaves the list when the QA seat rewrites portal-chat-answer-scroll to the S2 spec (scroll only the thread). The file's other guards (geometry premise, no-yank, helper targets) still pass."
+  },
+  {
+   "name": "beginTurn (send) forces the panel to the latest, then the answer keeps it there",
+   "note": "Same deliberate S2 reversal as the entry above (ui-full-review-2026-11-23 §5/§6): sending pins only the thread now, never the outer panel. Awaits the QA seat's rewrite of portal-chat-answer-scroll to the S2 spec."
+  }
+ ]
+}

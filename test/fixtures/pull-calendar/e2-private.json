@@ -1,0 +1,20 @@
+{
+  "id": "evt0002private",
+  "status": "confirmed",
+  "visibility": "private",
+  "summary": "Therapy",
+  "location": "123 Main St",
+  "description": "bring notes",
+  "start": {
+    "dateTime": "2026-10-02T19:00:00Z"
+  },
+  "end": {
+    "dateTime": "2026-10-02T20:00:00Z"
+  },
+  "attendees": [
+    {
+      "email": "therapist@clinic.example",
+      "displayName": "Dr T"
+    }
+  ]
+}

@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!--
+    Content Security Policy: scripts and styles only from this site, and the
+    only network destinations allowed are this site (for graph.json),
+    api.github.com (for the dump uploads and the connection test), and the
+    tailnet (*.ts.net) for the optional live backend — silently skipped
+    off-tailnet via the baked static fallback.
+  -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://*.ts.net; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#07080d">
+  <title>Second Brain</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2307080d'/%3E%3Ccircle cx='10' cy='12' r='4' fill='%238b7cff'/%3E%3Ccircle cx='22' cy='11' r='3' fill='%2338d6c4'/%3E%3Ccircle cx='17' cy='22' r='3.5' fill='%23ffb547'/%3E%3Cpath d='M10 12L22 11M10 12L17 22M22 11L17 22' stroke='%23ffffff' stroke-opacity='.35' stroke-width='1'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css?v=__BUILD_ID__">
+</head>
+<body>
+  <!-- Password gate: the published graph.json is AES-256-GCM encrypted.
+       Nothing renders until the visitor unlocks it with the password. -->
+  <div class="lockscreen" id="lockscreen" hidden>
+    <div class="modal lock-card" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+      <div class="lock-orb" aria-hidden="true"></div>
+      <h2 id="lock-title">Second Brain</h2>
+      <div id="lock-step-password">
+        <p class="muted">This brain is encrypted. Enter your password to unlock it.</p>
+        <div class="field-error" id="lock-error" role="alert"></div>
+        <div class="input-row">
+          <input id="lock-input" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+        </div>
+        <label class="check-row" for="lock-remember">
+          <input id="lock-remember" type="checkbox">
+          <span>Remember this device for 24 hours</span>
+        </label>
+        <div class="panel-actions">
+          <button class="btn btn-primary" id="lock-unlock" type="button">Unlock</button>
+        </div>
+        <p class="muted small">The password never leaves this browser. Wrong passwords can't decrypt anything.</p>
+      </div>
+      <div id="lock-step-code" hidden>
+        <p class="muted">Password accepted. Now enter the 6-digit rolling code from your authenticator app.</p>
+        <div class="field-error" id="code-error" role="alert"></div>
+        <div class="input-row">
+          <input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" maxlength="6" aria-label="Authenticator code">
+        </div>
+        <div class="panel-actions">
+          <button class="btn btn-primary" id="code-verify" type="button">Verify</button>
+        </div>
+        <p class="muted small">Codes refresh every 30 seconds.</p>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="graph" tabindex="0" aria-label="Knowledge graph. Drag to pan, scroll or pinch to zoom, click a node for details. Keyboard: arrows or W A S D to fly, Tab to walk nodes, ? for all shortcuts." role="img"></canvas>
+
+  <!-- 3D universe container (hidden until unlock; scripts are injected post-unlock) -->
+  <div id="universe" class="universe" tabindex="0" aria-label="3D brain space. Keyboard: arrows or W A S D to fly, Tab to walk nodes, ? for all shortcuts." hidden></div>
+
+  <!-- Top bar -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Second Brain</h1>
+        <p class="brand-sub" id="graph-meta">Loading graph…</p>
+        <span id="mode-chip" class="mode-chip" hidden></span>
+      </div>
+      <span class="badge badge-demo" id="demo-badge" hidden>Demo data</span>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn" id="view-toggle" type="button" title="Switch view" aria-label="Toggle 3D / 2D view">2D</button>
+      <button class="btn" id="open-kb" type="button" hidden>Knowledge Base</button>
+      <button class="btn btn-primary" id="open-dump" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Dump</span>
+      </button>
+      <button class="btn" id="sync-now" type="button" title="Ask the dev house to sync now (ingest dumps, rebuild graph)" aria-label="Sync now">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>
+        <span>Sync</span>
+      </button>
+      <button class="btn btn-icon" id="open-time" type="button" aria-label="Growth timeline" title="Growth timeline" aria-expanded="false" aria-controls="s5-slider-wrap">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </button>
+      <button class="btn btn-icon" id="open-settings" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        <span class="status-dot" id="token-dot" title="GitHub token not connected" aria-label="GitHub token not connected"></span>
+      </button>
+    </div>
+  </header>
+
+
+  <!-- Legend -->
+  <aside class="legend" aria-label="Legend">
+    <!-- Pre-JS fallback: neutral dots + kind names; colours arrive from kind-slots.json at load. -->
+    <span class="legend-item"><i class="dot"></i>People</span>
+    <span class="legend-item"><i class="dot"></i>Projects</span>
+    <span class="legend-item"><i class="dot"></i>Topics</span>
+    <span class="legend-item"><i class="dot"></i>Places</span>
+    <span class="legend-item"><i class="dot"></i>Skills</span>
+    <span class="legend-item"><i class="dot"></i>Patterns</span>
+    <span class="legend-item"><i class="dot"></i>Library</span>
+    <span class="legend-item"><i class="dot"></i>Systems</span>
+    <!-- LIVE1-B: the two spark species, named in the 2D legend too (brand
+         §3.8). Fixed spec colours (brief §5.1); syncLegend2d leaves rows
+         without a data-kind alone. -->
+    <span class="legend-item legend-spark"><i class="line" style="background:#9fd3ff"></i>Event spark</span>
+    <span class="legend-item legend-spark"><i class="line" style="background:#8d99b3"></i>Wanderer</span>
+  </aside>
+
+  <!-- Bottom-anchored stack: beat bar (HUD, injected by universe.js) + latest updates.
+       The beat bar lives directly above the updates panel; nothing overlaps
+       the header or search (his call 2026-10-13). -->
+  <div id="bottom-stack">
+  <!-- Latest updates log -->
+  <button class="updates-toggle" id="updates-toggle" type="button" aria-expanded="false">Updates</button>
+  <aside class="updates-log" aria-label="Latest updates" id="updates-log">
+    <h3>Latest updates<span class="freshness" id="data-freshness" title="Age of the newest brain state shown here"></span></h3>
+    <aside class="record-card" id="record-card" aria-label="The record" hidden></aside>
+    <div id="waiting-you" hidden>
+      <h4 class="waiting-you-title">Waiting for you<span id="waiting-you-count"></span></h4>
+      <ul id="waiting-you-list" class="note-list small"></ul>
+    </div>
+    <div id="processes" hidden>
+      <h4 class="waiting-you-title">Processes</h4>
+      <ul id="processes-list" class="note-list small"></ul>
+    </div>
+    <div id="system-health" hidden>
+      <h4 class="waiting-you-title">System health</h4>
+      <ul id="health-list" class="note-list small"></ul>
+    </div>
+    <ul id="updates-list">
+      <li class="muted">Loading…</li>
+    </ul>
+  </aside>
+  <!-- Mobile pills: compact, tap to expand, tap-outside to dismiss -->
+  <div class="pills-row">
+    <button class="beat-pill" id="beat-pill" type="button" aria-label="Show beat status" hidden>
+      <span class="beat-dot" id="beat-dot" aria-hidden="true"></span>
+      <span id="beat-pill-label">beat</span>
+    </button>
+    <button class="updates-pill" id="updates-pill" type="button" aria-label="Show latest updates" hidden>
+      <span>Updates</span>
+      <span class="badge-count" id="updates-badge"></span>
+    </button>
+  </div>
+  </div>
+
+  <!-- Mobile brand domains panel -->
+  <div class="brand-domains" id="brand-domains" hidden>
+    <h3>Domains</h3>
+    <div id="brand-domains-list"></div>
+  </div>
+
+  <!-- Zoom controls -->
+  <div class="zoom-controls" role="group" aria-label="Zoom">
+    <button class="btn btn-icon" id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button class="btn btn-icon" id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out (-)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+    </button>
+    <button class="btn btn-icon" id="zoom-fit" type="button" aria-label="Fit graph to screen" title="Fit to screen (F)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </div>
+
+  <!-- Graph status (loading / error) -->
+  <div class="graph-status" id="graph-status" role="status"></div>
+
+  <!-- Outward window panel: the brain's web research state, live -->
+  <aside class="panel outward-panel" id="outward-panel" aria-labelledby="outward-title" hidden>
+    <div class="panel-head">
+      <span class="type-pill" id="outward-state"></span>
+      <button class="btn btn-icon btn-ghost" id="outward-close" type="button" aria-label="Close outward window panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <h2 id="outward-title">Outward window</h2>
+    <p class="outward-why" id="outward-why"></p>
+    <h3>Recent pulls</h3>
+    <ul class="outward-list" id="outward-pulls"></ul>
+    <h3>Open questions <span id="outward-qcount"></span></h3>
+    <ul class="outward-list" id="outward-questions"></ul>
+  </aside>
+
+  <!-- Node details side panel -->
+  <aside class="panel node-panel" id="node-panel" aria-labelledby="node-title" hidden>
+    <div class="panel-head">
+      <span class="type-pill" id="node-type"></span>
+      <button class="btn btn-icon btn-ghost" id="close-node" type="button" aria-label="Close details">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <h2 id="node-title"></h2>
+    <dl class="stats">
+      <div><dt>Items</dt><dd id="node-count">0</dd></div>
+      <div><dt>Connections</dt><dd id="node-degree">0</dd></div>
+    </dl>
+    <h3 class="section-title">Connected to</h3>
+    <ul class="neighbors" id="node-neighbors"></ul>
+    <p class="muted small" id="node-empty" hidden>No connections yet.</p>
+  </aside>
+
+  <!-- Knowledge Base booklet view (text only; hidden until a full unlock) -->
+  <section class="kb-panel kb-docs-hidden" id="kb-panel" role="dialog" aria-modal="true" aria-labelledby="kb-title" hidden>
+    <header class="kb-head">
+      <h2 id="kb-title">Knowledge Base</h2>
+      <p class="kb-live" id="kb-live" aria-live="polite"></p>
+      <button class="btn btn-small btn-ghost" id="kb-docs-toggle" type="button" aria-expanded="false">Show docs</button>
+      <button class="btn btn-icon btn-ghost" id="close-kb" type="button" aria-label="Close Knowledge Base">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="kb-dash" id="kb-dash" hidden></div>
+    <div class="kb-stage-drawer" id="kb-stage-drawer" hidden></div>
+    <div class="kb-layout">
+      <nav class="kb-nav" id="kb-nav" aria-label="Knowledge Base sections"></nav>
+      <article class="kb-body" id="kb-body" tabindex="-1"></article>
+    </div>
+  </section>
+
+  <!-- Dump slide-over -->
+  <div class="scrim" id="dump-scrim" hidden></div>
+  <section class="panel dump-panel" id="dump-panel" aria-labelledby="dump-title" role="dialog" aria-modal="true" hidden>
+    <div class="panel-head">
+      <h2 id="dump-title">New dump</h2>
+      <button class="btn btn-icon btn-ghost" id="close-dump" type="button" aria-label="Close dump panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <div id="dump-form-wrap">
+      <p class="muted small">Notes, links and files go straight into the private repo's <code>daily-dump/</code> folder. The nightly organizer sorts them into the graph.</p>
+
+      <div class="callout callout-warn" id="dump-token-warning" hidden>
+        <span>Dumping needs a GitHub token.</span>
+        <button class="btn btn-small" type="button" id="dump-open-settings">Open settings</button>
+      </div>
+
+      <label class="field-label" for="dump-text" id="dump-text-label">Notes &amp; links</label>
+      <textarea id="dump-text" maxlength="50000" rows="8" placeholder="Brain-dump anything: ideas, targets, progress, links…"></textarea>
+      <p class="muted small" id="dump-comment-hint" hidden>This comment will be attached to the file(s) below — the brain uses it to file them correctly.</p>
+      <div class="field-foot">
+        <span class="field-error" id="text-error" role="alert"></span>
+        <span class="counter" id="text-counter">0 / 50,000</span>
+      </div>
+
+      <span class="field-label" id="files-label">Files</span>
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-labelledby="files-label" aria-describedby="dropzone-hint">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+        <p><strong>Drop files here</strong> or <span class="link-like">browse</span></p>
+        <p class="muted small" id="dropzone-hint">Up to 5 files, 25 MB each. Images, video, audio, documents, zip.</p>
+        <input type="file" id="file-input" multiple hidden
+               accept=".jpg,.jpeg,.png,.gif,.webp,.svg,.mp4,.webm,.mov,.mp3,.wav,.m4a,.ogg,.pdf,.txt,.md,.markdown,.doc,.docx,.csv,.zip">
+      </div>
+      <ul class="file-errors" id="file-errors" role="alert"></ul>
+      <ul class="file-list" id="file-list"></ul>
+
+      <div class="form-error" id="submit-error" role="alert"></div>
+
+      <div class="panel-actions">
+        <button class="btn btn-ghost" type="button" id="dump-clear">Clear</button>
+        <button class="btn btn-primary" type="button" id="dump-submit">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="label">Send to brain</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="success" id="dump-success" hidden>
+      <div class="success-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+      </div>
+      <h3>Dump saved</h3>
+      <p class="muted" id="success-detail"></p>
+      <p><a id="success-commit" href="#" target="_blank" rel="noopener noreferrer">View commit on GitHub</a></p>
+      <button class="btn btn-primary" type="button" id="dump-new">New dump</button>
+    </div>
+  </section>
+
+  <!-- S3: key-map overlay (rendered from the ONE key-map const — no second list) -->
+  <div class="scrim" id="keymap-scrim" hidden></div>
+  <section class="panel keymap-panel" id="keymap-overlay" aria-labelledby="keymap-title" role="dialog" aria-modal="true" hidden>
+    <div class="panel-head">
+      <h2 id="keymap-title">Keyboard shortcuts</h2>
+      <button class="btn btn-icon btn-ghost" id="close-keymap" type="button" aria-label="Close key map">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="keymap-list"></div>
+    <p class="muted small">Same keys in 2D and 3D. Press <kbd>?</kbd> anywhere to open this panel, <kbd>Esc</kbd> to close it.</p>
+  </section>
+
+  <!-- Settings modal -->
+  <div class="modal-backdrop" id="settings-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="panel-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="btn btn-icon btn-ghost" id="close-settings" type="button" aria-label="Close settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div id="access-section">
+      <h3 class="section-title">Access</h3>
+      <label class="field-label" for="token-input">GitHub personal access token</label>
+      <div class="input-row">
+        <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_… or github_pat_…">
+        <button class="btn btn-small btn-ghost" type="button" id="token-toggle" aria-pressed="false">Show</button>
+      </div>
+      <div class="field-error" id="token-error" role="alert"></div>
+
+      <ul class="note-list small muted">
+        <li>Dumping requires the token. The graph works without it.</li>
+        <li>Stored only in this browser's localStorage (so it doesn't follow you to another browser) and sent only to <code>api.github.com</code>.</li>
+        <li>Use a fine-grained token limited to <code>Vrdevil44/dream-brain</code> with <em>Contents: Read and write</em> and a 1-year expiry.</li>
+      </ul>
+
+      <div class="callout callout-warn" id="storage-warning" role="alert" hidden>This browser won't remember the token (storage blocked).</div>
+      <div class="connection" id="token-expiry" role="status"></div>
+      <div class="connection" id="connection-status" role="status"></div>
+
+      <div class="panel-actions">
+        <button class="btn btn-ghost" type="button" id="token-clear">Remove token</button>
+        <button class="btn" type="button" id="token-test">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="label">Test connection</span>
+        </button>
+        <button class="btn btn-primary" type="button" id="token-save">Save</button>
+      </div>
+      </div>
+
+      <!-- S3: Brain controls — plain words, no jargon -->
+      <div id="brain-controls-section">
+        <h3 class="section-title">Brain controls</h3>
+        <p class="muted small">The brain's own switches, in plain words. They talk to the live brain over this device's tailnet connection.</p>
+
+        <div class="field-label" id="window-label">Outward window</div>
+        <div class="bc-row">
+          <button class="btn" type="button" id="window-switch" aria-pressed="false" aria-describedby="window-note">needs live connection</button>
+        </div>
+        <p class="muted small" id="window-note"></p>
+        <div class="field-error" id="window-error" role="alert"></div>
+      </div>
+
+      <!-- Mobile: view and sync controls (hidden from topbar on mobile) -->
+      <div class="mobile-settings-extras" id="mobile-settings-extras" hidden>
+        <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-3);margin:16px 0 8px;">View & Sync</h3>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" type="button" id="settings-view-toggle">Switch to 2D</button>
+          <button class="btn" type="button" id="settings-sync-now">
+            <span>Sync now</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="device-section" hidden>
+        <h3 class="section-title">This device</h3>
+        <p class="muted small" id="session-status"></p>
+        <label class="field-label" for="idle-minutes">Lock after minutes of no activity</label>
+        <div class="input-row">
+          <input id="idle-minutes" type="number" min="1" max="480" step="1" inputmode="numeric">
+        </div>
+        <div class="panel-actions">
+          <button class="btn btn-ghost" type="button" id="forget-device">Forget this device</button>
+          <button class="btn" type="button" id="lock-now">Lock now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- S4:begin -->
+  <section class="askbar" id="askbar" aria-label="Ask the brain" hidden>
+    <!-- S7:begin -->
+    <div class="onebar-results" id="onebar-results" hidden></div>
+    <!-- S7:end -->
+    <div class="askbar-panel" id="askbar-panel" role="region" aria-label="Answer from the brain" aria-live="polite" hidden>
+      <div class="askbar-head">
+        <span class="askbar-caption" id="askbar-caption"></span>
+        <!-- S6:begin -->
+        <button class="askbar-speak" id="askbar-speak" type="button" aria-live="off" disabled><svg class="askbar-speak-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16.2 9.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18.6 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="askbar-speak-label">Speak</span></button>
+        <span class="askbar-speak-note" id="askbar-speak-note" role="status" hidden></span>
+        <!-- S6:end -->
+        <button class="askbar-clear" id="askbar-clear" type="button" title="Clears this view only — the brain keeps its own conversation notes.">Clear thread</button>
+        <button class="askbar-close" id="askbar-close" type="button" aria-label="Close answer">×</button>
+      </div>
+      <div class="askbar-thread" id="askbar-thread"></div>
+      <p class="askbar-question" id="askbar-question" hidden></p>
+      <p class="askbar-answer" id="askbar-answer"></p>
+      <p class="askbar-thinker" id="askbar-thinker"></p>
+      <ul class="askbar-warnings" id="askbar-warnings"></ul>
+      <ol class="askbar-cites" id="askbar-cites"></ol>
+    </div>
+    <p class="askbar-asleep" id="askbar-asleep" role="status" hidden>Live asking is paused right now.</p>
+    <div class="askbar-quote" id="askbar-quote" hidden>
+      <span class="askbar-quote-text" id="askbar-quote-text"></span>
+      <button class="askbar-quote-clear" id="askbar-quote-clear" type="button" aria-label="Clear the reply context">×</button>
+    </div>
+    <div class="askbar-row">
+      <button class="askbar-tool" id="askbar-attach" type="button" title="Attach files to file into the brain" aria-label="Attach files to file into the brain">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>
+      </button>
+      <textarea class="askbar-input" id="askbar-input" rows="1" maxlength="2000" enterkeyhint="enter" autocomplete="off" autocapitalize="sentences" placeholder="Ask the brain" aria-label="Ask the brain a question"></textarea>
+      <button class="askbar-tool" id="askbar-mic" type="button" title="Voice input" aria-label="Voice input" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <button class="askbar-go" id="askbar-go" type="button">Ask</button>
+    </div>
+    <span class="askbar-count" id="askbar-count" hidden></span>
+    <ul class="askbar-attach-errors" id="askbar-attach-errors" role="alert"></ul>
+    <ul class="askbar-attach-list" id="askbar-attach-list"></ul>
+    <input type="file" id="askbar-file-input" multiple hidden
+           accept=".jpg,.jpeg,.png,.gif,.webp,.svg,.mp4,.webm,.mov,.mp3,.wav,.m4a,.ogg,.pdf,.txt,.md,.markdown,.doc,.docx,.csv,.zip">
+    <!-- S6:begin -->
+    <p class="askbar-hint" id="askbar-hint">Tip: if your keyboard has a mic key, you can dictate here — then tap Ask.</p>
+    <!-- S6:end -->
+  </section>
+  <!-- S4:end -->
+
+  <!-- S7:begin -->
+  <button id="onebar-toggle" class="onebar-toggle" type="button" aria-label="Open search and ask" aria-expanded="false" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+  </button>
+  <!-- S7:end -->
+
+  <!-- S5:begin -->
+  <section class="s5-slider" id="s5-slider-wrap" aria-label="Growth history" hidden>
+    <p class="s5-row-label" id="s5-row-label">Beat history</p>
+    <input class="s5-range" id="s5-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Growth history, recorded beats" disabled>
+    <p class="s5-counts" id="s5-counts"></p>
+    <button class="s5-replay" id="s5-replay" type="button" disabled>Replay sleep</button>
+    <p class="s5-replay-label" id="s5-replay-label" role="status" hidden></p>
+  </section>
+  <!-- S5:end -->
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="config.js?v=__BUILD_ID__" defer></script>
+  <script src="app.js?v=__BUILD_ID__" defer></script>
+  <script src="vitals.js?v=__BUILD_ID__" defer></script>
+</body>
+</html>

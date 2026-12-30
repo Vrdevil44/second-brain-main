@@ -1,0 +1,30 @@
+# brain-backend — the box service behind the tailnet door.
+# Install on the box (WSL, root): /etc/systemd/system/brain-backend.service
+# (ops/install.sh does this; ops/systemd/brain-backend.service is a byte-identical copy.)
+#
+# SECRETS: the token drop-in is NEVER committed. On the box, create
+# /root/.claude-env (0600, root) from the secret store / vault, then add
+# /etc/systemd/system/brain-backend.service.d/claude-token.conf containing:
+#   [Service]
+#   EnvironmentFile=/root/.claude-env
+# Secrets arrive via env only; no secret value belongs in this repo.
+# (Reconciled 2026-11-08: the live drop-in is named claude-token.conf, not env.conf.
+# It is 44 bytes, which is exactly the two lines above, so the token lives in
+# /root/.claude-env, not in the drop-in. Inferred from the size; confirm once on the
+# box with `wc -c`. brain-awake has a same-named drop-in, same pattern. Inventory:
+# ops/secrets-inventory.md.)
+[Unit]
+Description=Dream brain backend (127.0.0.1:3000, fronted by Tailscale Serve)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/brain/backend
+ExecStart=/usr/bin/node /root/brain/backend/server.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

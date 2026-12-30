@@ -1,0 +1,1816 @@
+{
+  "nodes": [
+    {
+      "id": "msp-aldercrest",
+      "label": "Aldercrest Technology Group",
+      "domain": "systems",
+      "kind": "project",
+      "node": "msp-aldercrest",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 3,
+      "path": "demo/framework/msp_identity.md",
+      "size": 18,
+      "gravity": 0.95,
+      "facts": [
+        {
+          "id": "F-0001",
+          "label": "Fictional MSP documentation universe running 10 active demo clients (scaled from 100-client master …",
+          "text": "Fictional MSP documentation universe running 10 active demo clients (scaled from 100-client master roster).",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0002",
+          "label": "All client identities, domains, RFC 1918 networks, and vault:// references are 100% synthetic.",
+          "text": "All client identities, domains, RFC 1918 networks, and vault:// references are 100% synthetic.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0003",
+          "label": "Tracks 35 flexible asset types across 8 standardized stack archetypes.",
+          "text": "Tracks 35 flexible asset types across 8 standardized stack archetypes.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "lib-asset-types",
+      "label": "Flexible Asset Types (35)",
+      "domain": "library",
+      "kind": "library",
+      "node": "lib-asset-types",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/framework/asset_type_definitions.json",
+      "size": 11,
+      "gravity": 0.55,
+      "facts": [
+        {
+          "id": "F-0004",
+          "label": "Schema defining 35 structured MSP documentation asset types (locations, firewalls, backups, domains…",
+          "text": "Schema defining 35 structured MSP documentation asset types (locations, firewalls, backups, domains, vault refs).",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "lib-taxonomy",
+      "label": "MSP Documentation Taxonomy",
+      "domain": "library",
+      "kind": "library",
+      "node": "lib-taxonomy",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/framework/taxonomy.md",
+      "size": 11,
+      "gravity": 0.55,
+      "facts": [
+        {
+          "id": "F-0005",
+          "label": "Hierarchical classification of client records, standards, SOPs, runbooks, and compliance artifacts.",
+          "text": "Hierarchical classification of client records, standards, SOPs, runbooks, and compliance artifacts.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "lib-sidebar",
+      "label": "Portal Sidebar Layout",
+      "domain": "library",
+      "kind": "library",
+      "node": "lib-sidebar",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/framework/sidebar_layout.md",
+      "size": 11,
+      "gravity": 0.55,
+      "facts": [
+        {
+          "id": "F-0006",
+          "label": "Standardized navigation structure for technician lookup across client documentation.",
+          "text": "Standardized navigation structure for technician lookup across client documentation.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-001",
+      "label": "CL-001 · Rossi Fabrication",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-001",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 4,
+      "path": "demo/clients/cl-001/overview.md",
+      "size": 10,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0007",
+          "label": "Rossi Fabrication LLC (Manufacturing and distribution) — Tier 3 (Advanced Care), status: Active and…",
+          "text": "Rossi Fabrication LLC (Manufacturing and distribution) — Tier 3 (Advanced Care), status: Active and steady, maturity score 4/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0008",
+          "label": "Footprint: 21 users, 36 devices across 1 site(s) in Seattle, WA; contract 2019-06-27 to 2028-06-27.",
+          "text": "Footprint: 21 users, 36 devices across 1 site(s) in Seattle, WA; contract 2019-06-27 to 2028-06-27.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0009",
+          "label": "Stack archetype ARCH-02; admin credential pointer: vault://cl-001/firewall-admin.",
+          "text": "Stack archetype ARCH-02; admin credential pointer: vault://cl-001/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0010",
+          "label": "Operational note: Key contact works four days a week; Fridays route to the deputy.",
+          "text": "Operational note: Key contact works four days a week; Fridays route to the deputy.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "pattern-arch-02",
+      "label": "Decision Record DR-ARCH-02: Appliance Continuity",
+      "domain": "patterns",
+      "kind": "pattern",
+      "node": "pattern-arch-02",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/stacks/decision_records/DR-ARCH-02-appliance-continuity.md",
+      "size": 12,
+      "gravity": 0.68,
+      "facts": [
+        {
+          "id": "F-0011",
+          "label": "Clients whose business stops when servers stop: small manufacturers, clinics with on-premises line-…",
+          "text": "Clients whose business stops when servers stop: small manufacturers, clinics with on-premises line-of-business systems, and firms with poor internet service where cloud-only recovery would be too slow. The selling point is a recovery promise measured in minutes, delivered by an appliance on site.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-lucia-fernandez",
+      "label": "Lucia Fernandez",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-lucia-fernandez",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/lucia-fernandez.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0012",
+          "label": "Lucia Fernandez — Account Manager at Aldercrest Technology Group.",
+          "text": "Lucia Fernandez — Account Manager at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-yuki-tanabe",
+      "label": "Yuki Tanabe",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-yuki-tanabe",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/yuki-tanabe.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0013",
+          "label": "Yuki Tanabe — Technical Lead at Aldercrest Technology Group.",
+          "text": "Yuki Tanabe — Technical Lead at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "place-seattle-wa",
+      "label": "Seattle, WA",
+      "domain": "places",
+      "kind": "place",
+      "node": "place-seattle-wa",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/regions/seattle-wa.md",
+      "size": 9,
+      "gravity": 0.42,
+      "facts": [
+        {
+          "id": "F-0014",
+          "label": "Regional service area covering Aldercrest clients in Seattle, WA.",
+          "text": "Regional service area covering Aldercrest clients in Seattle, WA.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-ind-manufacturing-and-distribution",
+      "label": "Manufacturing and distribution",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-ind-manufacturing-and-distribution",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/industries/manufacturing-and-distribution.md",
+      "size": 10,
+      "gravity": 0.48,
+      "facts": [
+        {
+          "id": "F-0015",
+          "label": "Industry vertical served by Aldercrest Technology Group: Manufacturing and distribution.",
+          "text": "Industry vertical served by Aldercrest Technology Group: Manufacturing and distribution.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-002",
+      "label": "CL-002 · Alder Manufacturing",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-002",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 4,
+      "path": "demo/clients/cl-002/overview.md",
+      "size": 10,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0016",
+          "label": "Alder Manufacturing Corp. (Manufacturing and distribution) — Tier 2 (Complete Care), status: Active…",
+          "text": "Alder Manufacturing Corp. (Manufacturing and distribution) — Tier 2 (Complete Care), status: Active and steady, maturity score 2/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0017",
+          "label": "Footprint: 164 users, 276 devices across 1 site(s) in Calgary, AB; contract 2024-08-28 to 2028-08-2…",
+          "text": "Footprint: 164 users, 276 devices across 1 site(s) in Calgary, AB; contract 2024-08-28 to 2028-08-28.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0018",
+          "label": "Stack archetype ARCH-02; admin credential pointer: vault://cl-002/firewall-admin.",
+          "text": "Stack archetype ARCH-02; admin credential pointer: vault://cl-002/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0019",
+          "label": "Operational note: Key contact works four days a week; Fridays route to the deputy. Plant floor runs…",
+          "text": "Operational note: Key contact works four days a week; Fridays route to the deputy. Plant floor runs two shifts; the maintenance window sits between them.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-kevin-nakamura",
+      "label": "Kevin Nakamura",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-kevin-nakamura",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/kevin-nakamura.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0020",
+          "label": "Kevin Nakamura — Account Manager at Aldercrest Technology Group.",
+          "text": "Kevin Nakamura — Account Manager at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "place-calgary-ab",
+      "label": "Calgary, AB",
+      "domain": "places",
+      "kind": "place",
+      "node": "place-calgary-ab",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/regions/calgary-ab.md",
+      "size": 9,
+      "gravity": 0.42,
+      "facts": [
+        {
+          "id": "F-0021",
+          "label": "Regional service area covering Aldercrest clients in Calgary, AB.",
+          "text": "Regional service area covering Aldercrest clients in Calgary, AB.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-003",
+      "label": "CL-003 · Rossi Foundation",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-003",
+      "status": "attention",
+      "date": "2026-11-24",
+      "factCount": 4,
+      "path": "demo/clients/cl-003/overview.md",
+      "size": 10,
+      "gravity": 0.78,
+      "facts": [
+        {
+          "id": "F-0022",
+          "label": "Rossi Foundation (Nonprofit) — Tier 1 (Foundation Care), status: Legacy contract, maturity score 1/…",
+          "text": "Rossi Foundation (Nonprofit) — Tier 1 (Foundation Care), status: Legacy contract, maturity score 1/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0023",
+          "label": "Footprint: 5 users, 7 devices across 1 site(s) in Portland, OR; contract 2021-05-13 to 2027-05-13.",
+          "text": "Footprint: 5 users, 7 devices across 1 site(s) in Portland, OR; contract 2021-05-13 to 2027-05-13.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0024",
+          "label": "Stack archetype ARCH-08; admin credential pointer: vault://cl-003/firewall-admin.",
+          "text": "Stack archetype ARCH-08; admin credential pointer: vault://cl-003/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0025",
+          "label": "Operational note: Client is opening a second location next year and wants the network design copied…",
+          "text": "Operational note: Client is opening a second location next year and wants the network design copied, not reinvented. On the legacy archetype; migration to ARCH-01 is on the roadmap.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "pattern-arch-08",
+      "label": "Decision Record DR-ARCH-08: Legacy Mixed",
+      "domain": "patterns",
+      "kind": "pattern",
+      "node": "pattern-arch-08",
+      "status": "legacy",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/stacks/decision_records/DR-ARCH-08-legacy-mixed.md",
+      "size": 12,
+      "gravity": 0.68,
+      "facts": [
+        {
+          "id": "F-0026",
+          "label": "Nobody new. This archetype describes inherited environments: clients who arrived through acquisitio…",
+          "text": "Nobody new. This archetype describes inherited environments: clients who arrived through acquisition, clients on older contracts, and clients whose previous provider built on ConnectWise Automate with on-premises habits. It exists so the reality is documented and managed, not so it can be sold.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-emily-sorensen",
+      "label": "Emily Sorensen",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-emily-sorensen",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/emily-sorensen.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0027",
+          "label": "Emily Sorensen — Technical Lead at Aldercrest Technology Group.",
+          "text": "Emily Sorensen — Technical Lead at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "place-portland-or",
+      "label": "Portland, OR",
+      "domain": "places",
+      "kind": "place",
+      "node": "place-portland-or",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/regions/portland-or.md",
+      "size": 9,
+      "gravity": 0.42,
+      "facts": [
+        {
+          "id": "F-0028",
+          "label": "Regional service area covering Aldercrest clients in Portland, OR.",
+          "text": "Regional service area covering Aldercrest clients in Portland, OR.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-ind-nonprofit",
+      "label": "Nonprofit",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-ind-nonprofit",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/industries/nonprofit.md",
+      "size": 10,
+      "gravity": 0.48,
+      "facts": [
+        {
+          "id": "F-0029",
+          "label": "Industry vertical served by Aldercrest Technology Group: Nonprofit.",
+          "text": "Industry vertical served by Aldercrest Technology Group: Nonprofit.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-004",
+      "label": "CL-004 · Birchfieldline Hotel",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-004",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 5,
+      "path": "demo/clients/cl-004/overview.md",
+      "size": 10,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0030",
+          "label": "Birchfieldline Hotel Inc. (Retail and hospitality) — Tier 2 (Complete Care), status: Active and ste…",
+          "text": "Birchfieldline Hotel Inc. (Retail and hospitality) — Tier 2 (Complete Care), status: Active and steady, maturity score 2/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0031",
+          "label": "Footprint: 43 users, 62 devices across 1 site(s) in Calgary, AB; contract 2024-10-17 to 2028-10-17.",
+          "text": "Footprint: 43 users, 62 devices across 1 site(s) in Calgary, AB; contract 2024-10-17 to 2028-10-17.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0032",
+          "label": "Stack archetype ARCH-01; admin credential pointer: vault://cl-004/firewall-admin.",
+          "text": "Stack archetype ARCH-01; admin credential pointer: vault://cl-004/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0033",
+          "label": "Compliance obligations: PCI DSS card payments; PIPEDA privacy.",
+          "text": "Compliance obligations: PCI DSS card payments; PIPEDA privacy.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0034",
+          "label": "Operational note: Seasonal locations open May to September.",
+          "text": "Operational note: Seasonal locations open May to September.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "pattern-arch-01",
+      "label": "Decision Record DR-ARCH-01: Harbour Standard",
+      "domain": "patterns",
+      "kind": "pattern",
+      "node": "pattern-arch-01",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/stacks/decision_records/DR-ARCH-01-harbour-standard.md",
+      "size": 12,
+      "gravity": 0.68,
+      "facts": [
+        {
+          "id": "F-0035",
+          "label": "New and renewing clients between roughly 25 and 200 users who are already invested in Microsoft 365…",
+          "text": "New and renewing clients between roughly 25 and 200 users who are already invested in Microsoft 365, have no strong firewall vendor loyalty, and want one predictable monthly tooling cost. It is the stack Aldercrest quotes first unless a client requirement points elsewhere.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-harpreet-gill",
+      "label": "Harpreet Gill",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-harpreet-gill",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/harpreet-gill.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0036",
+          "label": "Harpreet Gill — Account Manager at Aldercrest Technology Group.",
+          "text": "Harpreet Gill — Account Manager at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-marcus-whitfield",
+      "label": "Marcus Whitfield",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-marcus-whitfield",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/marcus-whitfield.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0037",
+          "label": "Marcus Whitfield — Technical Lead at Aldercrest Technology Group.",
+          "text": "Marcus Whitfield — Technical Lead at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-ind-retail-and-hospitality",
+      "label": "Retail and hospitality",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-ind-retail-and-hospitality",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/industries/retail-and-hospitality.md",
+      "size": 10,
+      "gravity": 0.48,
+      "facts": [
+        {
+          "id": "F-0038",
+          "label": "Industry vertical served by Aldercrest Technology Group: Retail and hospitality.",
+          "text": "Industry vertical served by Aldercrest Technology Group: Retail and hospitality.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-comp-pci-dss-card-payments",
+      "label": "PCI DSS card payments",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-comp-pci-dss-card-payments",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/compliance/pci-dss-card-payments.md",
+      "size": 11,
+      "gravity": 0.65,
+      "facts": [
+        {
+          "id": "F-0039",
+          "label": "Regulatory/security compliance requirement tracked across regulated clients: PCI DSS card payments.",
+          "text": "Regulatory/security compliance requirement tracked across regulated clients: PCI DSS card payments.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-comp-pipeda-privacy",
+      "label": "PIPEDA privacy",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-comp-pipeda-privacy",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/compliance/pipeda-privacy.md",
+      "size": 11,
+      "gravity": 0.65,
+      "facts": [
+        {
+          "id": "F-0040",
+          "label": "Regulatory/security compliance requirement tracked across regulated clients: PIPEDA privacy.",
+          "text": "Regulatory/security compliance requirement tracked across regulated clients: PIPEDA privacy.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-005",
+      "label": "CL-005 · MacLeod & Lindgren Engineering",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-005",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 4,
+      "path": "demo/clients/cl-005/overview.md",
+      "size": 11,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0041",
+          "label": "MacLeod & Lindgren Engineering Ltd. (Engineering and architecture) — Tier 2 (Complete Care), status…",
+          "text": "MacLeod & Lindgren Engineering Ltd. (Engineering and architecture) — Tier 2 (Complete Care), status: Active and steady, maturity score 4/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0042",
+          "label": "Footprint: 62 users, 82 devices across 2 site(s) in Fraser Valley, BC; contract 2021-06-19 to 2027-…",
+          "text": "Footprint: 62 users, 82 devices across 2 site(s) in Fraser Valley, BC; contract 2021-06-19 to 2027-06-19.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0043",
+          "label": "Stack archetype ARCH-03; admin credential pointer: vault://cl-005/firewall-admin.",
+          "text": "Stack archetype ARCH-03; admin credential pointer: vault://cl-005/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0044",
+          "label": "Operational note: Second-generation owners took over last year and are modernizing in stages. Large…",
+          "text": "Operational note: Second-generation owners took over last year and are modernizing in stages. Large model files make the file server the most protected system on site.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "pattern-arch-03",
+      "label": "Decision Record DR-ARCH-03: Lean Essentials",
+      "domain": "patterns",
+      "kind": "pattern",
+      "node": "pattern-arch-03",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/stacks/decision_records/DR-ARCH-03-lean-essentials.md",
+      "size": 12,
+      "gravity": 0.68,
+      "facts": [
+        {
+          "id": "F-0045",
+          "label": "Small clients, roughly 5 to 30 users, who need genuine security layering on a tight budget: trades …",
+          "text": "Small clients, roughly 5 to 30 users, who need genuine security layering on a tight budget: trades firms, small nonprofits, independent retailers. It exists so that price pressure never becomes an excuse for a stack with no EDR oversight or no tested backup.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "place-fraser-valley-bc",
+      "label": "Fraser Valley, BC",
+      "domain": "places",
+      "kind": "place",
+      "node": "place-fraser-valley-bc",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/regions/fraser-valley-bc.md",
+      "size": 9,
+      "gravity": 0.42,
+      "facts": [
+        {
+          "id": "F-0046",
+          "label": "Regional service area covering Aldercrest clients in Fraser Valley, BC.",
+          "text": "Regional service area covering Aldercrest clients in Fraser Valley, BC.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-ind-engineering-and-architecture",
+      "label": "Engineering and architecture",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-ind-engineering-and-architecture",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/industries/engineering-and-architecture.md",
+      "size": 10,
+      "gravity": 0.48,
+      "facts": [
+        {
+          "id": "F-0047",
+          "label": "Industry vertical served by Aldercrest Technology Group: Engineering and architecture.",
+          "text": "Industry vertical served by Aldercrest Technology Group: Engineering and architecture.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-006",
+      "label": "CL-006 · Westbrook Wellness Clinic",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-006",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 5,
+      "path": "demo/clients/cl-006/overview.md",
+      "size": 10,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0048",
+          "label": "Westbrook Wellness Clinic Inc. (Healthcare and dental) — Tier 4 (Regulated Assurance), status: Acti…",
+          "text": "Westbrook Wellness Clinic Inc. (Healthcare and dental) — Tier 4 (Regulated Assurance), status: Active and steady, maturity score 4/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0049",
+          "label": "Footprint: 40 users, 62 devices across 1 site(s) in Metro Vancouver, BC; contract 2022-04-10 to 202…",
+          "text": "Footprint: 40 users, 62 devices across 1 site(s) in Metro Vancouver, BC; contract 2022-04-10 to 2028-04-10.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0050",
+          "label": "Stack archetype ARCH-02; admin credential pointer: vault://cl-006/firewall-admin.",
+          "text": "Stack archetype ARCH-02; admin credential pointer: vault://cl-006/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0051",
+          "label": "Compliance obligations: Provincial health privacy law; BC PIPA privacy.",
+          "text": "Compliance obligations: Provincial health privacy law; BC PIPA privacy.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0052",
+          "label": "Operational note: Client runs a paper-light office and pushes everything into the portal. Operatori…",
+          "text": "Operational note: Client runs a paper-light office and pushes everything into the portal. Operatories run imaging all day; workstation refresh is planned room by room.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "place-metro-vancouver-bc",
+      "label": "Metro Vancouver, BC",
+      "domain": "places",
+      "kind": "place",
+      "node": "place-metro-vancouver-bc",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/regions/metro-vancouver-bc.md",
+      "size": 9,
+      "gravity": 0.42,
+      "facts": [
+        {
+          "id": "F-0053",
+          "label": "Regional service area covering Aldercrest clients in Metro Vancouver, BC.",
+          "text": "Regional service area covering Aldercrest clients in Metro Vancouver, BC.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-ind-healthcare-and-dental",
+      "label": "Healthcare and dental",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-ind-healthcare-and-dental",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/industries/healthcare-and-dental.md",
+      "size": 10,
+      "gravity": 0.48,
+      "facts": [
+        {
+          "id": "F-0054",
+          "label": "Industry vertical served by Aldercrest Technology Group: Healthcare and dental.",
+          "text": "Industry vertical served by Aldercrest Technology Group: Healthcare and dental.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-comp-provincial-health-privacy-law",
+      "label": "Provincial health privacy law",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-comp-provincial-health-privacy-law",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/compliance/provincial-health-privacy-law.md",
+      "size": 11,
+      "gravity": 0.65,
+      "facts": [
+        {
+          "id": "F-0055",
+          "label": "Regulatory/security compliance requirement tracked across regulated clients: Provincial health priv…",
+          "text": "Regulatory/security compliance requirement tracked across regulated clients: Provincial health privacy law.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-comp-bc-pipa-privacy",
+      "label": "BC PIPA privacy",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-comp-bc-pipa-privacy",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/compliance/bc-pipa-privacy.md",
+      "size": 11,
+      "gravity": 0.65,
+      "facts": [
+        {
+          "id": "F-0056",
+          "label": "Regulatory/security compliance requirement tracked across regulated clients: BC PIPA privacy.",
+          "text": "Regulatory/security compliance requirement tracked across regulated clients: BC PIPA privacy.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-007",
+      "label": "CL-007 · Ahmed Medical Clinic",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-007",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 5,
+      "path": "demo/clients/cl-007/overview.md",
+      "size": 14,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0057",
+          "label": "Ahmed Medical Clinic Inc. (Healthcare and dental) — Tier 2 (Complete Care), status: Active and stea…",
+          "text": "Ahmed Medical Clinic Inc. (Healthcare and dental) — Tier 2 (Complete Care), status: Active and steady, maturity score 3/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0058",
+          "label": "Footprint: 187 users, 272 devices across 5 site(s) in Metro Vancouver, BC; contract 2023-04-12 to 2…",
+          "text": "Footprint: 187 users, 272 devices across 5 site(s) in Metro Vancouver, BC; contract 2023-04-12 to 2029-04-12.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0059",
+          "label": "Stack archetype ARCH-01; admin credential pointer: vault://cl-007/firewall-admin.",
+          "text": "Stack archetype ARCH-01; admin credential pointer: vault://cl-007/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0060",
+          "label": "Compliance obligations: Provincial health privacy law; Cyber insurance security requirements.",
+          "text": "Compliance obligations: Provincial health privacy law; Cyber insurance security requirements.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0061",
+          "label": "Operational note: Evening clinic hours twice a week stretch the support window.",
+          "text": "Operational note: Evening clinic hours twice a week stretch the support window.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-tom-becker",
+      "label": "Tom Becker",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-tom-becker",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/tom-becker.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0062",
+          "label": "Tom Becker — Account Manager at Aldercrest Technology Group.",
+          "text": "Tom Becker — Account Manager at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-comp-cyber-insurance-security-requirements",
+      "label": "Cyber insurance security requirements",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-comp-cyber-insurance-security-requirements",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/compliance/cyber-insurance-security-requirements.md",
+      "size": 11,
+      "gravity": 0.65,
+      "facts": [
+        {
+          "id": "F-0063",
+          "label": "Regulatory/security compliance requirement tracked across regulated clients: Cyber insurance securi…",
+          "text": "Regulatory/security compliance requirement tracked across regulated clients: Cyber insurance security requirements.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-008",
+      "label": "CL-008 · Juniper Machining",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-008",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 4,
+      "path": "demo/clients/cl-008/overview.md",
+      "size": 12,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0064",
+          "label": "Juniper Machining Inc. (Manufacturing and distribution) — Tier 2 (Complete Care), status: Active an…",
+          "text": "Juniper Machining Inc. (Manufacturing and distribution) — Tier 2 (Complete Care), status: Active and steady, maturity score 4/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0065",
+          "label": "Footprint: 2 users, 4 devices across 3 site(s) in Fraser Valley, BC; contract 2021-09-24 to 2027-09…",
+          "text": "Footprint: 2 users, 4 devices across 3 site(s) in Fraser Valley, BC; contract 2021-09-24 to 2027-09-24.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0066",
+          "label": "Stack archetype ARCH-03; admin credential pointer: vault://cl-008/firewall-admin.",
+          "text": "Stack archetype ARCH-03; admin credential pointer: vault://cl-008/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0067",
+          "label": "Operational note: Seasonal workforce swells in summer; account counts are reviewed each spring.",
+          "text": "Operational note: Seasonal workforce swells in summer; account counts are reviewed each spring.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-009",
+      "label": "CL-009 · Clearwaterline Chartered Accountants",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-009",
+      "status": "attention",
+      "date": "2026-11-24",
+      "factCount": 5,
+      "path": "demo/clients/cl-009/overview.md",
+      "size": 10,
+      "gravity": 0.78,
+      "facts": [
+        {
+          "id": "F-0068",
+          "label": "Clearwaterline Chartered Accountants Corp. (Accounting and finance) — Tier 3 (Advanced Care), statu…",
+          "text": "Clearwaterline Chartered Accountants Corp. (Accounting and finance) — Tier 3 (Advanced Care), status: At-risk or remediation, maturity score 2/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0069",
+          "label": "Footprint: 39 users, 58 devices across 1 site(s) in Metro Vancouver, BC; contract 2019-10-18 to 202…",
+          "text": "Footprint: 39 users, 58 devices across 1 site(s) in Metro Vancouver, BC; contract 2019-10-18 to 2027-10-18.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0070",
+          "label": "Stack archetype ARCH-08; admin credential pointer: vault://cl-009/firewall-admin.",
+          "text": "Stack archetype ARCH-08; admin credential pointer: vault://cl-009/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0071",
+          "label": "Compliance obligations: BC PIPA privacy; Cyber insurance security requirements.",
+          "text": "Compliance obligations: BC PIPA privacy; Cyber insurance security requirements.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0072",
+          "label": "Operational note: Tax season freeze runs from February to the end of April. On the legacy archetype…",
+          "text": "Operational note: Tax season freeze runs from February to the end of April. On the legacy archetype; migration to ARCH-01 is on the roadmap.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-aisha-bello",
+      "label": "Aisha Bello",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-aisha-bello",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/aisha-bello.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0073",
+          "label": "Aisha Bello — Technical Lead at Aldercrest Technology Group.",
+          "text": "Aisha Bello — Technical Lead at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-ind-accounting-and-finance",
+      "label": "Accounting and finance",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-ind-accounting-and-finance",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/industries/accounting-and-finance.md",
+      "size": 10,
+      "gravity": 0.48,
+      "facts": [
+        {
+          "id": "F-0074",
+          "label": "Industry vertical served by Aldercrest Technology Group: Accounting and finance.",
+          "text": "Industry vertical served by Aldercrest Technology Group: Accounting and finance.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "client-cl-010",
+      "label": "CL-010 · Johansson Property Management",
+      "domain": "projects",
+      "kind": "project",
+      "node": "client-cl-010",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 4,
+      "path": "demo/clients/cl-010/overview.md",
+      "size": 10,
+      "gravity": 0.62,
+      "facts": [
+        {
+          "id": "F-0075",
+          "label": "Johansson Property Management Inc. (Real estate and property management) — Tier 2 (Complete Care), …",
+          "text": "Johansson Property Management Inc. (Real estate and property management) — Tier 2 (Complete Care), status: Active and steady, maturity score 3/5.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0076",
+          "label": "Footprint: 2 users, 4 devices across 1 site(s) in Metro Vancouver, BC; contract 2020-08-27 to 2029-…",
+          "text": "Footprint: 2 users, 4 devices across 1 site(s) in Metro Vancouver, BC; contract 2020-08-27 to 2029-08-27.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0077",
+          "label": "Stack archetype ARCH-07; admin credential pointer: vault://cl-010/firewall-admin.",
+          "text": "Stack archetype ARCH-07; admin credential pointer: vault://cl-010/firewall-admin.",
+          "date": "2026-11-24",
+          "relations": []
+        },
+        {
+          "id": "F-0078",
+          "label": "Operational note: Property managers are mostly field-based and phone-first.",
+          "text": "Operational note: Property managers are mostly field-based and phone-first.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "pattern-arch-07",
+      "label": "Decision Record DR-ARCH-07: Practical Value",
+      "domain": "patterns",
+      "kind": "pattern",
+      "node": "pattern-arch-07",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/stacks/decision_records/DR-ARCH-07-practical-value.md",
+      "size": 12,
+      "gravity": 0.68,
+      "facts": [
+        {
+          "id": "F-0079",
+          "label": "The smallest managed clients, typically under 15 users, with simple networks and no compliance driv…",
+          "text": "The smallest managed clients, typically under 15 users, with simple networks and no compliance drivers: single-site trades offices, small retailers, professional sole practitioners with staff. It exists to keep a safe minimum viable stack honest, rather than letting small clients drift onto whatever tools a previous provider left behind.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "person-chris-petrakis",
+      "label": "Chris Petrakis",
+      "domain": "people",
+      "kind": "person",
+      "node": "person-chris-petrakis",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/team/chris-petrakis.md",
+      "size": 10,
+      "gravity": 0.52,
+      "facts": [
+        {
+          "id": "F-0080",
+          "label": "Chris Petrakis — Technical Lead at Aldercrest Technology Group.",
+          "text": "Chris Petrakis — Technical Lead at Aldercrest Technology Group.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    },
+    {
+      "id": "topic-ind-real-estate-and-property-management",
+      "label": "Real estate and property management",
+      "domain": "topics",
+      "kind": "topic",
+      "node": "topic-ind-real-estate-and-property-management",
+      "status": "active",
+      "date": "2026-11-24",
+      "factCount": 1,
+      "path": "demo/industries/real-estate-and-property-management.md",
+      "size": 10,
+      "gravity": 0.48,
+      "facts": [
+        {
+          "id": "F-0081",
+          "label": "Industry vertical served by Aldercrest Technology Group: Real estate and property management.",
+          "text": "Industry vertical served by Aldercrest Technology Group: Real estate and property management.",
+          "date": "2026-11-24",
+          "relations": []
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "source": "lib-asset-types",
+      "target": "msp-aldercrest",
+      "type": "PART_OF",
+      "weight": 1.2
+    },
+    {
+      "source": "lib-taxonomy",
+      "target": "msp-aldercrest",
+      "type": "PART_OF",
+      "weight": 1.2
+    },
+    {
+      "source": "lib-sidebar",
+      "target": "msp-aldercrest",
+      "type": "PART_OF",
+      "weight": 1.2
+    },
+    {
+      "source": "client-cl-001",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "pattern-arch-02",
+      "target": "msp-aldercrest",
+      "type": "STANDARD_OF",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-001",
+      "target": "pattern-arch-02",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "person-lucia-fernandez",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-001",
+      "target": "person-lucia-fernandez",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "person-yuki-tanabe",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-001",
+      "target": "person-yuki-tanabe",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-001",
+      "target": "place-seattle-wa",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-001",
+      "target": "topic-ind-manufacturing-and-distribution",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-002",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "client-cl-002",
+      "target": "pattern-arch-02",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "person-kevin-nakamura",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-002",
+      "target": "person-kevin-nakamura",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-002",
+      "target": "person-yuki-tanabe",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-002",
+      "target": "place-calgary-ab",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-002",
+      "target": "topic-ind-manufacturing-and-distribution",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-003",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "pattern-arch-08",
+      "target": "msp-aldercrest",
+      "type": "STANDARD_OF",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-003",
+      "target": "pattern-arch-08",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "client-cl-003",
+      "target": "person-lucia-fernandez",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "person-emily-sorensen",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-003",
+      "target": "person-emily-sorensen",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-003",
+      "target": "place-portland-or",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-003",
+      "target": "topic-ind-nonprofit",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-004",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "pattern-arch-01",
+      "target": "msp-aldercrest",
+      "type": "STANDARD_OF",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-004",
+      "target": "pattern-arch-01",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "person-harpreet-gill",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-004",
+      "target": "person-harpreet-gill",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "person-marcus-whitfield",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-004",
+      "target": "person-marcus-whitfield",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-004",
+      "target": "place-calgary-ab",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-004",
+      "target": "topic-ind-retail-and-hospitality",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "topic-comp-pci-dss-card-payments",
+      "target": "lib-taxonomy",
+      "type": "GOVERNED_BY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-004",
+      "target": "topic-comp-pci-dss-card-payments",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "topic-comp-pipeda-privacy",
+      "target": "lib-taxonomy",
+      "type": "GOVERNED_BY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-004",
+      "target": "topic-comp-pipeda-privacy",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "client-cl-005",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "pattern-arch-03",
+      "target": "msp-aldercrest",
+      "type": "STANDARD_OF",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-005",
+      "target": "pattern-arch-03",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "client-cl-005",
+      "target": "person-lucia-fernandez",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-005",
+      "target": "person-emily-sorensen",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-005",
+      "target": "place-fraser-valley-bc",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-005",
+      "target": "topic-ind-engineering-and-architecture",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-006",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "client-cl-006",
+      "target": "pattern-arch-02",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "client-cl-006",
+      "target": "person-lucia-fernandez",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-006",
+      "target": "person-yuki-tanabe",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-006",
+      "target": "place-metro-vancouver-bc",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-006",
+      "target": "topic-ind-healthcare-and-dental",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "topic-comp-provincial-health-privacy-law",
+      "target": "lib-taxonomy",
+      "type": "GOVERNED_BY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-006",
+      "target": "topic-comp-provincial-health-privacy-law",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "topic-comp-bc-pipa-privacy",
+      "target": "lib-taxonomy",
+      "type": "GOVERNED_BY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-006",
+      "target": "topic-comp-bc-pipa-privacy",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "client-cl-007",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "client-cl-007",
+      "target": "pattern-arch-01",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "person-tom-becker",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-007",
+      "target": "person-tom-becker",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-007",
+      "target": "person-emily-sorensen",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-007",
+      "target": "place-metro-vancouver-bc",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-007",
+      "target": "topic-ind-healthcare-and-dental",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-007",
+      "target": "topic-comp-provincial-health-privacy-law",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "topic-comp-cyber-insurance-security-requirements",
+      "target": "lib-taxonomy",
+      "type": "GOVERNED_BY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-007",
+      "target": "topic-comp-cyber-insurance-security-requirements",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "client-cl-008",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "client-cl-008",
+      "target": "pattern-arch-03",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "client-cl-008",
+      "target": "person-harpreet-gill",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-008",
+      "target": "person-yuki-tanabe",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-008",
+      "target": "place-fraser-valley-bc",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-008",
+      "target": "topic-ind-manufacturing-and-distribution",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-009",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "client-cl-009",
+      "target": "pattern-arch-08",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "client-cl-009",
+      "target": "person-harpreet-gill",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "person-aisha-bello",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-009",
+      "target": "person-aisha-bello",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-009",
+      "target": "place-metro-vancouver-bc",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-009",
+      "target": "topic-ind-accounting-and-finance",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-009",
+      "target": "topic-comp-bc-pipa-privacy",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "client-cl-009",
+      "target": "topic-comp-cyber-insurance-security-requirements",
+      "type": "SUBJECT_TO",
+      "weight": 1.3
+    },
+    {
+      "source": "client-cl-010",
+      "target": "msp-aldercrest",
+      "type": "SERVED_BY",
+      "weight": 1.5
+    },
+    {
+      "source": "pattern-arch-07",
+      "target": "msp-aldercrest",
+      "type": "STANDARD_OF",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-010",
+      "target": "pattern-arch-07",
+      "type": "RUNS_STACK",
+      "weight": 1.4
+    },
+    {
+      "source": "client-cl-010",
+      "target": "person-harpreet-gill",
+      "type": "MANAGED_BY",
+      "weight": 1.1
+    },
+    {
+      "source": "person-chris-petrakis",
+      "target": "msp-aldercrest",
+      "type": "MEMBER_OF",
+      "weight": 1
+    },
+    {
+      "source": "client-cl-010",
+      "target": "person-chris-petrakis",
+      "type": "TECH_LEAD",
+      "weight": 1.1
+    },
+    {
+      "source": "client-cl-010",
+      "target": "place-metro-vancouver-bc",
+      "type": "LOCATED_IN",
+      "weight": 0.9
+    },
+    {
+      "source": "client-cl-010",
+      "target": "topic-ind-real-estate-and-property-management",
+      "type": "IN_INDUSTRY",
+      "weight": 1
+    }
+  ],
+  "lifecycle": {
+    "asOf": "2026-11-24",
+    "active": 81,
+    "dormant": 0,
+    "superseded": 0,
+    "contested": 0
+  },
+  "coreFacts": [
+    {
+      "id": "C-0001",
+      "label": "Aldercrest Technology Group synthetic MSP demo universe",
+      "text": "Loaded 10 of 100 fictional client organizations with full stack, team, region, and compliance topology.",
+      "date": "2026-11-24"
+    },
+    {
+      "id": "C-0002",
+      "label": "Zero personal data guarantee",
+      "text": "All entities, vault references, and operational notes come strictly from demo/clients/master/clients.csv.",
+      "date": "2026-11-24"
+    },
+    {
+      "id": "C-0003",
+      "label": "Legacy ARCH-08 remediation radar",
+      "text": "Clients on ARCH-08 (Rossi Foundation, Clearwaterline Chartered Accountants) are flagged for migration to ARCH-01.",
+      "date": "2026-11-24"
+    }
+  ],
+  "redirects": {}
+}

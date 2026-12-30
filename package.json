@@ -1,0 +1,16 @@
+{
+  "name": "second-brain-main",
+  "version": "1.0.0",
+  "description": "Second Brain — living self-healing documentation tool with 3D knowledge-graph portal and synthetic MSP demo dataset.",
+  "private": false,
+  "type": "module",
+  "scripts": {
+    "build:kb": "node portal/build-kb.mjs",
+    "build:demo": "node scripts/build-msp-demo-portal.mjs --limit 10",
+    "dev": "node scripts/serve-portal.mjs",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

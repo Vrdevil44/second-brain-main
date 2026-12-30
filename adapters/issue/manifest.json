@@ -1,0 +1,16 @@
+{
+  "name": "issue",
+  "number": 2,
+  "version": 1,
+  "source": "issue",
+  "ext_namespace": "issue",
+  "normalize": "normalize.mjs",
+  "dedupe": "client_uuid",
+  "trigger": "GitHub issue labeled `capture` (iPhone Shortcut, fine-grained PAT)",
+  "raw_shape": "{number, id, title, body, created_at}",
+  "media": {
+    "repo": "dream-brain-capture",
+    "ocr": true
+  },
+  "workflow": ".github/workflows/capture.yml"
+}

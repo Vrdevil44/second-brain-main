@@ -1,0 +1,65 @@
+{
+  "v": 1,
+  "beat": 1,
+  "ts": "2026-12-29T23:56:07.393Z",
+  "head": "synthetic-msp-demo",
+  "nodes": 45,
+  "inbox": 0,
+  "fail": 0,
+  "echo_c": 0,
+  "echo_d": 2,
+  "echo_touched": [
+    "client-cl-003",
+    "client-cl-009"
+  ],
+  "touched": [
+    "client-cl-003",
+    "client-cl-009",
+    "pattern-arch-08"
+  ],
+  "demands": [
+    {
+      "id": "D-001",
+      "headline": "ARCH-08 legacy stack detected on CL-003 & CL-009 — plan migration to ARCH-01",
+      "severity": "amber"
+    },
+    {
+      "id": "D-002",
+      "headline": "CL-009 Clearwaterline marked at-risk ahead of tax-season change freeze",
+      "severity": "amber"
+    }
+  ],
+  "arrivals": [],
+  "core": {
+    "focus": [
+      {
+        "label": "Synthetic MSP demo active: 10 clients, 45 graph nodes, 90 links",
+        "why": "initial demo seed verified"
+      },
+      {
+        "label": "Legacy ARCH-08 clients (CL-003, CL-009) queued for modernization to ARCH-01",
+        "why": "mesh echo surfaced legacy stack links"
+      },
+      {
+        "label": "Regulated healthcare & PCI clients (CL-004, CL-006, CL-007, CL-009) mapped to compliance controls",
+        "why": "compliance graph coverage"
+      }
+    ],
+    "open_questions": 0,
+    "last_think": "2026-12-29T23:56:07.395Z"
+  },
+  "activity": [],
+  "formation": [],
+  "health": {
+    "ask": {
+      "today": 0
+    },
+    "semantic": {
+      "rows": 81
+    }
+  },
+  "sync": {
+    "state": "idle",
+    "words": "Synthetic MSP dataset loaded"
+  }
+}

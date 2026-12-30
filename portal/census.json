@@ -1,0 +1,27 @@
+{
+  "generatedFrom": "synthetic-msp-demo-v1",
+  "facts": {
+    "total": 81,
+    "active": 81,
+    "contested": 0,
+    "superseded": 0,
+    "dormant": 0,
+    "live": 81
+  },
+  "graph": {
+    "nodes": 45,
+    "edges": 90,
+    "hubs": 6,
+    "core": 1,
+    "coreFacts": 3,
+    "projected": {
+      "skills": 0,
+      "dictionaries": 0,
+      "questions": 0
+    },
+    "factsAsNodes": 81,
+    "things": 45,
+    "factsInThings": 81
+  },
+  "droppedEdges": 0
+}

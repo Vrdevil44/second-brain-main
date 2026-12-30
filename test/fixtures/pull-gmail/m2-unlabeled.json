@@ -1,0 +1,43 @@
+{
+  "id": "18f0a1b2c3d4e002",
+  "threadId": "18f0a1b2c3d4e002",
+  "labelIds": [
+    "Label_INBOX"
+  ],
+  "labelNames": [
+    "INBOX"
+  ],
+  "internalDate": "1790960400000",
+  "snippet": "Not labeled brain-capture, must never be imported.",
+  "payload": {
+    "mimeType": "multipart/alternative",
+    "headers": [
+      {
+        "name": "Subject",
+        "value": "Weekly newsletter"
+      },
+      {
+        "name": "From",
+        "value": "News <news@newsletter.example>"
+      },
+      {
+        "name": "Date",
+        "value": "Fri, 02 Oct 2026 17:00:00 GMT"
+      }
+    ],
+    "parts": [
+      {
+        "mimeType": "text/plain",
+        "body": {
+          "data": "Tm90IGxhYmVsZWQgYnJhaW4tY2FwdHVyZSwgbXVzdCBuZXZlciBiZSBpbXBvcnRlZC4"
+        }
+      },
+      {
+        "mimeType": "text/html",
+        "body": {
+          "data": "PHA-Tm90IGxhYmVsZWQgYnJhaW4tY2FwdHVyZSwgbXVzdCBuZXZlciBiZSBpbXBvcnRlZC48L3A-"
+        }
+      }
+    ]
+  }
+}
