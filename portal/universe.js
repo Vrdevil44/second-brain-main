@@ -163,8 +163,8 @@ function matchScore(text, query) {
   // Hairball recession: end-to-end links read at ~LINK_OPACITY_END effective
   // opacity in the default (no-focus) view. The lib multiplies the global
   // linkOpacity scalar by each colour's alpha, so the factor is the ratio.
-  const LINK_OPACITY_GLOBAL = 0.55; // must match .linkOpacity(0.55) below
-  const LINK_OPACITY_END = 0.30;
+  const LINK_OPACITY_GLOBAL = 0.8; // must match .linkOpacity(0.8) below
+  const LINK_OPACITY_END = 0.55; // synthetic MSP graph (45 nodes): relations must read as a jaali, not hairlines
   const LINK_END_ALPHA = LINK_OPACITY_END / LINK_OPACITY_GLOBAL;
   const isDomainLink = (l) => !!l && (l.type || '').toUpperCase() === 'DOMAIN';
 
@@ -1714,7 +1714,7 @@ function matchScore(text, query) {
       .nodeLabel(() => '') // library tooltip stays off (prime suspect for the hover shift-down); we render our own hover tip instead
       .linkColor(sparksShimmerAccessor(baseLinkColor))
       .linkVisibility(composeLinkVis(S.s5vis, S.s5keys)) // hidden-by-default from the first digest
-      .linkOpacity(0.55)
+      .linkOpacity(0.8)
       .linkWidth((l) => {
         // His call 2026-10-17: core -> domain hubs slightly thicker (highways);
         // domain -> end nodes and end <-> end stay thin (streets), as before.
@@ -1724,9 +1724,9 @@ function matchScore(text, query) {
           const s = l.source, tg = l.target;
           const sId = s && (s.id || s), tId = tg && (tg.id || tg);
           // Core <-> domain hub: slightly thicker. Domain hub <-> fact: thin.
-          if (sId === 'core' || tId === 'core') return 1.2;
+          if (sId === 'core' || tId === 'core') return 1.6;
         }
-        return 0.6;
+        return 1.0;
       })
       .linkDirectionalParticles((l) => {
         // Flow particles only on core <-> domain highways.
@@ -1744,7 +1744,7 @@ function matchScore(text, query) {
       .linkDirectionalParticleSpeed((l) => 0.0018 + 0.0052 * hash01('ps' + linkKey(l)))
       .linkLabel(() => '') // we render our own tooltip
       .cooldownTime(15000)
-      .enableNodeDrag(false) // P2-T3: node micro-drags swallowed taps (clickAfterDrag defaults false); orbit/pan unaffected, nothing uses onNodeDrag
+      .enableNodeDrag(true) // owner 2026-12-29: original node drag interaction restored (drag/zoom/click)
       .onNodeClick(onNodeClick)
       .onBackgroundClick(onBackgroundClick)
       .onNodeHover((node) => {

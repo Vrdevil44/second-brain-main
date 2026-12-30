@@ -18,7 +18,7 @@
   try { reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
 
   function css(el, o) { for (var k in o) el.style[k] = o[k]; }
-  css(root, { position: 'fixed', top: '64px', left: '16px', right: '16px', zIndex: '6', pointerEvents: 'none', display: 'flex', flexWrap: 'wrap', gap: '4px 16px', boxSizing: 'border-box', padding: '4px 10px', background: 'var(--surface-2)', borderRadius: 'var(--radius-sm)', fontSize: '12.5px', lineHeight: '1.4', color: '#a3a6b8', letterSpacing: '.02em' });
+  css(root, { position: 'fixed', top: '64px', left: 'calc(var(--col-w, 344px) + 32px)', right: '16px', zIndex: '6', pointerEvents: 'none', display: 'flex', flexWrap: 'wrap', gap: '4px 16px', boxSizing: 'border-box', padding: '4px 10px', background: 'var(--surface-2)', borderRadius: 'var(--radius-sm)', fontSize: '12.5px', lineHeight: '1.4', color: '#a3a6b8', letterSpacing: '.02em' });
   root.setAttribute('role', 'status');
   root.setAttribute('aria-label', 'Brain vitals');
 

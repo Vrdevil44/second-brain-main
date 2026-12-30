@@ -298,6 +298,7 @@ const coreFacts = [
 ];
 
 const graph = {
+  demo: true, // synthetic data: portal shows the Demo data badge
   nodes,
   edges,
   lifecycle: {

@@ -30,3 +30,15 @@ test('universe colours every synthetic MSP relation type', () => {
     assert.ok(u.includes(`'${t}':`), t);
   }
 });
+
+test('original 3D interaction: node drag on, relations visible, synthetic labelled', () => {
+  const u = readFileSync('portal/universe.js', 'utf8');
+  assert.match(u, /\.enableNodeDrag\(true\)/);
+  assert.match(u, /const LINK_OPACITY_GLOBAL = 0\.8;/);
+  assert.match(u, /\.linkOpacity\(0\.8\)/);
+  const g = JSON.parse(readFileSync('portal/graph.json', 'utf8'));
+  assert.equal(g.demo, true, 'synthetic graph carries demo flag for the badge');
+  const readme = readFileSync('README.md', 'utf8');
+  assert.match(readme, /4173.*original 3D graph|original Second Brain 3D graph portal/);
+  assert.ok(!/Living Brain Orb \(127\.0\.0\.1:4173\)/.test(readme), 'README must not send users to orb as main');
+});

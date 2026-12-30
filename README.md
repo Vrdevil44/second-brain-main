@@ -2,12 +2,12 @@
 
 Living, self-healing documentation tool — concept, architecture, engine, 3D knowledge-graph portal, and synthetic MSP demo dataset.
 
-## Quick Start (Local Living Brain Orb + Synthetic MSP Backend)
+## Quick Start (Original Second Brain Portal + Synthetic MSP Backend)
 
 Requires **Node.js 24+**:
 
 ```bash
-# One-command spin-up: Living Brain Orb (127.0.0.1:4173) + Backend API (127.0.0.1:3000) + Legacy Portal (127.0.0.1:4174)
+# One-command spin-up: Second Brain Portal, original 3D graph (127.0.0.1:4173) + Backend API (127.0.0.1:3000) + Orb theme reference (127.0.0.1:4174)
 npm run dev:all
 
 # Reset synthetic working copy and start fresh
@@ -17,7 +17,7 @@ npm run dev:reset
 npm run build:demo
 ```
 
-Open **`http://127.0.0.1:4173`** for the new Living Brain Orb (wired to the synthetic MSP backend at `http://127.0.0.1:3000`). The legacy 3D portal is available at `http://127.0.0.1:4174`.
+Open **`http://127.0.0.1:4173`** for the main experience: the original Second Brain 3D graph portal (node drag/zoom/click, domains, relations, search, Ask, Dump, Sync) on synthetic MSP data, wired to the local backend at `http://127.0.0.1:3000`. The orb at `http://127.0.0.1:4174` is a secondary visual theme reference only; its look lives in the portal as a skin.
 
 ## Structure
 
