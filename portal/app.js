@@ -3454,13 +3454,10 @@ function expandQueryVariants(q, groups) {
   function showSuccess(session) {
     const count = (session.noteDone ? 1 : 0) + dump.files.length;
     $('#success-detail').textContent = count + ' item' + (count === 1 ? '' : 's') + ' saved to ' + session.folder + '/';
+    // Local synthetic mode saves on this device; there is no commit to view,
+    // so the success panel carries no external link.
     const link = $('#success-commit');
-    const commit = session.lastCommit;
-    const href = commit && commit.html_url && /^https:\/\/github\.com\//.test(commit.html_url)
-      ? commit.html_url
-      : 'https://github.com/' + CONFIG.owner + '/' + CONFIG.repo + '/commits';
-    link.href = href;
-    link.textContent = commit && commit.sha ? 'View commit ' + commit.sha.slice(0, 7) + ' on GitHub' : 'View commits on GitHub';
+    if (link) link.remove();
     $('#dump-form-wrap').hidden = true;
     $('#dump-success').hidden = false;
     toast('Dump saved to your brain', 'ok');
@@ -3544,7 +3541,7 @@ function expandQueryVariants(q, groups) {
   // overlay renders from this const and there is no second list anywhere.
   // Key identity per D2: e.code for WASD/Q/E/F (physical positions,
   // AZERTY-safe), e.key for ?/+/- (layout dependent). D1: D = strafe-right,
-  // never dump; U opens the dump panel ("Upload / dump (was D)").
+  // never dump; U opens the dump panel (saved on this device, no upload).
   const BRAIN_KEYMAP = {
     ArrowUp:    { show: '↑',     group: 'Move',   action: 'fly-up',     label: 'Fly up' },
     ArrowDown:  { show: '↓',     group: 'Move',   action: 'fly-down',   label: 'Fly down' },
@@ -3565,7 +3562,7 @@ function expandQueryVariants(q, groups) {
     'Tab':      { show: 'Tab',   group: 'Node',   action: 'walk-nodes', label: 'Walk nodes in relation order' },
     Escape:     { show: 'Esc',   group: 'Panels', action: 'go-back',    label: 'Close top panel · deselect' },
     '?':        { show: '?',     group: 'Panels', action: 'keymap',     label: 'Show this key map' },
-    KeyU:       { show: 'U',     group: 'Panels', action: 'dump',       label: 'Upload / dump (was D)' },
+    KeyU:       { show: 'U',     group: 'Panels', action: 'dump',       label: 'Dump a note (saved on this device)' },
   };
   // Shared with the 3D surface: universe.js reads window.BRAIN_KEYMAP.
   window.BRAIN_KEYMAP = BRAIN_KEYMAP;

@@ -174,3 +174,15 @@ test('zoom-fit tooltip does not claim the F key (F focuses the selected node)', 
   assert.match(html, /id="zoom-fit"[^>]*title="Fit graph to screen"/);
   assert.ok(!/Fit to screen \(F\)/.test(html), 'no false F shortcut hint');
 });
+
+test('keymap Dump label and Clear-thread tooltip tell the local truth', () => {
+  // Local Dump saves a file on this device; nothing is uploaded, and there
+  // is no commit to view afterwards. The keymap overlay renders BRAIN_KEYMAP
+  // labels verbatim, so a stale "Upload" label misleads in the live UI.
+  assert.match(app, /KeyU:\s+\{ show: 'U',\s+group: 'Panels', action: 'dump',\s+label: 'Dump a note \(saved on this device\)' \}/);
+  assert.ok(!/Upload \/ dump/.test(app), 'no upload claim in keymap');
+  assert.ok(!/View commit on GitHub/.test(html), 'no commit link in dump success panel');
+  assert.ok(!/success-commit/.test(html), 'no success-commit element');
+  assert.match(html, /id="askbar-clear"[^>]*title="Clears this thread view on this device\."/);
+  assert.ok(!/brain keeps its own conversation notes/.test(html), 'no phantom conversation notes');
+});
