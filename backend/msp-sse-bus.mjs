@@ -3,8 +3,9 @@
 // Never emits tokens, credentials, filesystem paths, or raw personal values.
 
 export class MspEventBus {
-  constructor({ maxBuffer = 200 } = {}) {
+  constructor({ maxBuffer = 200, onEmit = null } = {}) {
     this.maxBuffer = Math.max(10, Number(maxBuffer) || 200);
+    this.onEmit = typeof onEmit === "function" ? onEmit : null;
     this.seq = 0;
     this.buffer = [];
     this.subscribers = new Set();
@@ -36,6 +37,9 @@ export class MspEventBus {
       } catch {
         this.subscribers.delete(sub);
       }
+    }
+    if (this.onEmit) {
+      try { this.onEmit(evt); } catch {}
     }
     return evt;
   }

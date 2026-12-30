@@ -196,10 +196,46 @@ test("Technical plan services: KB metrics/feed/growth/processes, unified graph, 
     assert.ok(docAsk.totalMatches >= 1);
     assert.ok(docAsk.answer.includes("Harbor Health"));
 
-    const mspAsk = await (await fetch(`${base}/api/msp/ask?q=Harbor+Health+Datto`)).json();
+    const mspAsk = await (await fetch(`${base}/api/msp/ask?q=Harbor+Health`)).json();
     assert.equal(mspAsk.ok, true);
     assert.ok(mspAsk.docMatchCount >= 1);
     assert.ok(mspAsk.answer.includes("Harbor Health"));
+
+    // "which clients are stale" must stay pure MSP answer, NOT doc matches
+    const staleAsk = await (await fetch(`${base}/api/msp/ask?q=which+clients+are+stale`)).json();
+    assert.equal(staleAsk.ok, true);
+    assert.equal(staleAsk.docMatches, undefined);
+    assert.notEqual(staleAsk.source, "msp+doc-core");
+
+    // 8) /api/stream SSE receives event: graph broadcast when a doc write occurs
+    const ac = new AbortController();
+    const ssePromise = (async () => {
+      const r = await fetch(`${base}/api/stream`, { signal: ac.signal });
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        if (buf.includes("event: graph") && buf.includes("doc.org_created")) {
+          ac.abort();
+          return buf;
+        }
+      }
+      return buf;
+    })();
+    await new Promise((r) => setTimeout(r, 150));
+    await fetch(`${base}/api/doc/orgs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Synthetic SSE Broadcast Co", identityModel: "cloud" })
+    });
+    const ssePayload = await Promise.race([
+      ssePromise.catch(() => ""),
+      new Promise((r) => setTimeout(() => { ac.abort(); r(""); }, 3000))
+    ]);
+    assert.ok(ssePayload.includes("event: graph") && ssePayload.includes("doc.org_created"), "expected /api/stream to broadcast event: graph on doc write");
   } finally {
     child.kill();
     fs.rmSync(tmp, { recursive: true, force: true });

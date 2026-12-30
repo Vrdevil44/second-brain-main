@@ -37,7 +37,17 @@ import { listTotpEntries, registerTotpEntry, generateTotpCode, deleteTotpEntry }
 import { getOutwardStatus, runOutwardCheck } from "./outward-window.mjs";
 
 const mspWriteLimiter = createWriteRateLimiter();
-const mspEventBus = new MspEventBus({ maxBuffer: 200 });
+const mspEventBus = new MspEventBus({
+  maxBuffer: 200,
+  onEmit: (evt) => {
+    // Bridge every doc.* / msp.* / graph.* write to /api/stream SSE clients so the live portal updates in place.
+    if (typeof clients === "undefined" || !clients || clients.size === 0) return;
+    const frame = `event: graph\ndata: ${JSON.stringify(evt)}\n\n`;
+    for (const c of [...clients]) {
+      try { c.write(frame); } catch { clients.delete(c); }
+    }
+  }
+});
 
 const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
 const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
@@ -1554,6 +1564,7 @@ const server = http.createServer((req, res) => {
             windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
             asOf: sp.has("asOf") ? sp.get("asOf") : undefined
           });
+          if (out.ok) mspEventBus.emit("msp.create", { entityId: out.clientId, action: "create", summary: out.summary });
           res.writeHead(out.status || 201, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
           res.end(JSON.stringify(out));
         });
@@ -1692,20 +1703,27 @@ const server = http.createServer((req, res) => {
         return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
       }
       const sp = new URL(req.url, "http://x").searchParams;
+      const qStr = sp.has("q") ? sp.get("q") : "";
       const out = askSyntheticRecords({
         graph: JSON.parse(buf.toString("utf8")),
         stateFile: SYNTHETIC_STATE_FILE,
-        q: sp.has("q") ? sp.get("q") : "",
+        q: qStr,
         limit: sp.has("limit") ? sp.get("limit") : undefined,
         windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
         asOf: sp.has("asOf") ? sp.get("asOf") : undefined
       });
-      if (out.ok) {
-        const docOut = askDocCore({ storeFile: DOC_STORE_FILE, q: sp.get("q") || "", limit: 5 });
-        if (docOut.ok) {
+      const mspMatched = Boolean(
+        (Array.isArray(out.matchedRecords) && out.matchedRecords.length > 0)
+        || Number(out.matchedCount) > 0
+        || (Array.isArray(out.matches) && out.matches.length > 0)
+      );
+      const isMspStatusQuery = /\b(stale|fresh|missing|overdue|outdated|which\s+clients?|how\s+many\s+clients?|open\s+questions?|needs?\s+attention)\b/i.test(qStr);
+      if (out.ok && !isMspStatusQuery) {
+        const docOut = askDocCore({ storeFile: DOC_STORE_FILE, q: qStr, limit: 5 });
+        if (docOut.ok && docOut.totalMatches > 0) {
           out.docMatches = docOut.matches;
           out.docMatchCount = docOut.totalMatches;
-          if ((!out.matches || out.matches.length === 0) && docOut.totalMatches > 0) {
+          if (!mspMatched) {
             out.answer = docOut.answer;
             out.source = "msp+doc-core";
           }
@@ -2227,13 +2245,21 @@ const server = http.createServer((req, res) => {
     }
     if (parts[0] === "orgs" && parts.length === 1) {
       if (req.method === "GET") return sendJson(listOrganizations({ storeFile: DOC_STORE_FILE }));
-      if (req.method === "POST") return withWriteGuard((body) => createOrganization({ storeFile: DOC_STORE_FILE, body }));
+      if (req.method === "POST") return withWriteGuard((body) => {
+        const out = createOrganization({ storeFile: DOC_STORE_FILE, body });
+        if (out.ok) mspEventBus.emit("doc.org_created", { source: "msp-doc-core", entityId: out.orgId, action: "create_org" });
+        return out;
+      });
       return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
     }
     if (parts[0] === "orgs" && parts.length === 2) {
       const orgId = parts[1];
       if (req.method === "GET") return sendJson(getOrganization({ storeFile: DOC_STORE_FILE, orgId }));
-      if (req.method === "PATCH") return withWriteGuard((body) => patchOrganization({ storeFile: DOC_STORE_FILE, orgId, body }));
+      if (req.method === "PATCH") return withWriteGuard((body) => {
+        const out = patchOrganization({ storeFile: DOC_STORE_FILE, orgId, body });
+        if (out.ok) mspEventBus.emit("doc.org_updated", { source: "msp-doc-core", entityId: orgId, action: "patch_org" });
+        return out;
+      });
       return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
     }
     if (parts[0] === "orgs" && parts.length === 3) {
@@ -2281,7 +2307,11 @@ const server = http.createServer((req, res) => {
     if (parts[0] === "documents" && parts.length === 2) {
       const docId = parts[1];
       if (req.method === "GET") return sendJson(getDocument({ storeFile: DOC_STORE_FILE, docId }));
-      if (req.method === "PATCH") return withWriteGuard((body) => patchDocument({ storeFile: DOC_STORE_FILE, docId, body }));
+      if (req.method === "PATCH") return withWriteGuard((body) => {
+        const out = patchDocument({ storeFile: DOC_STORE_FILE, docId, body });
+        if (out.ok) mspEventBus.emit("doc.document_updated", { source: "msp-doc-core", entityId: docId, action: "patch_document" });
+        return out;
+      });
       return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
     }
     if (parts[0] === "documents" && parts.length === 3 && parts[2] === "revisions") {
@@ -2290,11 +2320,19 @@ const server = http.createServer((req, res) => {
     }
     if (parts[0] === "passwords" && parts.length === 2) {
       if (req.method !== "PATCH") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
-      return withWriteGuard((body) => patchPasswordPointer({ storeFile: DOC_STORE_FILE, pwId: parts[1], body }));
+      return withWriteGuard((body) => {
+        const out = patchPasswordPointer({ storeFile: DOC_STORE_FILE, pwId: parts[1], body });
+        if (out.ok) mspEventBus.emit("doc.password_updated", { source: "msp-doc-core", entityId: parts[1], action: "patch_password_pointer" });
+        return out;
+      });
     }
     if (parts[0] === "configurations" && parts.length === 2) {
       if (req.method !== "PATCH") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
-      return withWriteGuard((body) => patchConfiguration({ storeFile: DOC_STORE_FILE, cfgId: parts[1], body }));
+      return withWriteGuard((body) => {
+        const out = patchConfiguration({ storeFile: DOC_STORE_FILE, cfgId: parts[1], body });
+        if (out.ok) mspEventBus.emit("doc.configuration_updated", { source: "msp-doc-core", entityId: parts[1], action: "patch_configuration" });
+        return out;
+      });
     }
     return sendJson({ ok: false, status: 404, error: "unknown_doc_route" });
   } else if (path === "/api/msp/dump") {
@@ -2384,6 +2422,7 @@ const server = http.createServer((req, res) => {
         windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
         asOf: sp.has("asOf") ? sp.get("asOf") : undefined
       });
+      if (out.ok) mspEventBus.emit("msp.sync", { action: "sync", summary: out.summary });
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
       res.end(JSON.stringify(out));
     });
