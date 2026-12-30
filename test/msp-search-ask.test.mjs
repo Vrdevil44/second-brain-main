@@ -5315,9 +5315,11 @@ test('47) ask combined-state count ranking, pool share and ordinal answer direct
   // Stale-or-missing is all 10 clients; Yuki leads tech leads at 4.
   assert.match(ask('Which tech lead has the most stale or missing-info clients?').answer,
     /Most stale or missing info clients by tech lead: Yuki Tanabe \(4 of 4\)\./);
-  // Ordinal count rank, ties at the picked value named together.
+  // Ordinal count rank: second DISTINCT level (Kevin 1), ties
+  // at the picked level named together; the tied top level
+  // (Harpreet/Lucia 3 each) is never called second.
   assert.match(ask('second manager by stale and missing-info clients?').answer,
-    /Second manager by stale and missing info clients: Harpreet Gill and Lucia Fernandez \(3 each, rank 2 of 4 managers\)\./);
+    /Second distinct level by stale and missing info clients per manager: Kevin Nakamura \(1 each; top level 3 held by Harpreet Gill and Lucia Fernandez\)\./);
 
   // Pool share: each group's slice of the state pool. The fresh
   // pool is empty, so the share is undefined, never a fake 0%.
@@ -6107,4 +6109,47 @@ test('62) ask window-scoped group share ordinal distinct level', (t) => {
   assert.doesNotMatch(
     ask('what share of clients not verified in 30 days by account manager?').answer,
     /distinct share level/);
+});
+
+test('63) ask named-person pool share, two-person share difference, state-group ordinal distinct level', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline (QA-derived): stale pool 10, Harpreet 4 stale
+  // (40%), Kevin 1 (10%), Lucia 3 of 7 missing-info (42.9%).
+  // Before, named share answered only the client list and the
+  // difference form only the second person's card.
+  for (const q of ['what is the difference in share of stale clients between Harpreet Gill and Kevin Nakamura?',
+    'Harpreet Gill aur Kevin Nakamura ke stale clients ke share mein kitna farak hai?',
+    'what is the difference in stale client count between Harpreet Gill and Kevin Nakamura?']) {
+    assert.match(ask(q).answer,
+      /Difference in share of stale clients between Harpreet Gill and Kevin Nakamura: Harpreet Gill holds 3 more stale clients, a 30\.0 percentage point share difference \(Harpreet Gill 4 of 10 = 40% vs Kevin Nakamura 1 of 10 = 10%\)\./);
+  }
+  for (const q of ['what share of stale clients does Harpreet Gill manage?',
+    'stale clients mein Harpreet Gill ka share kitna hai?']) {
+    assert.match(ask(q).answer,
+      /That is 40% of all stale clients \(4 of 10\)\./);
+  }
+  assert.match(ask('what share of clients with missing information does Lucia Fernandez manage?').answer,
+    /That is 42\.9% of all missing info clients \(3 of 7\)\./);
+  // State-group ordinal: distinct levels, like window share.
+  // Stale per manager levels 4 (Harpreet/Lucia), 1 (Kevin/Tom);
+  // missing-info per city levels 2 (Metro/Fraser), 1 (rest).
+  assert.match(ask('who is the second manager by stale clients?').answer,
+    /Second distinct level by stale clients per manager: Kevin Nakamura and Tom Becker \(1 each; top level 4 held by Harpreet Gill and Lucia Fernandez\)\./);
+  assert.match(ask('who is the second city by missing-info clients?').answer,
+    /Second distinct level by missing info clients per city: Calgary, AB and Portland, OR and Seattle, WA \(1 each; top level 2 held by Metro Vancouver, BC and Fraser Valley, BC\)\./);
+  assert.match(ask('second manager by share of stale clients?').answer,
+    /Second distinct level by stale clients per manager: Kevin Nakamura and Tom Becker \(1 each, 10\.0% of stale clients;/);
+  // Beyond distinct levels: honest none.
+  assert.match(ask('who is the third manager by stale clients?').answer,
+    /Third distinct level by stale clients per manager: none, there are only 2 distinct levels \(4, 1\)\./);
+  // Guards: most-clients ranking and plain person list unchanged.
+  assert.match(ask('which manager has the most stale clients?').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.doesNotMatch(ask('which clients does Harpreet Gill manage?').answer,
+    /of all stale clients/);
 });

@@ -2236,23 +2236,34 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${poolShareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}${poolShareNote}.`
           : `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: no ${stateLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${stateGroupAsk.noun}${emptyPoolNote}.`
         : null;
-      // Ordinal form: that rank in the group counts, ties at the
-      // picked value named together, like the footprint ordinal.
+      // Ordinal form: that DISTINCT count level, ties at the
+      // picked level named together, like the window-share
+      // ordinal. Before, the ordinal picked a list position, so
+      // "second manager by stale clients" named the tied top
+      // level (Harpreet/Lucia, 4 each) as second.
       const COUNT_ORDINALS = { second: 2, "2nd": 2, third: 3,
         "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
       const ordinalWord = meaningful.find((t) => COUNT_ORDINALS[t]);
       const ordinal = ordinalWord ? COUNT_ORDINALS[ordinalWord] : null;
-      const ranked = wantsFewest ? [...rows].reverse() : rows;
-      const ordinalPick = ordinal && ordinal <= ranked.length
-        ? ranked[ordinal - 1] : null;
-      const ordinalLeaders = ordinalPick
-        ? ranked.filter((r) => r.count === ordinalPick.count) : [];
-      const ordinalHeadline = ordinalPick
+      const levels = [...new Set(rows.map((r) => r.count))]
+        .sort((a, b) => wantsFewest ? a - b : b - a);
+      const ordinalHeadline = ordinal
         ? (() => {
             const word = ordinalWord.replace(/^\d/, (d) =>
               ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
-            const names = ordinalLeaders.map((r) => r.name).join(" and ");
-            return `${word[0].toUpperCase()}${word.slice(1)} ${stateGroupAsk.noun} by ${stateLabel} clients: ${names} (${ordinalPick.count} each, rank ${ordinal} of ${rows.length} ${stateGroupAsk.plural}).`;
+            const cap = `${word[0].toUpperCase()}${word.slice(1)}`;
+            if (ordinal > levels.length) {
+              return `${cap} distinct level by ${stateLabel} clients per ${stateGroupAsk.noun}: none, there ${levels.length === 1 ? "is only 1 distinct level" : `are only ${levels.length} distinct levels`} (${levels.join(", ")}).`;
+            }
+            const level = levels[ordinal - 1];
+            const names = rows.filter((r) => r.count === level)
+              .map((r) => r.name).join(" and ");
+            const topNames = rows.filter((r) => r.count === levels[0])
+              .map((r) => r.name).join(" and ");
+            const sharePart = wantsPoolShare && poolTotal > 0
+              ? `, ${poolShareOf({ count: level })} of ${stateLabel} clients`
+              : "";
+            return `${cap} distinct level by ${stateLabel} clients per ${stateGroupAsk.noun}: ${names} (${level} each${sharePart}; ${wantsFewest ? "lowest" : "top"} level ${levels[0]} held by ${topNames}).`;
           })()
         : null;
       const headline = ordinalHeadline || poolShareHeadline || (byShare
@@ -5648,6 +5659,51 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             rest, applied.shown) + applied.text
         };
       }
+      // Share/count difference between two named people in one
+      // state ("difference in share of stale clients between
+      // Harpreet Gill and Kevin Nakamura?", Hinglish "...ke
+      // stale clients ke share mein kitna farak hai?") wants
+      // both pool shares and the gap; before, only the second
+      // person's card answered.
+      if (twoState && !has("users", "user", "devices", "device",
+          "both", "common", "shared", "same")
+        && (has("difference", "gap")
+          || (has("share") && has("between")))) {
+        const managedCounts = namedPeople.map((x) =>
+          clientsOf("MANAGED_BY", x.person.id).length);
+        const type = wantsTechLead && !wantsManaged
+          ? "TECH_LEAD"
+          : managedCounts.some((n) => n > 0) ? "MANAGED_BY" : "TECH_LEAD";
+        const verb = type === "TECH_LEAD" ? "tech-leads for" : "manages";
+        const byId = new Map(evaluatedRecords.map((r) =>
+          [r.clientId, r]));
+        const poolTotal = evaluatedRecords.filter((r) =>
+          clientInStateGroup(twoState, r)).length;
+        const sides = namedPeople.map((x) => {
+          const all = clientsOf(type, x.person.id);
+          const inState = all.filter((c) =>
+            clientInStateGroup(twoState, byId.get(c.id)));
+          return { label: String(x.person.label || x.person.id),
+            all, inState };
+        });
+        const shareOf = (n) => poolTotal > 0
+          ? sharePercent(n, poolTotal) : "undefined";
+        const diff = sides[0].inState.length - sides[1].inState.length;
+        const pp = poolTotal > 0
+          ? (Math.round(Math.abs(diff) / poolTotal * 1000) / 10)
+              .toFixed(1)
+          : null;
+        const gap = diff === 0
+          ? `no difference, both hold ${sides[0].inState.length} ${twoStateLabel} clients (${shareOf(sides[0].inState.length)} each of ${poolTotal} ${twoStateLabel} clients)`
+          : `${diff > 0 ? sides[0].label : sides[1].label} holds ${Math.abs(diff)} more ${twoStateLabel} client${Math.abs(diff) === 1 ? "" : "s"}${pp !== null ? `, a ${pp} percentage point share difference` : ""} (${sides[0].label} ${sides[0].inState.length} of ${poolTotal} = ${shareOf(sides[0].inState.length)} vs ${sides[1].label} ${sides[1].inState.length} of ${poolTotal} = ${shareOf(sides[1].inState.length)})`;
+        return {
+          ...base,
+          state: twoState,
+          clientIds: sides.flatMap((s) => s.inState)
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          text: `Difference in share of ${twoStateLabel} clients between ${sides[0].label} and ${sides[1].label}: ${gap}. ${sides.map((s) => `${s.label} ${verb} ${s.all.length} client${s.all.length === 1 ? "" : "s"}, ${s.inState.length} ${twoStateLabel}${s.inState.length ? `: ${s.inState.map((c) => c.label).join("; ")}` : ""}`).join(". ")}.`
+        };
+      }
       const wantsDifference = tokens.includes("than")
         && has("more", "fewer", "less");
       if (wantsDifference && (wantsManaged || wantsTechLead)) {
@@ -6219,8 +6275,23 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const sharePart = wantsPercentageAsk(tokens) && !wantsFootprintShare
       ? ` (${sharePercent(filtered.length, clients.length)} of ${clients.length})`
       : "";
-    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}`;
-    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}`;
+    // Named-person pool share ("what share of stale clients
+    // does Harpreet Gill manage?", Hinglish "stale clients
+    // mein Harpreet Gill ka share kitna hai?") wants this
+    // person's slice of the whole state pool; before, only
+    // their client list answered and no share appeared.
+    const poolShareSuffix = has("share") && !footprintMetrics.length
+        && !wantsPersonOpenQuestions
+      ? (() => {
+          const poolTotal = evaluatedRecords.filter((r) =>
+            clientInStateGroup(state, r)).length;
+          return poolTotal > 0
+            ? ` That is ${sharePercent(filtered.length, poolTotal)} of all ${stateLabel} clients (${filtered.length} of ${poolTotal}).`
+            : ` That share is undefined: no ${stateLabel} clients (0 of ${evaluatedRecords.length}).`;
+        })()
+      : "";
+    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}`;
+    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}`;
   };
   const parts = [];
   if (unknownIds.length) {
