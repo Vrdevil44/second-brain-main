@@ -77,3 +77,20 @@ test('Relations legend hides zero-count types, same D11 rule as Domains', () => 
   const u = readFileSync('portal/universe.js', 'utf8');
   assert.match(u, /const tRows = TYPES\s*\n\s*\.filter\(\(t\) => \(tCount\.get\(t\) \|\| 0\) > 0\)/);
 });
+
+test('original portal first impression: Domains/Relations open, graph frames early', () => {
+  const u = readFileSync('portal/universe.js', 'utf8');
+  // Only secondary sections start collapsed; Domains/Relations are open
+  // like the old portal photo, so the left rail reads at a glance.
+  assert.match(u, /function collapsibleSection\(title, rows, startCollapsed = false\)/);
+  assert.match(u, /if \(startCollapsed\) \{\s*\n\s*body\.classList\.add\('collapsed'\)/);
+  assert.ok(u.includes("collapsibleSection('Domains', dRows)"), 'Domains open by default');
+  assert.ok(u.includes("collapsibleSection('Relations', tRows)"), 'Relations open by default');
+  assert.match(u, /collapsibleSection\('Movement', \[[\s\S]*?\], true\)/);
+  // Early fit frames the graph shortly after load instead of waiting for
+  // the 15s engine-stop settle, and never after the user grabs the scene.
+  assert.match(u, /S\.earlyFitTimer = setTimeout\(\(\) => \{/);
+  assert.match(u, /if \(!S \|\| !S\.graph \|\| !S\.fitOnStop \|\| S\.userMovedCamera\) return;/);
+  assert.match(u, /S\.userMovedCamera = true; stopRotation\(\)/);
+  assert.match(u, /if \(s\.earlyFitTimer\) clearTimeout\(s\.earlyFitTimer\)/);
+});

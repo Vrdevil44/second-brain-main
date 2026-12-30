@@ -1338,7 +1338,7 @@ function matchScore(text, query) {
     // Collapsible legend sections (his call 2026-10-16): tap the header to
     // expand/collapse. Same visual language — header becomes a button, rows
     // hide with the section. No redesign.
-    function collapsibleSection(title, rows) {
+    function collapsibleSection(title, rows, startCollapsed = false) {
       const sec = h('div', 'u-legend-sec');
       const head = h('button', 'u-legend-title');
       head.type = 'button';
@@ -1352,9 +1352,15 @@ function matchScore(text, query) {
         head.querySelector('.u-legend-caret').textContent = collapsed ? '▸' : '▾';
       });
       sec.append(head, body);
-      body.classList.add('collapsed');
-      head.setAttribute('aria-expanded', 'false');
-      head.querySelector('.u-legend-caret').textContent = '▸';
+      // Domains/Relations open by default, like the original portal: the
+      // owner reads the brain's shape from the left rail at a glance
+      // (2026-12-29 screenshot check vs the old portal photo). Only
+      // secondary sections (Movement) start collapsed.
+      if (startCollapsed) {
+        body.classList.add('collapsed');
+        head.setAttribute('aria-expanded', 'false');
+        head.querySelector('.u-legend-caret').textContent = '▸';
+      }
       return sec;
     }
 
@@ -1391,7 +1397,7 @@ function matchScore(text, query) {
     box.append(collapsibleSection('Movement', [
       sparkRow('#9fd3ff', 'Event spark · something just changed'),
       sparkRow('#8d99b3', 'Wanderer · the brain thinking'),
-    ]));
+    ], true));
     return box;
   }
 
@@ -1985,9 +1991,9 @@ function matchScore(text, query) {
       S.ctl = ctl;
       // Idle resume: any manual interaction stops rotation; it eases back in after
       // IDLE_RESUME_MS of quiet (see armResume for the exceptions).
-      S.onInteractStart = () => { S.pointerHeld = true; stopRotation(); };
+      S.onInteractStart = () => { S.pointerHeld = true; S.userMovedCamera = true; stopRotation(); };
       S.onInteractEnd = () => { S.pointerHeld = false; armResume(); };
-      S.onInteract = () => { stopRotation(); armResume(); };
+      S.onInteract = () => { S.userMovedCamera = true; stopRotation(); armResume(); };
       if (typeof ctl.addEventListener === 'function') {
         ctl.addEventListener('start', S.onInteractStart);
         ctl.addEventListener('end', S.onInteractEnd);
@@ -2035,6 +2041,17 @@ function matchScore(text, query) {
 
     const fxNewEdges = formationSnapshot(graphData);
     applyData();
+    // Early framing (2026-12-29 screenshot check): the settle fit only runs
+    // onEngineStop, up to the 15s cooldown later, so the brain opened as a
+    // small knot in a black void. Frame it once shortly after load so it
+    // fills the view like the original portal, then let the settle fit
+    // re-frame when the layout stops. Never yank the camera after the
+    // user has grabbed the scene, and keep the touch rule (no auto-fit).
+    S.earlyFitTimer = setTimeout(() => {
+      if (!S || !S.graph || !S.fitOnStop || S.userMovedCamera) return;
+      const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+      if (!isTouch) S.graph.zoomToFit(800, 40);
+    }, 1400);
     // One view, always alive (his call 2026-10-13): the ambient systems start
     // with the scene. No mode to enter.
     startLiving();
@@ -2079,6 +2096,7 @@ function matchScore(text, query) {
     const s = S;
     S = null;
     if (s.clickTimer) clearTimeout(s.clickTimer);
+    if (s.earlyFitTimer) clearTimeout(s.earlyFitTimer);
     window.removeEventListener('resize', s.onResize);
     document.removeEventListener('keydown', s.onKey);
     document.removeEventListener('keyup', s.onKeyUp);
