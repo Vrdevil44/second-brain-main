@@ -1809,7 +1809,7 @@ const server = http.createServer((req, res) => {
     };
     if ((path === "/api/box/status" || path === "/api/box/health") && req.method === "GET") {
       showMaster("portal/graph.json").then(async (buf) => {
-        const localHealth = buf ? getSyntheticHealth({ graph: JSON.parse(buf.toString("utf8")), stateFile: SYNTHETIC_STATE_FILE, version: APP_VERSION, commit: APP_COMMIT, startedAtMs: SERVER_STARTED_AT }) : null;
+        const localHealth = buf ? getSyntheticHealth({ graph: JSON.parse(buf.toString("utf8")), stateFile: SYNTHETIC_STATE_FILE, version: APP_VERSION, commit: APP_COMMIT }) : null;
         const out = await probeBoxHealth({ localHealth });
         sendJson(out);
       });
