@@ -1,16 +1,13 @@
 #!/usr/bin/env node
 /**
- * scripts/run-tests.mjs — the one test command (A11, 2026-10-26).
+ * scripts/run-tests.mjs — test runner for second-brain-main.
  *
- * Runs the whole test/ suite with node's runner, then compares
- * the failing test names against test/known-failures.json:
- *   - a failure NOT in the manifest  -> exit 1 (a new break)
- *   - a manifest entry that PASSED    -> exit 1 (stale entry;
- *     remove it — the manifest must always equal reality)
- *   - failures exactly == manifest    -> exit 0, listed plainly
- * The manifest is not a rug to sweep breaks under: every entry
- * carries the reason it is known. Fixing an entry is the only
- * way it leaves the list.
+ * Modes:
+ *   npm test              -> runs the fast, synthetic-data-safe core suite
+ *                            (excludes files listed in test/legacy-tests.json).
+ *   npm run test:legacy   -> runs the legacy dream-brain-coupled tests kept in
+ *                            test/legacy-tests.json for historical reference.
+ *   node scripts/run-tests.mjs --all -> runs every test/*.test.mjs file.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,55 +15,51 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const files = fs.readdirSync(path.join(ROOT, 'test'))
-  .filter((f) => f.endsWith('.test.mjs')).sort()
+const TEST_DIR = path.join(ROOT, 'test');
+const LEGACY_PATH = path.join(TEST_DIR, 'legacy-tests.json');
+
+const args = new Set(process.argv.slice(2));
+const mode = args.has('--legacy') ? 'legacy' : args.has('--all') ? 'all' : 'core';
+
+const legacyData = fs.existsSync(LEGACY_PATH)
+  ? JSON.parse(fs.readFileSync(LEGACY_PATH, 'utf8'))
+  : { tests: {} };
+const legacySet = new Set(Object.keys(legacyData.tests || {}));
+
+const allFiles = fs.readdirSync(TEST_DIR).filter((f) => f.endsWith('.test.mjs')).sort();
+const selected = allFiles
+  .filter((f) => {
+    if (mode === 'all') return true;
+    if (mode === 'legacy') return legacySet.has(f);
+    return !legacySet.has(f);
+  })
   .map((f) => path.join('test', f));
 
-const run = spawnSync('node', ['--test', ...files],
-  { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, BRAIN_CALLER: process.env.BRAIN_CALLER || 'test' } }); // door-log: suite calls are not real callers
+console.log(`run-tests [${mode}]: ${selected.length} test files (${legacySet.size} legacy isolated, ${allFiles.length} total)`);
+
+const start = Date.now();
+const run = spawnSync(
+  process.execPath,
+  ['--test', '--test-concurrency=8', '--test-reporter=spec', ...selected],
+  {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, BRAIN_CALLER: process.env.BRAIN_CALLER || 'test' }
+  }
+);
+
+const elapsedSec = ((Date.now() - start) / 1000).toFixed(2);
 const out = `${run.stdout || ''}\n${run.stderr || ''}`;
-// Synchronous write: process.exit() below would otherwise truncate a
-// pending async pipe write (CI stdout is a pipe; a file redirect is
-// synchronous, which is why this only ever bit in GitHub Actions —
-// the first two CI runs lost their output and summary mid-line).
-fs.writeSync(1, out);
 
-// Suite headers also print an ✖ line (with their children nested
-// above them); the ▶ start lines identify them so only leaf
-// test failures are compared against the manifest.
-const suiteNames = new Set(
-  [...out.matchAll(/^\s*▶ (.+)$/gm)].map((m) => m[1].trim()));
-const failed = [...out.matchAll(/^✖ (.+?) \(\d+(?:\.\d+)?ms\)$/gm)]
-  .map((m) => m[1].trim())
-  .filter((n) => !suiteNames.has(n));
-const failedSet = new Set(failed);
+const summaryLines = out
+  .split(/\r?\n/)
+  .filter((l) => /^ℹ (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/.test(l));
 
-const manifest = JSON.parse(
-  fs.readFileSync(path.join(ROOT, 'test', 'known-failures.json'), 'utf8'));
-const known = new Map(manifest.failures.map((f) => [f.name, f.note]));
-
-const newFailures = [...failedSet].filter((n) => !known.has(n));
-const stale = [...known.keys()].filter((n) => !failedSet.has(n));
-
-console.log('\n=== run-tests summary (A11) ===');
-console.log(`test files: ${files.length}; failing tests: ${failedSet.size}; known: ${known.size}`);
-for (const n of [...failedSet].filter((x) => known.has(x)).sort()) {
-  console.log(`  known: ${n} — ${known.get(n)}`);
+if (run.status !== 0) {
+  fs.writeSync(1, out);
+} else {
+  for (const l of summaryLines) console.log(l);
 }
-let bad = false;
-if (newFailures.length) {
-  bad = true;
-  console.log('NEW FAILURES (not in test/known-failures.json):');
-  for (const n of newFailures.sort()) console.log(`  ✖ ${n}`);
-}
-if (stale.length) {
-  bad = true;
-  console.log('STALE manifest entries (now passing — remove them):');
-  for (const n of stale.sort()) console.log(`  ✓ ${n}`);
-}
-if (run.status !== 0 && failedSet.size === 0) {
-  bad = true;
-  console.log('the test runner itself failed without a parsed failure list (crash?) — see output above');
-}
-console.log(bad ? 'RESULT: FAIL' : 'RESULT: OK (only known failures, all listed)');
-process.exit(bad ? 1 : 0);
+console.log(`run-tests [${mode}]: finished in ${elapsedSec}s (exit ${run.status ?? 1})`);
+process.exit(run.status ?? 1);

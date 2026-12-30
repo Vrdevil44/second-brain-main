@@ -200,7 +200,7 @@ describe('brain ledger CLI', () => {
 
 describe('read-only attestation', () => {
   test('module source has no write/import primitives, network, or key strings', () => {
-    const src = readFileSync(join(REPO, 'scripts', 'ingestion-ledger.mjs'), 'utf8');
+    const src = readFileSync(join(REPO, 'scripts', 'ingestion-ledger.mjs'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(src.startsWith('// ingestion-ledger.mjs — P6-T2 (6A). LOCAL-ONLY: intake/sync/tick operational data shown here, never sent to portal/ or any model/API sink.\n'));
     for (const bad of ['writeFile', 'appendFile', 'writeFileSync', 'appendFileSync', 'mkdir', 'rename', 'copyFile', 'createWriteStream', 'fetch(', 'node:http', 'node:https', 'API_KEY', 'ANTHROPIC', 'GEMINI']) assert.ok(!src.includes(bad), `forbidden token: ${bad}`);
   });

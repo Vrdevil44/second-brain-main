@@ -139,6 +139,10 @@ describe('tiers', () => {
 
 describe('real knowledge/ smoke', () => {
   test('indexes the real brain and answers a query', (t) => {
+    if (!existsSync(join(REPO, 'knowledge'))) {
+      t.skip('no private knowledge/ directory in synthetic repo');
+      return;
+    }
     const root = mkdtempSync(join(tmpdir(), 'search-real-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     for (const d of ['knowledge', 'core', 'inbox']) if (existsSync(join(REPO, d))) cpSync(join(REPO, d), join(root, d), { recursive: true });
