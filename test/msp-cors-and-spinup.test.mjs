@@ -101,13 +101,13 @@ async function assertPortFree(port) {
   });
 }
 
-test('one-command spin-up (scripts/dev-all.mjs --check --reset) serves new Orb + Backend + Legacy Portal, checks 404 privacy guard, and frees all ports', async (t) => {
+test('one-command spin-up (scripts/dev-all.mjs --check --reset) serves Portal (main) + Backend + Orb (secondary), checks 404 privacy guard on all ports, and frees all ports', async (t) => {
   const tmp = mkdtempSync(path.join(tmpdir(), 'msp-devall-'));
   t.after(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
 
   const backendPort = await getFreePort();
+  const portalPort = await getFreePort();
   const orbPort = await getFreePort();
-  const legacyPortalPort = await getFreePort();
 
   const res = spawnSync(
     process.execPath,
@@ -119,8 +119,8 @@ test('one-command spin-up (scripts/dev-all.mjs --check --reset) serves new Orb +
       env: {
         ...process.env,
         BACKEND_PORT: String(backendPort),
+        PORTAL_PORT: String(portalPort),
         ORB_PORT: String(orbPort),
-        LEGACY_PORTAL_PORT: String(legacyPortalPort),
         BRAIN_SYNTHETIC_STATE_FILE: path.join(tmp, 'state.json'),
         BRAIN_SYNTHETIC_CHANGELOG_FILE: path.join(tmp, 'changelog.jsonl')
       }
@@ -129,15 +129,15 @@ test('one-command spin-up (scripts/dev-all.mjs --check --reset) serves new Orb +
 
   assert.equal(res.status, 0, `dev-all --check failed: ${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /Second Brain local demo READY:/);
-  assert.match(res.stdout, /Orb \(new\):.*HTTP 200, Living Brain/);
+  assert.match(res.stdout, /Portal \(main\):.*HTTP 200, Second Brain/);
   assert.match(res.stdout, /Backend API:.*HTTP 200/);
-  assert.match(res.stdout, /Portal \(legacy\):.*HTTP 200/);
-  assert.match(res.stdout, /\/api\/knowledge-base\.json -> HTTP 404/);
+  assert.match(res.stdout, /Orb \(secondary\):.*HTTP 200, Living Brain/);
+  assert.match(res.stdout, /knowledge-base\.json -> HTTP 404/);
 
   // Verify clean shutdown freed all three ports
   await assertPortFree(backendPort);
+  await assertPortFree(portalPort);
   await assertPortFree(orbPort);
-  await assertPortFree(legacyPortalPort);
 });
 
 test('dev-all.mjs fails fast with clear build instruction when ui/orb/dist is missing', (t) => {
@@ -159,6 +159,6 @@ test('dev-all.mjs fails fast with clear build instruction when ui/orb/dist is mi
   );
 
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /Living Brain orb build missing/i);
+  assert.match(res.stderr, /orb build missing/i);
   assert.match(res.stderr, /cd ui\/orb && npm install && npm run build/);
 });

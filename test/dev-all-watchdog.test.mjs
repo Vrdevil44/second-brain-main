@@ -51,8 +51,8 @@ test("dev-all fails cleanly with clear message when a port is already in use", a
   const blocker = net.createServer();
   await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
   const busyPort = blocker.address().port;
+  const portalPort = await getFreePort();
   const orbPort = await getFreePort();
-  const legacyPort = await getFreePort();
   const logFile = path.join(tmp, "dev-all.log");
 
   try {
@@ -62,8 +62,8 @@ test("dev-all fails cleanly with clear message when a port is already in use", a
         env: {
           ...process.env,
           BACKEND_PORT: String(busyPort),
+          PORTAL_PORT: String(portalPort),
           ORB_PORT: String(orbPort),
-          LEGACY_PORTAL_PORT: String(legacyPort),
           DEV_ALL_LOG_FILE: logFile
         },
         stdio: ["ignore", "pipe", "pipe"]
@@ -84,8 +84,8 @@ test("dev-all fails cleanly with clear message when a port is already in use", a
 test("dev-all watchdog automatically restarts crashed backend, logs recovery, reconciles graph/summary, and blocks knowledge-base.json", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dev-all-watchdog-"));
   const backendPort = await getFreePort();
+  const portalPort = await getFreePort();
   const orbPort = await getFreePort();
-  const legacyPort = await getFreePort();
   const logFile = path.join(tmp, "dev-all.log");
   const pidFile = path.join(tmp, "dev-all-pids.json");
   const stateFile = path.join(tmp, "state.json");
@@ -96,8 +96,8 @@ test("dev-all watchdog automatically restarts crashed backend, logs recovery, re
     env: {
       ...process.env,
       BACKEND_PORT: String(backendPort),
+      PORTAL_PORT: String(portalPort),
       ORB_PORT: String(orbPort),
-      LEGACY_PORTAL_PORT: String(legacyPort),
       DEV_ALL_LOG_FILE: logFile,
       DEV_ALL_PID_FILE: pidFile,
       BRAIN_SYNTHETIC_STATE_FILE: stateFile,
@@ -109,7 +109,7 @@ test("dev-all watchdog automatically restarts crashed backend, logs recovery, re
   try {
     const initialPids = await waitForFileJson(
       pidFile,
-      (d) => d?.services?.backend && d?.services?.orb && d?.services?.legacy
+      (d) => d?.services?.backend && d?.services?.portal && d?.services?.orb
     );
     const oldBackendPid = initialPids.services.backend;
     await waitForOk(`http://127.0.0.1:${backendPort}/api/msp/health`);
@@ -130,14 +130,18 @@ test("dev-all watchdog automatically restarts crashed backend, logs recovery, re
     assert.equal(health.ok, true);
     assert.equal(health.source, "synthetic-msp-copy");
 
-    const [gRes, sRes, kbRes] = await Promise.all([
+    const [gRes, sRes, kbRes, kbPortalRes, kbOrbRes] = await Promise.all([
       fetch(`http://127.0.0.1:${backendPort}/api/msp/graph`),
       fetch(`http://127.0.0.1:${backendPort}/api/msp/summary`),
-      fetch(`http://127.0.0.1:${backendPort}/api/knowledge-base.json`)
+      fetch(`http://127.0.0.1:${backendPort}/api/knowledge-base.json`),
+      fetch(`http://127.0.0.1:${portalPort}/knowledge-base.json`),
+      fetch(`http://127.0.0.1:${orbPort}/knowledge-base.json`)
     ]);
     assert.equal(gRes.status, 200);
     assert.equal(sRes.status, 200);
     assert.equal(kbRes.status, 404);
+    assert.equal(kbPortalRes.status, 404);
+    assert.equal(kbOrbRes.status, 404);
     const g = await gRes.json();
     const s = await sRes.json();
     assert.equal(g.source, "synthetic-msp-copy");

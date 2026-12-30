@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // One-command local spin-up & watchdog supervisor for Second Brain synthetic MSP demo:
-//   - Living Brain Orb (new):  http://127.0.0.1:4173  (serves ui/orb/dist)
-//   - Backend API:             http://127.0.0.1:3000  (serves /api/msp/*, synthetic only)
-//   - Portal (legacy):         http://127.0.0.1:4174  (serves portal/)
+//   - Second Brain Portal (MAIN): http://127.0.0.1:4173  (serves portal/, synthetic graph.json)
+//   - Backend API:                http://127.0.0.1:3000  (serves /api/msp/*, synthetic only)
+//   - Orb (secondary / theme):    http://127.0.0.1:4174  (serves ui/orb/dist, reference only)
 //
 // Features:
 //   - Pre-flight port-in-use checks with clear error messages (never hangs or hijacks stale ports)
 //   - Drains child stdout/stderr into gitignored .brain/dev-all.log (prevents pipe-buffer stall & silent deaths)
 //   - Restart-on-crash watchdog with backoff & post-recovery health verification
-//   - Startup health checks all three + /api/msp/health + graph/summary reconciliation + /api/knowledge-base.json 404
+//   - Startup health checks all three + graph.json on 4173 + /api/msp/health + graph/summary reconciliation
+//   - Privacy guard verified on EVERY port: knowledge-base.json -> HTTP 404 on 4173, 3000, and 4174
 //   - Graceful shutdown on SIGINT/SIGTERM freeing all ports cleanly
 //
 // Usage:
@@ -30,8 +31,11 @@ const RESET_ONLY = args.has('--reset-only');
 const CHECK_ONLY = args.has('--check');
 
 const BACKEND_PORT = Number(process.env.BACKEND_PORT || 3000);
-const ORB_PORT = Number(process.env.ORB_PORT || process.env.PORTAL_PORT || 4173);
-const LEGACY_PORTAL_PORT = Number(process.env.LEGACY_PORTAL_PORT || 4174);
+const PORTAL_PORT = Number(process.env.PORTAL_PORT || 4173);
+const ORB_PORT = Number(process.env.ORB_PORT || process.env.LEGACY_PORTAL_PORT || 4174);
+const PORTAL_DIR = process.env.PORTAL_DIR
+  ? path.resolve(ROOT, process.env.PORTAL_DIR)
+  : path.join(ROOT, 'portal');
 const ORB_DIST_DIR = process.env.ORB_DIST_DIR
   ? path.resolve(ROOT, process.env.ORB_DIST_DIR)
   : path.join(ROOT, 'ui', 'orb', 'dist');
@@ -89,22 +93,28 @@ if (DO_RESET) {
   if (RESET_ONLY) process.exit(0);
 }
 
+const portalIndex = path.join(PORTAL_DIR, 'index.html');
+if (!existsSync(portalIndex)) {
+  console.error(`Error: Second Brain portal missing at ${portalIndex}.`);
+  process.exit(1);
+}
+
 const orbIndex = path.join(ORB_DIST_DIR, 'index.html');
 if (!existsSync(orbIndex)) {
-  console.error(`Error: Living Brain orb build missing at ${orbIndex}.`);
+  console.error(`Error: Secondary orb build missing at ${orbIndex}.`);
   console.error('Build it first: cd ui/orb && npm install && npm run build');
   process.exit(1);
 }
 
+const portalOrigin = `http://127.0.0.1:${PORTAL_PORT}`;
 const orbOrigin = `http://127.0.0.1:${ORB_PORT}`;
-const legacyOrigin = `http://127.0.0.1:${LEGACY_PORTAL_PORT}`;
 const backendUrl = `http://127.0.0.1:${BACKEND_PORT}`;
 
 // Pre-flight port-in-use check so startup never silently attaches to stale servers
 const portSpecs = [
   { name: 'backend', port: BACKEND_PORT, envHint: 'BACKEND_PORT' },
-  { name: 'orb', port: ORB_PORT, envHint: 'ORB_PORT' },
-  { name: 'legacy', port: LEGACY_PORTAL_PORT, envHint: 'LEGACY_PORTAL_PORT' }
+  { name: 'portal', port: PORTAL_PORT, envHint: 'PORTAL_PORT' },
+  { name: 'orb', port: ORB_PORT, envHint: 'ORB_PORT' }
 ];
 for (const spec of portSpecs) {
   const probe = await checkPortFree(spec.port);
@@ -124,11 +134,22 @@ const services = {
     env: {
       ...process.env,
       PORT: String(BACKEND_PORT),
-      PORTAL_ORIGINS: `${orbOrigin},http://localhost:${ORB_PORT},${legacyOrigin},http://localhost:${LEGACY_PORTAL_PORT}`,
+      PORTAL_ORIGINS: `${portalOrigin},http://localhost:${PORTAL_PORT},${orbOrigin},http://localhost:${ORB_PORT}`,
       BRAIN_SYNTHETIC_STATE_FILE: STATE_FILE,
       BRAIN_SYNTHETIC_CHANGELOG_FILE: CHANGELOG_FILE
     },
     healthUrl: `${backendUrl}/api/msp/health`,
+    child: null,
+    restarts: 0,
+    startedAt: 0,
+    restartTimer: null
+  },
+  portal: {
+    name: 'portal',
+    cmd: process.execPath,
+    cmdArgs: [path.join(ROOT, 'scripts', 'serve-portal.mjs'), '--port', String(PORTAL_PORT), '--dir', PORTAL_DIR],
+    env: { ...process.env, PORT: String(PORTAL_PORT) },
+    healthUrl: `${portalOrigin}/`,
     child: null,
     restarts: 0,
     startedAt: 0,
@@ -140,17 +161,6 @@ const services = {
     cmdArgs: [path.join(ROOT, 'scripts', 'serve-portal.mjs'), '--port', String(ORB_PORT), '--dir', ORB_DIST_DIR],
     env: { ...process.env, PORT: String(ORB_PORT) },
     healthUrl: `${orbOrigin}/`,
-    child: null,
-    restarts: 0,
-    startedAt: 0,
-    restartTimer: null
-  },
-  legacy: {
-    name: 'legacy',
-    cmd: process.execPath,
-    cmdArgs: [path.join(ROOT, 'scripts', 'serve-portal.mjs'), '--port', String(LEGACY_PORTAL_PORT), '--dir', path.join(ROOT, 'portal')],
-    env: { ...process.env, PORT: String(LEGACY_PORTAL_PORT) },
-    healthUrl: `${legacyOrigin}/`,
     child: null,
     restarts: 0,
     startedAt: 0,
@@ -172,14 +182,14 @@ function writePidFile() {
           supervisorPid: process.pid,
           services: {
             backend: services.backend.child?.pid || null,
-            orb: services.orb.child?.pid || null,
-            legacy: services.legacy.child?.pid || null
+            portal: services.portal.child?.pid || null,
+            orb: services.orb.child?.pid || null
           },
-          ports: { backend: BACKEND_PORT, orb: ORB_PORT, legacy: LEGACY_PORTAL_PORT },
+          ports: { backend: BACKEND_PORT, portal: PORTAL_PORT, orb: ORB_PORT },
           restarts: {
             backend: services.backend.restarts,
-            orb: services.orb.restarts,
-            legacy: services.legacy.restarts
+            portal: services.portal.restarts,
+            orb: services.orb.restarts
           },
           updatedAt: new Date().toISOString()
         },
@@ -282,22 +292,26 @@ function shutdown(code = 0) {
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
-logLine('dev-all', `starting supervisor (pid=${process.pid}, ports=${BACKEND_PORT}/${ORB_PORT}/${LEGACY_PORTAL_PORT})`);
+logLine('dev-all', `starting supervisor (pid=${process.pid}, portal=${PORTAL_PORT}, backend=${BACKEND_PORT}, orb=${ORB_PORT})`);
 startService(services.backend);
+startService(services.portal);
 startService(services.orb);
-startService(services.legacy);
 
 try {
-  const orbRes = await waitForOk(`${orbOrigin}/`);
-  const orbHtml = await orbRes.text();
-  if (!/Living Brain/i.test(orbHtml)) {
-    throw new Error(`Unexpected orb HTML at ${orbOrigin}/ (missing Living Brain marker)`);
+  const portalRes = await waitForOk(`${portalOrigin}/`);
+  const portalHtml = await portalRes.text();
+  if (!/<title>Second Brain<\/title>/i.test(portalHtml)) {
+    throw new Error(`Unexpected portal HTML at ${portalOrigin}/ (missing Second Brain title)`);
+  }
+  const portalGraphRes = await waitForOk(`${portalOrigin}/graph.json`);
+  if (!portalGraphRes.ok) {
+    throw new Error(`Expected synthetic graph.json at ${portalOrigin}/graph.json`);
   }
 
   const healthRes = await waitForOk(`${backendUrl}/api/msp/health`);
   const health = await healthRes.json();
   if (!health || health.ok !== true || health.source !== 'synthetic-msp-copy') {
-    throw new Error(`Unexpected /api/msp/health payload`);
+    throw new Error('Unexpected /api/msp/health payload');
   }
 
   const graphRes = await waitForOk(`${backendUrl}/api/msp/graph`);
@@ -313,19 +327,27 @@ try {
     throw new Error('Graph counts failed to reconcile with /api/msp/summary');
   }
 
-  const legacyRes = await waitForOk(`${legacyOrigin}/`);
-
-  const kbRes = await fetch(`${backendUrl}/api/knowledge-base.json`);
-  if (kbRes.status !== 404) {
-    throw new Error(`Expected /api/knowledge-base.json to return 404, got ${kbRes.status}`);
+  const orbRes = await waitForOk(`${orbOrigin}/`);
+  const orbHtml = await orbRes.text();
+  if (!/Living Brain/i.test(orbHtml)) {
+    throw new Error(`Unexpected secondary orb HTML at ${orbOrigin}/ (missing Living Brain marker)`);
   }
 
-  logLine('dev-all', `READY orb=${ORB_PORT} backend=${BACKEND_PORT} legacy=${LEGACY_PORTAL_PORT} nodes=${graph.nodeCount} fresh=${summary.fresh} stale=${summary.stale}`);
+  const [kbBackend, kbPortal, kbOrb] = await Promise.all([
+    fetch(`${backendUrl}/api/knowledge-base.json`),
+    fetch(`${portalOrigin}/knowledge-base.json`),
+    fetch(`${orbOrigin}/knowledge-base.json`)
+  ]);
+  if (kbBackend.status !== 404 || kbPortal.status !== 404 || kbOrb.status !== 404) {
+    throw new Error(`Privacy guard failed: knowledge-base.json statuses backend=${kbBackend.status} portal=${kbPortal.status} orb=${kbOrb.status}`);
+  }
+
+  logLine('dev-all', `READY portal=${PORTAL_PORT} backend=${BACKEND_PORT} orb=${ORB_PORT} nodes=${graph.nodeCount} fresh=${summary.fresh} stale=${summary.stale}`);
   console.log('Second Brain local demo READY:');
-  console.log(`  Orb (new):       ${orbOrigin} (HTTP ${orbRes.status}, Living Brain)`);
+  console.log(`  Portal (main):   ${portalOrigin} (HTTP ${portalRes.status}, Second Brain, graph.json=200)`);
   console.log(`  Backend API:     ${backendUrl} (HTTP ${graphRes.status}, health=ok, nodes=${graph.nodeCount}, fresh=${summary.fresh}, stale=${summary.stale})`);
-  console.log(`  Portal (legacy): ${legacyOrigin} (HTTP ${legacyRes.status})`);
-  console.log(`  Privacy:         /api/knowledge-base.json -> HTTP ${kbRes.status} (blocked)`);
+  console.log(`  Orb (secondary): ${orbOrigin} (HTTP ${orbRes.status}, Living Brain theme/reference)`);
+  console.log(`  Privacy:         knowledge-base.json -> HTTP 404 (blocked on 4173, 3000, 4174)`);
   console.log(`  Watchdog log:    .brain/dev-all.log`);
 
   if (CHECK_ONLY) {
