@@ -24,6 +24,7 @@ export function createQueue(root: HTMLElement, onPick: (factId: number) => void,
   root.appendChild(el);
   const hide = () => { if (el.hidden) return; el.hidden = true; onChange(false); };
   const render = (items: QueueItem[], filtered = false) => {
+    el.dataset['count'] = String(items.length);
     if (!items.length) {
       // a filter that hides every open question is not "all clear": show a quiet "no match" instead
       const d = document.createElement('div'); d.className = 'empty'; d.setAttribute('role', 'status');

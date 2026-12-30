@@ -5,10 +5,10 @@ import { toGraph } from './data/graph';
 import type { BrainState, Fact, Health } from './data/types';
 import { createOrb } from './scene/orb';
 import { watchCalm } from './ui/a11y';
-import { askLine, firstMatch, runDump, runSync } from './ui/actions';
+import { askLine, firstMatch, runDump, runSync, startRecovery } from './ui/actions';
 import { createChanges } from './ui/changes';
 import { saveFile } from './ui/download';
-import { chipCounts, localMatch, visibleIds, type Chip } from './ui/filter';
+import { createTextFilters, localMatch, visibleIds, type Chip } from './ui/filter';
 import { createKeys } from './ui/keys';
 import { step } from './ui/nav';
 import { createPanel } from './ui/panel';
@@ -16,7 +16,7 @@ import { createQueue } from './ui/queue';
 import { relations, touched } from './ui/relations';
 import { createShell, type ShellMode } from './ui/shell';
 import { createStrip } from './ui/strip';
-import { isAllClear, queueFromGraph, summarizeGraph, type QueueItem } from './ui/summary';
+import { isAllClear, queueFromGraph, tallyOf, type QueueItem } from './ui/summary';
 
 // Orb view. Reads the local synthetic MSP backend when it is up, the built-in synthetic mock when it is not.
 // No storage. Chrome is icon-led, text-light.
@@ -35,13 +35,15 @@ async function boot() {
   let items: QueueItem[] = [];
   let openId: number | null = null, lastIndex = -1;
   // filter: typed text (matched by the server when it can, else here) and the chips that are on
-  let query = '', textIds: Set<number> | null = null, seq = 0, timer: ReturnType<typeof setTimeout> | undefined;
+  // Search and Ask are two separate filters (see createTextFilters): typing in one never touches the other.
+  const tf = createTextFilters();
+  let seq = 0, askSeq = 0, timer: ReturnType<typeof setTimeout> | undefined;
   const chips = new Set<Chip>();
 
   const paint = () => {
     const g = toGraph(state); // typed graph adapter: same shape from live or mock
-    const base = summarizeGraph(g);
-    let visible = visibleIds(g, textIds, chips);
+    const base = tallyOf(g); // one tally for the strip, the open-question button, the queue and the domain list
+    let visible = visibleIds(g, tf.combined(), chips);
     if (domainSel.size) { // a domain picked in the left panel narrows everything else
       const inDomain = new Set(state.facts.filter((f) => domainSel.has(f.region)).map((f) => f.id));
       visible = visible ? new Set([...visible].filter((id) => inDomain.has(id))) : inDomain;
@@ -53,7 +55,7 @@ async function boot() {
     const key = [...relSel].sort().join('|'); if (key !== relKey) { relKey = key; orb.setRelations(relSel); }
     shell.setRelations(rels, relSel);
     items = queueFromGraph(g).filter((i) => !visible || visible.has(i.factId));
-    strip.update({ counts: chipCounts(g, textIds), base, open: items.length, queueOpen: queue.isOpen(), changesOpen: changes.isOpen(), chips });
+    strip.update({ counts: base, base, open: base.open, queueOpen: queue.isOpen(), changesOpen: changes.isOpen(), chips });
     queue.render(items, visible !== null);
     shell.setDomains(state, domainSel); shell.setPressed({ queue: queue.isOpen(), changes: changes.isOpen() }); const rgb = (c: readonly number[]) => `rgb(${c.map((n) => Math.round(n * 255)).join(',')})`;
     const view = mode === 'map' ? { title: 'Domains', rows: state.regions.map((r) => [r.name, String(state.facts.filter((f) => f.region === r.name).length), `rgb(${r.color})`] as [string, string, string]).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 4) }
@@ -64,14 +66,23 @@ async function boot() {
     orb.setQuiet(isAllClear(base));
     orb.setFilter(visible);
   };
-  const recompute = async () => {
-    const mine = ++seq, q = query.trim();
-    if (!q) { textIds = null; paint(); return; }
-    const found = await src.searchRecords(q); // null: no records endpoint yet (or down), so filter what is loaded
+  // Search (left panel field) and Ask (bottom box) each run their own match; neither writes into the other's text.
+  const match = async (q: string): Promise<Set<number> | null> => (await src.searchRecords(q)) ?? localMatch(toGraph(state), q); // server when it can, else what is loaded
+  const recomputeSearch = async () => {
+    const mine = ++seq, q = tf.search.text.trim();
+    if (!q) { tf.setSearch('', null); paint(); return; }
+    const ids = await match(q);
     if (mine !== seq) return;
-    textIds = found ?? localMatch(toGraph(state), q);
-    paint();
+    tf.setSearch(q, ids); paint();
   };
+  const recomputeAsk = async () => {
+    const mine = ++askSeq, q = tf.ask.text.trim();
+    if (!q) { tf.clearAsk(); paint(); return; }
+    const ids = await match(q);
+    if (mine !== askSeq) return;
+    tf.setAsk(q, ids); paint();
+  };
+  const recompute = async () => { await Promise.all([recomputeSearch(), recomputeAsk()]); };
   const loadChanges = async () => { if (changes.isOpen()) changes.render(await src.getHistory(8)); };
   // lock icon: hidden on the mock (it never asks), otherwise none / set / needed (the server says so, or a write was refused) / rejected
   const lock = () => strip.setLock(src.mode === 'mock' ? 'hidden' : tokens.has() ? (rejected ? 'rejected' : 'set') : needed || lastHealth?.writeAuth === true ? 'needed' : 'none');
@@ -96,8 +107,8 @@ async function boot() {
   const go = (id: number, origin: Origin = 'keys') => { const f = state.facts.find((x) => x.id === id); if (f) pick(f, origin); };
 
   const askFilter = async (text: string): Promise<string> => {
-    query = text; strip.setQuery(text); await recompute();
-    const ids = textIds ?? new Set<number>();
+    tf.ask.text = text; await recomputeAsk(); // never writes into the Search field
+    const ids = tf.ask.ids ?? new Set<number>();
     return askLine(text, state.facts.filter((f) => ids.has(f.id)));
   };
   const shell = createShell(root, {
@@ -112,11 +123,11 @@ async function boot() {
     onAskType: (text) => askFilter(text),
     onAsk: async (text) => {
       const line = await askFilter(text);
-      const first = firstMatch(state.facts, textIds, items.map((i) => i.factId));
+      const first = firstMatch(state.facts, tf.ask.ids, items.map((i) => i.factId));
       if (first) go(first.id, 'keys');
       return line || 'No match';
     },
-    onAskClear: () => { query = ''; strip.setQuery(''); void recompute(); },
+    onAskClear: () => { tf.clearAsk(); askSeq++; paint(); },
   });
   const queue = createQueue(root, (id) => { queue.hide(); go(id, 'queue'); }, () => paint());
   const changes = createChanges(root, () => paint());
@@ -126,7 +137,7 @@ async function boot() {
     onRetry: () => void reload(),
     onChanges: () => { queue.hide(); if (changes.toggle()) void loadChanges(); },
     onChip: (c) => { if (chips.has(c)) chips.delete(c); else chips.add(c); paint(); },
-    onQuery: (t) => { query = t; clearTimeout(timer); if (t.trim() === '') void recompute(); else timer = setTimeout(() => void recompute(), 150); },
+    onQuery: (t) => { tf.search.text = t; clearTimeout(timer); if (t.trim() === '') void recomputeSearch(); else timer = setTimeout(() => void recomputeSearch(), 150); },
   }, { searchHost: shell.searchHost, slim: true });
   const panel = createPanel(root, async (factId, answer) => {
     try {
@@ -143,8 +154,8 @@ async function boot() {
   });
   const orb = createOrb(root, state, { onPick: (f) => pick(f, 'marker') });
   // The ids of one data source mean nothing to the other, so an open panel is locked (its text stays on screen) and the page reloads.
-  src.onMode((m) => { strip.setMode(m); lock(); panel.freeze(m === 'mock' ? 'Backend offline. Showing sample data.' : 'Backend is back. Reopen the record.'); void reload(); });
-  strip.setMode(src.mode); lock(); orb.setMode(mode); shell.setMode(mode);
+  src.onMode((m) => { strip.setMode(m); shell.setOffline(m === 'mock'); lock(); panel.freeze(m === 'mock' ? 'Backend offline. Showing sample data.' : 'Backend is back. Reopen the record.'); void reload(); });
+  strip.setMode(src.mode); shell.setOffline(src.mode === 'mock'); lock(); orb.setMode(mode); shell.setMode(mode);
   createKeys((dir) => {
     const next = step(items, openId, dir, lastIndex);
     if (next) go(next.factId);
@@ -155,7 +166,8 @@ async function boot() {
   }, true);
   paint();
   void health();
-  // Every 15 s: on the mock, look for the backend (it goes live by itself); when live, refresh the health dot.
-  setInterval(() => { if (src.mode === 'mock') void src.loadState(); else void health(); }, 15000);
+  // Backend down: the page says so, and looks for the backend again (4 s, 8 s, then every 15 s). It goes live by itself. When live, the health dot refreshes every 15 s.
+  startRecovery({ mode: () => src.mode, probe: () => src.loadState(), onTry: (n) => shell.setOffline(true, n) });
+  setInterval(() => { if (src.mode === 'live') void health(); }, 15000);
 }
 void boot();

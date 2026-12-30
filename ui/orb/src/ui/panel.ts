@@ -30,12 +30,12 @@ const svg = (d: string, n = 20) =>
   `<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const STATUSES: Array<[RecordStatus, string]> = [['active', 'Active'], ['attention', 'Attention'], ['remediation', 'Remediation']];
 
-const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:64px;width:min(300px,calc(100% - 32px));box-sizing:border-box;background:rgba(4,6,14,.74);backdrop-filter:blur(10px);border:1px solid rgba(140,150,230,.18);border-radius:14px;padding:14px;color:#c9d1e6;font:15px system-ui,sans-serif;animation:lbin .2s ease-out}
+const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:64px;width:min(256px,calc(100% - 32px));box-sizing:border-box;background:rgba(4,6,14,.62);backdrop-filter:blur(10px);border:1px solid rgba(140,150,230,.18);border-radius:14px;padding:14px;color:#c9d1e6;font:15px system-ui,sans-serif;animation:lbin .2s ease-out}
 .lb-panel[hidden],.lb-panel [hidden]{display:none!important}.lb-panel h2{font-size:16px;margin:0;flex:1}.lb-panel .cap{display:flex;align-items:center;gap:8px;padding-bottom:8px;margin-bottom:6px;border-bottom:1px solid rgba(140,150,230,.14);color:#8d97b2;font-size:13px}.lb-panel .cap i{width:8px;height:8px;border-radius:50%;background:#8a8cff;box-shadow:0 0 8px #8a8cff}
 .lb-panel .hd{display:flex;align-items:center;gap:4px}.lb-panel .st{display:flex;align-items:center;gap:6px;margin:8px 0 6px;color:#ffb85a}
 .lb-panel .st.missing{color:#8fb0ff}.lb-panel .st.fresh{color:#5fe0b8}.lb-panel .st .d{margin-left:auto;font-size:13px;color:#8d97b2}.lb-panel p{margin:6px 0 10px;max-height:9em;overflow:auto}
 .lb-panel .row{display:flex;gap:8px;align-items:center}.lb-panel form{display:flex;flex-direction:column;gap:8px}
-.lb-panel input[type=text]{flex:1;min-width:0;font:inherit;color:inherit;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;padding:9px 12px}
+.lb-panel form.ans{flex-direction:row}.lb-panel input[type=text]{flex:1;min-width:0;width:100%;box-sizing:border-box;font:inherit;color:inherit;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;padding:9px 12px}
 .lb-panel select{flex:1;min-width:0;font:inherit;color:inherit;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;padding:8px 10px}
 .lb-panel label{display:flex;align-items:center;gap:8px;color:#8d97b2;flex:1}.lb-panel label:has(input[type=checkbox]){flex:0 0 auto;cursor:pointer}.lb-panel input[type=checkbox]{width:18px;height:18px;accent-color:#6ea8ff}
 .lb-panel button{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;color:#aab3c9;background:none;border:1px solid transparent;border-radius:10px;cursor:pointer}

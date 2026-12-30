@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { BrainState, Fact } from '../data/types';
 import { isTyping } from '../ui/keys';
 import { placeTag, separate } from '../ui/layout';
-import { HEAT, blurGrid, cortexAt, domainBlend, meshEdges, regionHeat, surfacePoints } from './cortex';
+import { BRAIN_AXES, HEAT, blurGrid, cortexAt, domainBlend, meshEdges, regionHeat, surfacePoints } from './cortex';
 import { relations, type Rel } from '../ui/relations';
 import { HUE, PLACE, calm, factPosition, seeded, vec, volumePoints, type V3 } from './math';
 
@@ -10,8 +10,9 @@ export type OrbMode = 'explore' | 'map' | 'connect' | 'analyze';
 export interface Orb { dispose(): void; setState(state: BrainState): void; /** Pause the slow idle turn (for example while a panel is open). */ hold(on: boolean): void; /** Turn the orb so a fact faces the viewer. */ focus(factId: number): void; /** Softer star-heart (all clear). */ setQuiet(on: boolean): void; /** Dim every fact that is not in the set (null shows all). */ setFilter(ids: Set<number> | null): void; /** Explore (cortex), Map (domains spread and named), Connect (relations), Analyze (staleness heat). */ setMode(mode: OrbMode): void; mode(): OrbMode; /** Highlight the arcs of these relation kinds (null: none chosen). */ setRelations(kinds: ReadonlySet<string> | null): void }
 export interface OrbOptions { onPick?: (fact: Fact) => void }
 
-const ZMIN = 4 / 2.2; // closest camera distance
-const ZMAX = 4 * 1.5; // farthest
+const Z0 = 3.2; // default camera distance: the brain fills about three quarters of the height
+const ZMIN = Z0 / 2.2; // closest camera distance
+const ZMAX = Z0 * 1.5; // farthest
 const soft = { transparent: true, depthWrite: false, depthTest: false } as const;
 
 // Points: base colour col, heat colour hc (Analyze), size. uHeat mixes to the heat colour; uSpread pushes points outward (Map).
@@ -34,7 +35,7 @@ vec4 m=modelViewMatrix*vec4(position,1.);n=normalize(normalMatrix*normal);v=-m.x
 const BODY_FS = `varying vec3 n;varying vec3 v;varying vec3 k;varying float sm;varying float cr;
 void main(){vec3 N=normalize(n);vec3 V=normalize(v);float f=pow(1.-abs(dot(N,V)),2.2);
 float l=max(dot(N,normalize(vec3(-.4,.5,.75))),0.);
-vec3 c=k*(.05+.15*l)*(.8+.45*cr);c*=1.-.56*smoothstep(.1,.7,sm);
+vec3 c=k*(.05+.15*l)*(.5+.9*cr);c*=1.-.4*smoothstep(.1,.7,sm);
 c+=k*.45*pow(sm,3.);
 vec3 rim=mix(vec3(.36,.4,1.),k,.35);c+=rim*f*1.05;
 gl_FragColor=vec4(c,.93);}`;
@@ -67,7 +68,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 50);
-  camera.position.z = 4;
+  camera.position.z = Z0;
   const orb = new THREE.Group();
   scene.add(orb);
 
@@ -305,10 +306,10 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
 
   // faint orbits with a few small bodies, and a little dust behind everything
   const orbitG = new THREE.Group(); scene.add(orbitG);
-  const orbits = [[1.55, 1.25, 0.5, 0.35], [1.7, 1.38, -0.9, 0.15]].map(([a, b, rx, rz], i) => {
+  const orbits = [[1.5, 1.2, 0.5, 0.35], [1.62, 1.3, -0.9, 0.15]].map(([a, b, rx, rz], i) => {
     const g = new THREE.Group(); g.rotation.set(rx!, 0, rz!);
     const pts = new THREE.EllipseCurve(0, 0, a!, b!).getPoints(160).map((p) => new THREE.Vector3(p.x, p.y, 0));
-    g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x8f9dff, opacity: 0.2, ...soft })));
+    g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x8f9dff, opacity: 0.07, ...soft })));
     const sat3 = cloud([{ v: [a!, 0, 0], c: [...(i ? [0.75, 0.6, 1] : [0.4, 0.95, 0.9]), 1] as Dot['c'], s: 15 }], ptMat); g.add(sat3);
     orbitG.add(g); return { g, a: a!, b: b!, ph: i * 2.1, sat: sat3 };
   });
@@ -317,7 +318,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
 
   // view state
   const still = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let quiet = false, goal: [number, number] | null = null, fit = 1, yaw = 0, pitch = 0, vy = 0, vp = 0, zoomGoal = 4, zview = 4, t = 0, last: number | null = null, raf = 0;
+  let quiet = false, goal: [number, number] | null = null, fit = 1, yaw = 0, pitch = 0.62, vy = 0, vp = 0, zoomGoal = Z0, zview = Z0, t = 0, last: number | null = null, raf = 0;
   let drag: { x: number; y: number; sx: number; sy: number } | null = null, mouse: { x: number; y: number } | null = null;
   const clampPitch = (p: number) => Math.max(-1.2, Math.min(1.2, p));
   // a chosen relation lights its arcs in any mode
@@ -329,7 +330,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
     camera.aspect = w / h;
     // keep the orb inside narrow screens
     fit = Math.min(1, (w / h) * 1.15);
-    orb.scale.setScalar(fit); atmo.scale.setScalar(fit); orbitG.scale.setScalar(fit);
+    orb.scale.set(fit * BRAIN_AXES[0], fit * BRAIN_AXES[1], fit * BRAIN_AXES[2]); atmo.scale.set(fit * BRAIN_AXES[0], fit * BRAIN_AXES[1], fit * BRAIN_AXES[2]); orbitG.scale.setScalar(fit);
     camera.updateProjectionMatrix();
   };
   const ro = new ResizeObserver(resize);

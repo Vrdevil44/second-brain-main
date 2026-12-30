@@ -34,3 +34,22 @@ export function firstMatch(facts: readonly Fact[], ids: ReadonlySet<number> | nu
   for (const id of queueOrder) if (ids.has(id)) { const f = facts.find((x) => x.id === id); if (f) return f; }
   return facts.find((f) => ids.has(f.id)) ?? null;
 }
+
+/**
+ * Backend recovery: while the page is on the labelled sample, look for the backend again with a growing wait (4 s, 8 s, then every 15 s).
+ * `probe` is the normal state load, so a successful try flips the page back to live by itself. Returns a stop function.
+ */
+export function startRecovery(d: { mode(): 'live' | 'mock'; probe(): Promise<unknown>; onTry?(attempts: number): void; delays?: readonly number[] }): () => void {
+  const delays = d.delays ?? [4000, 8000, 15000];
+  let attempts = 0, stopped = false, timer: ReturnType<typeof setTimeout> | undefined;
+  const next = () => {
+    if (stopped) return;
+    const wait = d.mode() === 'live' ? delays[delays.length - 1]! : delays[Math.min(attempts, delays.length - 1)]!;
+    timer = setTimeout(async () => {
+      if (d.mode() === 'mock') { attempts++; d.onTry?.(attempts); try { await d.probe(); } catch { /* still down */ } if (d.mode() === 'live') attempts = 0; } else attempts = 0;
+      next();
+    }, wait);
+  };
+  next();
+  return () => { stopped = true; clearTimeout(timer); };
+}

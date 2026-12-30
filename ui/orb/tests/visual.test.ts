@@ -20,8 +20,8 @@ describe('cortex surface', () => {
     const pts = surfacePoints(3000, 5), c = pts.map((p) => cortexAt(...p));
     const r = c.map((x) => x.r), mean = r.reduce((a, b) => a + b, 0) / r.length;
     const sd = Math.sqrt(r.reduce((a, b) => a + (b - mean) ** 2, 0) / r.length);
-    expect(Math.min(...r)).toBeGreaterThan(0.9); expect(Math.max(...r)).toBeLessThan(1.1); // still reads as a round orb
-    expect(sd).toBeGreaterThan(0.005); expect(sd).toBeLessThan(0.03);                                                  // but visibly folded
+    expect(Math.min(...r)).toBeGreaterThan(0.65); expect(Math.max(...r)).toBeLessThan(1.1); // a brain: the fissure cuts in, nothing spikes out
+    expect(sd).toBeGreaterThan(0.02); expect(sd).toBeLessThan(0.08);                                                  // visibly folded, gyri and sulci
     const seams = c.filter((x) => x.seam > 0.5).length / c.length;
     expect(seams).toBeGreaterThan(0.03); expect(seams).toBeLessThan(0.5);
     expect(new Set(c.map((x) => x.cell)).size).toBeGreaterThanOrEqual(5);               // several regions

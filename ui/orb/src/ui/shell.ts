@@ -43,6 +43,7 @@ export interface Shell {
   /** The idle Focus card: state counts, or `view` rows (Map, Connect and Analyze show their own). */ setFocusIdle(idle: boolean, base?: Summary, view?: { title: string; rows: ReadonlyArray<[string, string, string]> }): void;
   focusSearch(): void;
   /** A short line above the Ask box (role status). */ say(text: string): void;
+  /** Backend down: a clear banner, the orb dimmed and labelled as sample data. `attempts` counts the retries so far. */ setOffline(on: boolean, attempts?: number): void;
   dispose(): void;
 }
 
@@ -60,20 +61,20 @@ const CSS = `
 .lb-top h1{margin:0;font:600 17px system-ui,sans-serif;letter-spacing:.01em;color:#e6ebff;display:flex;align-items:center;gap:8px}
 .lb-top .act{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;color:#c9d1e6;background:rgba(10,13,26,.7);border:1px solid rgba(140,150,230,.2);border-radius:10px;cursor:pointer}
 .lb-top .act:hover:not(:disabled){color:#fff;border-color:rgba(150,165,255,.45)}.lb-top .act:disabled{opacity:.5;cursor:default}
-.lb-doms{position:absolute;z-index:2;left:68px;top:60px;width:224px;box-sizing:border-box;padding:10px;background:rgba(4,6,14,.72);border:1px solid rgba(140,150,230,.16);border-radius:14px;backdrop-filter:blur(8px);font:14px system-ui,sans-serif;color:#c9d1e6}
+.lb-doms{position:absolute;z-index:2;left:64px;top:56px;width:176px;box-sizing:border-box;padding:8px;background:rgba(4,6,14,.46);border:1px solid rgba(140,150,230,.12);border-radius:12px;backdrop-filter:blur(6px);font:13px system-ui,sans-serif;color:#c9d1e6}
 .lb-doms[hidden]{display:none}
 .lb-doms .sh{display:flex;align-items:center;gap:6px;margin:10px 2px 4px;color:#7d87a6;font-size:12px;letter-spacing:.06em;text-transform:uppercase;background:none;border:0;cursor:pointer;width:calc(100% - 4px);padding:0;text-align:left}
 .lb-doms .sh svg{transition:transform .15s}.lb-doms .sh[aria-expanded=true] svg{transform:rotate(90deg)}
 .lb-doms .sh[hidden],.lb-doms .rel[hidden]{display:none}.lb-doms ul{list-style:none;margin:0;padding:0}.lb-doms ul[hidden]{display:none}
-.lb-doms li button{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;height:34px;padding:0 8px;color:inherit;background:none;border:1px solid transparent;border-radius:9px;cursor:pointer;font:inherit;text-align:left}
+.lb-doms li button{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;height:28px;padding:0 6px;color:inherit;background:none;border:1px solid transparent;border-radius:8px;cursor:pointer;font:inherit;text-align:left}
 .lb-doms li button:hover{background:rgba(120,130,255,.09)}.lb-doms li button[aria-pressed=true]{background:rgba(120,130,255,.15);border-color:rgba(130,150,255,.3)}
 .lb-doms i.dot{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}
 .lb-doms .n{margin-left:auto;color:#8d97b2;font-variant-numeric:tabular-nums}.lb-doms .flag{width:6px;height:6px;border-radius:50%;background:#ffb85a;flex:none}
-.lb-doms .rel{display:flex;flex-direction:column;gap:2px}.lb-doms .rel button{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;height:32px;padding:0 8px;color:inherit;background:none;border:1px solid transparent;border-radius:9px;cursor:pointer;font:inherit;text-align:left}
+.lb-doms .rel{display:flex;flex-direction:column;gap:2px}.lb-doms .rel button{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;height:26px;padding:0 6px;color:inherit;background:none;border:1px solid transparent;border-radius:8px;cursor:pointer;font:inherit;text-align:left}
 .lb-doms .rel button:hover{background:rgba(120,130,255,.09)}.lb-doms .rel button[aria-pressed=true]{background:rgba(120,130,255,.15);border-color:rgba(130,150,255,.3)}
 .lb-doms .rel svg{flex:none}.lb-doms .rel .n{margin-left:auto;color:#8d97b2;font-variant-numeric:tabular-nums}
 .lb-doms.lb-collapsed .body{display:none}
-.lb-idle{position:absolute;z-index:2;right:16px;top:64px;width:min(280px,calc(100% - 32px));box-sizing:border-box;padding:12px 14px;font:14px system-ui,sans-serif;color:#c9d1e6;background:rgba(4,6,14,.6);border:1px solid rgba(140,150,230,.14);border-radius:14px;backdrop-filter:blur(8px)}
+.lb-idle{position:absolute;z-index:2;right:16px;top:64px;width:min(220px,calc(100% - 32px));box-sizing:border-box;padding:12px 14px;font:14px system-ui,sans-serif;color:#c9d1e6;background:rgba(4,6,14,.6);border:1px solid rgba(140,150,230,.14);border-radius:14px;backdrop-filter:blur(8px)}
 .lb-idle[hidden]{display:none}.lb-idle .hd{display:flex;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid rgba(140,150,230,.14);color:#e6ebff}
 .lb-idle .hd i{width:8px;height:8px;border-radius:50%;background:#8a8cff;box-shadow:0 0 8px #8a8cff}.lb-idle .hd svg{margin-left:auto;color:#5d6682}
 .lb-idle .st{display:flex;justify-content:space-between;gap:6px;padding:12px 0 4px}.lb-idle .st div{display:flex;flex-direction:column;align-items:center;gap:6px;flex:1;color:#8d97b2;font-size:12px}
@@ -85,6 +86,8 @@ const CSS = `
 .lb-ask button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;color:#c9d1e6;background:rgba(120,130,255,.14);border:1px solid rgba(130,150,255,.3);border-radius:10px;cursor:pointer}
 .lb-top .act[aria-busy=true] svg{animation:lbspin 1s linear infinite}@keyframes lbspin{to{transform:rotate(360deg)}}.lb-calm .lb-top .act svg,.lb-top .act[data-state=offline]{animation:none}.lb-top .act[data-state=offline]{color:#ffb85a}.lb-top .act[data-state=done]{color:#5fe0b8}
 @media (prefers-reduced-motion:reduce){.lb-top .act svg{animation:none!important}}
+.lb-offline-note{position:absolute;z-index:3;left:50%;top:56px;transform:translateX(-50%);max-width:calc(100% - 140px);padding:6px 14px;font:13px system-ui,sans-serif;color:#ffcf8a;background:rgba(30,18,4,.78);border:1px solid rgba(255,184,90,.45);border-radius:10px;backdrop-filter:blur(6px);text-align:center}
+.lb-offline-note[hidden]{display:none}.lb-offline canvas{filter:saturate(.3) brightness(.78)}
 .lb-msg{align-self:center;min-height:0;max-width:100%;padding:0 12px;font-size:13px;color:#9fb0ff;background:rgba(5,7,16,.7);border:1px solid rgba(140,150,230,.2);border-radius:10px}
 .lb-msg:empty{display:none}.lb-msg:not(:empty){padding:5px 12px}
 .lb-modes{display:flex;gap:4px;align-self:center;padding:5px;background:rgba(5,7,16,.78);border:1px solid rgba(140,150,230,.2);border-radius:16px;backdrop-filter:blur(8px)}
@@ -109,13 +112,13 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
   const side = mk('nav', 'lb-side', root); side.setAttribute('aria-label', 'Main');
   const logo = mk('span', 'lb-logo', side); logo.innerHTML = svg(ICON.logo, 28); logo.setAttribute('role', 'img'); logo.setAttribute('aria-label', 'Second Brain');
   let doms!: HTMLElement;
-  const bDoms = btn(side, 'Domains', ICON.domains, () => { const open = doms.hidden; doms.hidden = !open; bDoms.setAttribute('aria-pressed', String(open)); root.style.setProperty('--lb-left', open ? '312px' : '76px'); });
+  const bDoms = btn(side, 'Domains', ICON.domains, () => { const open = doms.hidden; doms.hidden = !open; bDoms.setAttribute('aria-pressed', String(open)); root.style.setProperty('--lb-left', open ? '252px' : '76px'); });
   const bSearch = btn(side, 'Search', ICON.search, () => { if (doms.hidden) bDoms.click(); host.querySelector('input')?.focus(); });
   const bQueue = btn(side, 'Open questions', ICON.queue, h.onQueue);
   const bChanges = btn(side, 'Recent changes', ICON.history, h.onChanges);
   [bQueue, bChanges, bDoms].forEach((b) => b.setAttribute('aria-pressed', 'false'));
   bDoms.setAttribute('aria-pressed', 'true');
-  root.style.setProperty('--lb-left', '312px');
+  root.style.setProperty('--lb-left', '252px');
 
   // top bar: title, Dump and Sync. The status strip is placed at its right end by the strip itself.
   const top = mk('header', 'lb-top', root);
@@ -156,6 +159,7 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
   idle.innerHTML = `<div class="hd"><i></i>Focus${svg(ICON.chevron, 16)}</div><div class="st"></div>`;
   const idleSt = idle.querySelector<HTMLElement>('.st')!;
 
+  const offNote = mk('div', 'lb-offline-note', root); offNote.hidden = true; offNote.setAttribute('role', 'status'); offNote.setAttribute('aria-live', 'polite');
   // bottom: Ask box above the mode bar
   const dock = mk('div', 'lb-dock', root);
   const msg = mk('div', 'lb-msg', dock); msg.setAttribute('role', 'status'); msg.setAttribute('aria-live', 'polite');
@@ -199,7 +203,7 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
   };
   const idleTitle = idle.querySelector<HTMLElement>('.hd')!;
   const setFocusIdle = (on: boolean, base?: Summary, view?: { title: string; rows: ReadonlyArray<[string, string, string]> }) => {
-    idle.hidden = !on;
+    idle.hidden = !on || !view; // quiet until a record is picked: the counts live in the top strip only, so they can never disagree
     idleTitle.firstChild!.nextSibling!.textContent = view?.title ?? 'Focus';
     idle.dataset['view'] = view ? view.title.toLowerCase() : 'focus';
     if (view) idleSt.replaceChildren(...view.rows.map(([l, n, c]) => { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = n; const i = document.createElement('i'); i.style.background = c; d.append(b, i, l); return d; }));
@@ -214,6 +218,10 @@ export function createShell(root: HTMLElement, h: ShellHandlers): Shell {
     searchHost: host, questionsButton: () => bQueue, setPressed, setMode, setDomains, setRelations, setFocusIdle,
     focusSearch() { if (doms.hidden) bDoms.click(); host.querySelector('input')?.focus(); },
     say(text: string) { msg.textContent = text; },
-    dispose() { [side, top, doms, idle, dock, style].forEach((e) => e.remove()); },
+    setOffline(on: boolean, attempts = 0) {
+      root.classList.toggle('lb-offline', on); offNote.hidden = !on;
+      offNote.textContent = on ? `Backend offline. This is labelled sample data, not your records. Retrying${attempts > 0 ? ` (try ${attempts})` : ''}…` : '';
+    },
+    dispose() { [side, top, doms, idle, dock, offNote, style].forEach((e) => e.remove()); },
   };
 }

@@ -35,3 +35,10 @@ export function queueFromGraph(g: GraphPayload): QueueItem[] {
   return items.sort((a, b) => rank(a) - rank(b) || b.days - a.days || a.factId - b.factId);
 }
 export const buildQueue = (st: BrainState): QueueItem[] => queueFromGraph(toGraph(st));
+
+/**
+ * The one set of numbers every part of the page shows: the top strip, the open-question button, the queue and the domain list.
+ * Always counted over all records (a filter dims the orb and narrows the lists, it never changes these totals).
+ */
+export interface Tally extends Summary { open: number }
+export function tallyOf(g: GraphPayload): Tally { return { ...summarizeGraph(g), open: queueFromGraph(g).length }; }

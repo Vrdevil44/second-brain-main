@@ -39,23 +39,32 @@ export const CORTEX_PALETTE: V3[] = [
 
 export interface Cortex { r: number; seam: number; crease: number; cell: number; hue: V3 }
 export const CORTEX_FREQ = 1.5;
-export const FOLD_DEPTH = 0.05;
+export const FOLD_DEPTH = 0.075;
+/** Half-axes of the brain: width (x), height (y), length (z). The whole orb group is scaled by these, so dots and arcs follow. */
+export const BRAIN_AXES: V3 = [1.0, 0.72, 1.2];
 
-/** The folded surface at a unit direction: radius, seam strength (0..1, thin ridge between regions), crease (fine gyri) and the region colour. */
+/** Longitudinal fissure: a deep notch along the top where x is near 0, splitting the cortex into two hemispheres. 1 = no notch. */
+export function fissure(x: number, y: number): number {
+  const t = Math.max(0, Math.min(1, (y + 0.3) / 0.7)), top = t * t * (3 - 2 * t);
+  return 1 - 0.26 * Math.exp(-((x / 0.09) ** 2)) * top;
+}
+
+/** The folded surface at a unit direction: radius (gyri with narrow sulci, a fissure between two hemispheres), seam strength (0..1), crease (1 on a gyrus, 0 in a sulcus) and the region colour. */
 export function cortexAt(x: number, y: number, z: number): Cortex {
   const [wx, wy, wz] = [noise3(x * 1.7 + 5, y * 1.7, z * 1.7, 4) - 0.5, noise3(x * 1.7, y * 1.7 + 9, z * 1.7, 5) - 0.5, noise3(x * 1.7, y * 1.7, z * 1.7 + 13, 6) - 0.5];
   const k = CORTEX_FREQ, wp = 0.55;
   const w = worley((x + wx * wp) * k + 3, (y + wy * wp) * k + 3, (z + wz * wp) * k + 3);
   const edge = w.f2 - w.f1;
   const seam = 1 - Math.min(1, edge / 0.16), ridge = Math.pow(1 - Math.min(1, edge / 0.09), 2);
-  // gyri: ridged noise, two octaves, strongest inside a region and gentler at its edge
-  const g1 = 1 - Math.abs(noise3(x * 5.5, y * 5.5, z * 5.5, 7) * 2 - 1);
-  const g2 = 1 - Math.abs(noise3(x * 11, y * 11, z * 11, 8) * 2 - 1);
-  const crease = Math.max(0, Math.min(1, g1 * 0.7 + g2 * 0.3));
-  const bulge = Math.min(1, edge / 0.5); // domes in the middle of a region, sinks at the seam
-  const r = 1 + FOLD_DEPTH * (0.25 * bulge + 0.6 * crease - 0.45) - 0.01 * seam * seam; // gentle regions, finer folds: less pod, more cortex
+  // gyri: broad ridges with narrow winding grooves (sulci) where a warped noise field crosses its midline, two scales
+  const q = 0.6, wxs = (noise3(x * 2.2, y * 2.2, z * 2.2, 11) - 0.5) * q, wys = (noise3(x * 2.2 + 7, y * 2.2, z * 2.2, 12) - 0.5) * q, wzs = (noise3(x * 2.2, y * 2.2 + 3, z * 2.2, 13) - 0.5) * q;
+  const f1 = noise3((x + wxs) * 4.2, (y + wys) * 4.2, (z + wzs) * 4.2, 7) * 2 - 1, f2 = noise3((x + wxs) * 9, (y + wys) * 9, (z + wzs) * 9, 8) * 2 - 1;
+  const groove = Math.max(Math.exp(-((f1 / 0.16) ** 2)), 0.65 * Math.exp(-((f2 / 0.14) ** 2)));
+  const crease = (1 - groove) * Math.max(0, 1 - (1 - fissure(x, y)) * 4); // the fissure itself is dark
+  const bulge = Math.min(1, edge / 0.5);
+  const r = (1 + FOLD_DEPTH * (0.18 * bulge + 0.6 * crease - 0.5) - 0.008 * seam * seam) * fissure(x, y);
   const a = (w.id >>> 0) % CORTEX_PALETTE.length;
-  return { r, seam: Math.max(seam * 0.55, ridge), crease, cell: (w.id >>> 0) % 997, hue: CORTEX_PALETTE[a]! };
+  return { r, seam: Math.max(seam * 0.4, ridge * 0.8), crease, cell: (w.id >>> 0) % 997, hue: CORTEX_PALETTE[a]! };
 }
 
 /** Fixed points on the sphere (Fibonacci lattice, a little jitter), so the mesh looks organic and never moves. */

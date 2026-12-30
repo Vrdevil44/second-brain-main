@@ -40,3 +40,29 @@ export function visibleIds(g: GraphPayload, text: Set<number> | null, chips: Rea
   }
   return out;
 }
+
+/**
+ * The two text filters, kept apart on purpose. Search (the field in the left panel) and Ask (the box at the bottom) each own their text and
+ * their matches. Typing in one never writes into the other. When both are active a record must match both.
+ */
+export interface TextFilters {
+  search: { text: string; ids: Set<number> | null }; ask: { text: string; ids: Set<number> | null };
+  setSearch(text: string, ids: Set<number> | null): void; setAsk(text: string, ids: Set<number> | null): void; clearAsk(): void;
+  /** The ids both filters allow, or null when neither is active. */
+  combined(): Set<number> | null;
+}
+export function createTextFilters(): TextFilters {
+  const f: TextFilters = {
+    search: { text: '', ids: null }, ask: { text: '', ids: null },
+    setSearch(text, ids) { f.search = { text, ids: text.trim() === '' ? null : ids }; },
+    setAsk(text, ids) { f.ask = { text, ids: text.trim() === '' ? null : ids }; },
+    clearAsk() { f.ask = { text: '', ids: null }; },
+    combined() {
+      const a = f.search.ids, b = f.ask.ids;
+      if (!a && !b) return null;
+      if (a && b) return new Set([...a].filter((id) => b.has(id)));
+      return new Set((a ?? b)!);
+    },
+  };
+  return f;
+}
