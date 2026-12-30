@@ -3267,3 +3267,112 @@ test('19) ask exclusion-side double state group and scoped percentage share', (t
   assert.match(luciaAfter.answer, /3 other clients besides/);
   assert.match(luciaAfter.answer, /3 stale/);
 });
+
+test('20) ask target OR unions, except two targets complements the union', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-target-or-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline from graph.json edges (QA-verified): Seattle
+  // LOCATED_IN CL-001 alone, Portland CL-003 alone, ARCH-02
+  // RUNS_STACK CL-001/002/006; one LOCATED_IN per client, so
+  // Seattle AND Portland is honestly none. Before this targets
+  // always ANDed: "Seattle or Portland" answered none and
+  // "except Seattle and Portland" listed all 10, including the
+  // two asked to leave out.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const exceptBoth = ['CL-002', 'CL-004', 'CL-005', 'CL-006',
+    'CL-007', 'CL-008', 'CL-009', 'CL-010'];
+
+  const assertListed = (r, clientIds, q) => {
+    assert.equal(r.ok, true, q);
+    assert.equal(r.matchedCount, 0, q);
+    for (const id of clientIds) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${q}: missing ${labels[id]}`);
+    }
+    for (const id of allIds.filter((id) => !clientIds.includes(id))) {
+      assert.ok(!r.answer.includes(labels[id]),
+        `${q}: ${labels[id]} must not be listed`);
+    }
+    if (clientIds.length === 0) assert.match(r.answer, /\bnone\b/i, q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  };
+
+  for (const c of [
+    { q: 'which clients are in Seattle or Portland?',
+      clientIds: ['CL-001', 'CL-003'],
+      matches: [/in Seattle, WA or in Portland, OR \(2\)/] },
+    { q: 'which clients are in Seattle or running ARCH-02?',
+      clientIds: ['CL-001', 'CL-002', 'CL-006'] },
+    { q: 'clients except Seattle and Portland', clientIds: exceptBoth,
+      matches: [/not in Seattle, WA or in Portland, OR \(8\)/] },
+    { q: 'clients except those in Seattle or Portland',
+      clientIds: exceptBoth },
+    { q: 'which clients are in Seattle and Portland?', clientIds: [] },
+    { q: 'clients running ARCH-02 except those in Seattle and Portland',
+      clientIds: ['CL-002', 'CL-006'] },
+    { q: 'stale clients in Seattle or Portland',
+      clientIds: ['CL-001', 'CL-003'] },
+    // Hinglish: ya = or, alawa = except, aur joins the excluded list.
+    { q: 'Seattle ya Portland ke clients',
+      clientIds: ['CL-001', 'CL-003'] },
+    { q: 'Seattle aur Portland ke alawa sab clients',
+      clientIds: exceptBoth }
+  ]) {
+    const r = ask(c.q);
+    for (const pattern of c.matches || []) assert.match(r.answer, pattern, c.q);
+    assert.deepEqual(r.targetFilter.clientIds, c.clientIds, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+  assert.equal(ask('which clients are in Seattle or Portland?')
+    .targetFilter.unionTargets, true);
+  assert.equal(ask('which clients are in Seattle and Portland?')
+    .targetFilter.unionTargets, undefined);
+
+  // Cross-relation union names both targets/types (order unpinned:
+  // matchedTargets follows edge order).
+  const cross = ask('which clients are in Seattle or running ARCH-02?');
+  assert.deepEqual([...cross.targetFilter.targetIds].sort(),
+    ['pattern-arch-02', 'place-seattle-wa']);
+  assert.deepEqual([...cross.targetFilter.types].sort(),
+    ['LOCATED_IN', 'RUNS_STACK']);
+
+  // Person-scoped targets union the same way inside her list;
+  // the negated pair complements the union, AND stays empty.
+  for (const c of [
+    { q: "Lucia's clients in Seattle or Portland",
+      clientIds: ['CL-001', 'CL-003'] },
+    { q: "Lucia's clients except Seattle or Portland",
+      clientIds: ['CL-005', 'CL-006'] },
+    { q: "Lucia's clients in Seattle and Portland", clientIds: [] }
+  ]) {
+    const r = ask(c.q);
+    assert.deepEqual(r.personClients.clientIds, c.clientIds, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+  assert.equal(ask("Lucia's clients in Seattle or Portland")
+    .personClients.unionTargets, true);
+
+  // Union minus a named client: CL-001 is named only in the
+  // besides clause, never listed.
+  const minusOne = ask('clients in Seattle or Portland except CL-001');
+  assert.deepEqual(minusOne.targetFilter.clientIds, ['CL-003']);
+  assert.deepEqual(minusOne.targetFilter.excludedIds, ['CL-001']);
+  assert.match(minusOne.answer, /besides CL-001 · Rossi Fabrication \(1 of 2\)/);
+});

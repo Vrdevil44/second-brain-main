@@ -2868,10 +2868,28 @@ function negatedTargetIds(matchedTargets, tokens) {
   }
   return negated;
 }
-function targetPhraseFor(matchedTargets, negIds) {
+function targetPhraseFor(matchedTargets, negIds, joiner = " and ") {
   return matchedTargets
     .map((t) => `${negIds.has(t.id) ? "not " : ""}${TARGET_REL_PHRASE[t.type]} ${t.label}`)
-    .join(" and ");
+    .join(joiner);
+}
+
+// An "or" (Hinglish "ya") sitting between two target mentions
+// unions the targets ("in Seattle or Portland"); an "or" elsewhere
+// ("in Seattle, or stale ones") belongs to the state qualifier.
+function targetsJoinedByOr(matchedTargets, tokens) {
+  if (matchedTargets.length < 2) return false;
+  const GENERIC = new Set([
+    "decision", "record", "standard", "privacy", "law", "card",
+    "payments", "security", "requirements", "and", "wa", "ab", "or", "bc"
+  ]);
+  const positions = matchedTargets.flatMap((t) => t.label.toLowerCase()
+    .split(/[^a-z0-9-]+/).filter(Boolean)
+    .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x]))
+    .filter((x) => x.length >= 3 && !GENERIC.has(x))
+    .map((x) => tokens.indexOf(x)).filter((i) => i >= 0));
+  return positions.length > 1 && tokens.some((t, i) => t === "or"
+    && i > Math.min(...positions) && i < Math.max(...positions));
 }
 
 // Person-scoped client asks ("show Lucia's clients", "clients managed by
@@ -3012,15 +3030,21 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     negIds = new Set(matchedTargets.map((t) => t.id));
   }
   const negated = negIds.size > 0;
+  // "Lucia's clients in Seattle or Portland" unions the targets
+  // inside her list, same as the plain target path; a negated
+  // pair ("except Seattle or Portland") already complements the
+  // union through the per-target negation below.
+  const orUnion = !negated && targetsJoinedByOr(matchedTargets, tokens);
   const targetPhrase = matchedTargets.length
-    ? targetPhraseFor(matchedTargets, negIds)
+    ? targetPhraseFor(matchedTargets, negIds, orUnion ? " or " : " and ")
     : "";
   if (matchedTargets.length) {
-    const keep = (c) => matchedTargets.every((t) => {
-      const held = edges.some((e) =>
-        e?.type === t.type && e?.source === c.id && e?.target === t.id);
-      return negIds.has(t.id) ? !held : held;
-    });
+    const holds = (c, t) => edges.some((e) =>
+      e?.type === t.type && e?.source === c.id && e?.target === t.id);
+    const keep = (c) => orUnion
+      ? matchedTargets.some((t) => holds(c, t))
+      : matchedTargets.every((t) =>
+        negIds.has(t.id) ? !holds(c, t) : holds(c, t));
     managed = managed.filter(keep);
     techLead = techLead.filter(keep);
   }
@@ -3139,6 +3163,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     notHeldIds: notHeld.map((c) => String(c.label).split(" ")[0]),
     targetIds: matchedTargets.map((t) => t.id),
     targetTypes: [...new Set(matchedTargets.map((t) => t.type))],
+    unionTargets: orUnion,
     targetNegated: negated,
     negatedTargetIds: [...negIds],
     notInTargetIds: matchedTargets.length
@@ -3340,8 +3365,12 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
 // and trailed unrelated records ("show stale clients in Seattle"
 // matched 10 records), and a named compliance standard matched every
 // record whose facts mention compliance. Multiple named targets are an
-// AND filter; a stale/fresh/missing qualifier filters by evaluated
-// state; negation returns the complement. Exclusive like the other
+// AND filter; an "or" (Hinglish "ya") between two named targets
+// unions them instead ("in Seattle or Portland" = both cities'
+// clients -- before this disjoint places answered none), and
+// "except Seattle and Portland" complements that union, never the
+// empty intersection. A stale/fresh/missing qualifier filters by
+// evaluated state; negation returns the complement. Exclusive like the other
 // direct answers: no token-search citations trail behind.
 // Target + exclusion ("clients in Seattle except CL-001", "clients
 // in healthcare except CL-006", Hinglish "Seattle ke clients CL-001
@@ -3376,10 +3405,20 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     REL_PHRASE[e?.type] && typeof e?.source === "string" && e.source.startsWith("client-"));
   const matchedTargets = matchClientTargets(nodes, edges, tokens);
   if (!matchedTargets.length) return null;
+  const targetTokensOf = (t) => t.label.toLowerCase()
+    .split(/[^a-z0-9-]+/).filter(Boolean)
+    .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x]))
+    .filter((x) => x.length >= 3
+      && !["decision", "record", "standard", "privacy", "law", "card",
+        "payments", "security", "requirements", "and", "wa", "ab", "or",
+        "bc"].includes(x));
+  const orUnion = targetsJoinedByOr(matchedTargets, tokens);
+  const holdsTarget = (clientId, t) =>
+    clientEdges.some((e) => e.source === clientId && e.target === t.id);
   const allClientIds = [...new Set(clientEdges.map((e) => e.source))];
-  let clientIds = allClientIds.filter((clientId) =>
-    matchedTargets.every((t) =>
-      clientEdges.some((e) => e.source === clientId && e.target === t.id)));
+  let clientIds = allClientIds.filter((clientId) => orUnion
+    ? matchedTargets.some((t) => holdsTarget(clientId, t))
+    : matchedTargets.every((t) => holdsTarget(clientId, t)));
   // Exclusion resolves from the marker side only, so the target name
   // itself ("except Seattle" = complement) is never read as a client
   // exclusion, and a named client/person is never read as negation.
@@ -3411,13 +3450,6 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     && /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ);
   const outsideTokens = englishMarker
     ? exclusionOutsideTokens(tokens, cleanQ) : tokens;
-  const targetTokensOf = (t) => t.label.toLowerCase()
-    .split(/[^a-z0-9-]+/).filter(Boolean)
-    .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x]))
-    .filter((x) => x.length >= 3
-      && !["decision", "record", "standard", "privacy", "law", "card",
-        "payments", "security", "requirements", "and", "wa", "ab", "or",
-        "bc"].includes(x));
   let baseTargets = englishMarker
     ? matchedTargets.filter((t) =>
       targetTokensOf(t).some((x) => outsideTokens.includes(x)))
@@ -3433,7 +3465,16 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // negated, listing 9 clients. A single target before the marker
   // ("Seattle walon ke alawa sab clients") stays the plain
   // complement: no base target sits before it.
-  if (hinglishMarker && matchedTargets.length > 1) {
+  // Hinglish roster complement with several targets ("Seattle aur
+  // Portland ke alawa sab clients"): "all" after the marker names
+  // every client minus the named groups (union), so the last
+  // target is not a scoped exclusion from the first.
+  const hinglishRosterComplement = hinglishMarker
+    && matchedTargets.length > 1
+    && tokens.indexOf("all") > tokens.findIndex((t) =>
+      ["besides", "except", "without"].includes(t));
+  if (hinglishMarker && matchedTargets.length > 1
+    && !hinglishRosterComplement) {
     const lastPosOf = (t) => Math.max(...targetTokensOf(t)
       .map((x) => sideTokens.lastIndexOf(x)));
     const excludedAt = Math.max(...matchedTargets.map(lastPosOf));
@@ -3447,8 +3488,21 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     && (englishMarker || hinglishMarker);
   if (scopedGroup) {
     clientIds = allClientIds.filter((clientId) =>
-      baseTargets.every((t) =>
-        clientEdges.some((e) => e.source === clientId && e.target === t.id)));
+      baseTargets.every((t) => holdsTarget(clientId, t)));
+  }
+  // Exclusion-side-only targets ("clients except Seattle and
+  // Portland", Hinglish "... ke alawa sab clients"): the excluded
+  // group is the UNION of the named targets, so the complement
+  // below leaves out both. Complementing the AND listed all 10,
+  // including the very clients asked to leave out.
+  const exceptUnion = (englishMarker && !baseTargets.length
+      && excludedTargets.length > 1)
+    || hinglishRosterComplement;
+  if (exceptUnion) {
+    const group = hinglishRosterComplement
+      ? matchedTargets : excludedTargets;
+    clientIds = allClientIds.filter((clientId) =>
+      group.some((t) => holdsTarget(clientId, t)));
   }
   // Person+target roster complement ("clients except those managed
   // by Lucia in Seattle", Hinglish "sab clients Lucia ke Seattle
@@ -3527,9 +3581,11 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // structured excludedIds only.
   const groupExcludedIds = [];
   if (scopedGroup) {
+    // Several excluded groups leave together (union): "running
+    // ARCH-02 except those in Seattle and Portland" drops both
+    // cities' clients from the base, not only clients in both.
     const removed = clientIds.filter((clientId) =>
-      excludedTargets.every((t) =>
-        clientEdges.some((e) => e.source === clientId && e.target === t.id)));
+      excludedTargets.some((t) => holdsTarget(clientId, t)));
     groupExcludedIds.push(...removed);
     clientIds = clientIds.filter((id) => !removed.includes(id));
   }
@@ -3557,7 +3613,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ? targetPhraseFor(phraseTargets, negIds)
     : phraseTargets
       .map((t) => `${REL_PHRASE[t.type]} ${t.label}`)
-      .join(" and ");
+      .join(orUnion || exceptUnion ? " or " : " and ");
   const besidesPart = personComplement
     ? ""
     : excludedPerson && heldExcluded.length
@@ -3613,6 +3669,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ])].sort(),
     excludedState: stateGroup ? stateGroup.state : null,
     excludedTargetIds: scopedGroup ? excludedTargets.map((t) => t.id) : [],
+    unionTargets: Boolean(orUnion || exceptUnion),
     negatedTargetIds: [...negIds],
     excludedPersonId: excludedPerson ? excludedPerson.id : null,
     unknownIds,
@@ -4491,6 +4548,8 @@ export function askSyntheticRecords({
         types: targetFilter.types,
         clientIds: targetFilter.clientIds,
         excludedIds: targetFilter.excludedIds,
+        ...(targetFilter.unionTargets
+          ? { unionTargets: true } : {}),
         ...(targetFilter.negatedTargetIds.length
           && targetFilter.targetIds.length > 1
           ? { negatedTargetIds: targetFilter.negatedTargetIds } : {}),
@@ -4528,6 +4587,8 @@ export function askSyntheticRecords({
         notHeldIds: personClients.notHeldIds,
         targetIds: personClients.targetIds,
         targetTypes: personClients.targetTypes,
+        ...(personClients.unionTargets
+          ? { unionTargets: true } : {}),
         targetNegated: personClients.targetNegated,
         ...(personClients.negatedTargetIds.length
           && personClients.targetIds.length > 1
