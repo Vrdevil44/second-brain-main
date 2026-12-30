@@ -10,21 +10,18 @@
   <link rel="stylesheet" href="docs.css">
   <link rel="stylesheet" href="kb.css">
 </head>
-<body>
-  <header class="dx-top">
-    <a class="dx-back" href="index.html">← Brain graph</a>
+<body class="kbp">
+  <header class="kb-head">
     <h1>Knowledge Base</h1>
-    <nav class="dx-tabs" id="dx-tabs" aria-label="Knowledge Base sections">
-      <button type="button" data-tab="dashboard" class="on">Dashboard</button>
-      <button type="button" data-tab="questions">Pending questions</button>
-      <button type="button" data-tab="feed">Log feed</button>
-      <button type="button" data-tab="process">Process graph</button>
-      <button type="button" data-tab="admin">Admin</button>
-    </nav>
     <span class="dx-badge" id="dx-mode">checking…</span>
-    <button type="button" id="dx-reload" class="dx-btn dx-ghost">Reload</button>
+    <span class="kb-spacer"></span>
+    <button type="button" id="kb-docs" class="dx-btn dx-ghost" aria-pressed="false">Show docs</button>
+    <a class="dx-btn dx-ghost" href="docs.html">Documentation</a>
+    <a class="dx-btn dx-ghost" href="hands.html">Hands</a>
+    <a class="kb-x" href="index.html" aria-label="Back to the brain graph">×</a>
   </header>
-  <main id="dx-main" class="dx-main"><p class="dx-muted">Loading…</p></main>
+  <main id="dx-main" class="kb-main"><p class="dx-muted">Loading…</p></main>
+  <aside id="kb-drawer" class="kb-drawer" hidden aria-label="Stage detail"></aside>
   <script src="config.js"></script>
   <script src="kb.js"></script>
 </body>
