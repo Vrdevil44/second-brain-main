@@ -5295,3 +5295,42 @@ test('46) ask seat synonym, zero-client region and shared manager+tech-lead pair
   assert.match(ask('Average users per client?').answer,
     /Average users per client: 56\.5/);
 });
+
+test('47) ask combined-state count ranking, pool share and ordinal answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-combined-count-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Combined-state count ranking scopes to the composite set;
+  // before, the overall most-clients ranking (4 each) answered.
+  // Both-state clients: Lucia 3, Harpreet 3, Kevin 1, Tom 0.
+  assert.match(ask('Which manager has the most stale and missing-info clients?').answer,
+    /Most stale and missing info clients by manager: tie between Harpreet Gill and Lucia Fernandez \(3 each\)\./);
+  assert.match(ask('Which account manager has most clients that are both stale and missing information?').answer,
+    /Most stale and missing info clients by manager: tie between Harpreet Gill and Lucia Fernandez \(3 each\)\./);
+  assert.match(ask('stale aur missing-info dono wale sabse zyada clients kis manager ke paas hain?').answer,
+    /Most stale and missing info clients by manager: tie between Harpreet Gill and Lucia Fernandez \(3 each\)\./);
+  // Stale-or-missing is all 10 clients; Yuki leads tech leads at 4.
+  assert.match(ask('Which tech lead has the most stale or missing-info clients?').answer,
+    /Most stale or missing info clients by tech lead: Yuki Tanabe \(4 of 4\)\./);
+  // Ordinal count rank, ties at the picked value named together.
+  assert.match(ask('second manager by stale and missing-info clients?').answer,
+    /Second manager by stale and missing info clients: Harpreet Gill and Lucia Fernandez \(3 each, rank 2 of 4 managers\)\./);
+
+  // Pool share: each group's slice of the state pool. The fresh
+  // pool is empty, so the share is undefined, never a fake 0%.
+  assert.match(ask('What share of fresh clients does each account manager hold?').answer,
+    /Share of fresh clients by manager: no fresh clients \(0 of 10\), so the share is undefined for every manager\./);
+  assert.match(ask('What share of stale clients does each manager hold?').answer,
+    /Share of stale clients by manager: Harpreet Gill 40\.0% \(4 of 10\); Lucia Fernandez 40\.0% \(4 of 10\); Kevin Nakamura 10\.0% \(1 of 10\); Tom Becker 10\.0% \(1 of 10\)\./);
+
+  // Guards: shared-manager, combined list and fresh count unchanged.
+  assert.match(ask('Which clients share the same manager?').answer,
+    /Clients sharing a manager:/);
+  assert.match(ask('stale and missing-info clients').answer,
+    /Stale and missing info records \(7, oldest first\):/);
+  assert.match(ask('fresh clients per account manager?').answer,
+    /Fresh clients per manager: Harpreet Gill 0 of 4 \(0%\); Lucia Fernandez 0 of 4 \(0%\)/);
+});

@@ -1933,16 +1933,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const stateGroupKinds = STATE_GROUP_KINDS.filter((g) =>
     g.words.some((w) => meaningful.includes(w)) &&
     (!g.also || g.also.some((w) => meaningful.includes(w))));
+  // Combined-state, pool-share and ordinal count forms join the
+  // same path: "which manager has the most stale and missing-info
+  // clients?" / "which tech lead has the most stale or
+  // missing-info clients?" scope the count to the composite set
+  // (before, the overall manager ranking or the combined record
+  // list answered), "what share of fresh clients does each
+  // manager hold?" wants each group's slice of the state pool
+  // (before, the overall most-clients ranking answered), and
+  // "second manager by stale and missing-info clients?" wants
+  // that rank, the ordinal alone being the trigger.
   const stateGroupAsk = stateGroupKinds.length === 1 &&
-    aggregateStateParts.length === 1 &&
+    (aggregateStateParts.length === 1 ||
+      (aggregateStateParts.length === 2 && combinedStates)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "each", "per",
       "many", "highest", "lowest", "percentage", "percent",
-      "proportion", "by", "grouped", "top"].includes(t)) &&
+      "proportion", "by", "grouped", "top", "share",
+      "second", "third", "fourth", "fifth",
+      "2nd", "3rd", "4th", "5th"].includes(t)) &&
     !meaningful.some((t) => ["users", "user", "devices", "device",
       "questions", "question", "oldest", "newest", "attention",
       "changed", "changes", "change", "update", "updates",
-      "both", "pair", "pairs", "together", "share", "shared",
+      "pair", "pairs", "together", "shared",
       "sharing", "same"].includes(t))
     ? stateGroupKinds[0] : null;
   if (stateGroupAsk && evaluatedRecords.length) {
@@ -1978,7 +1991,42 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         ? r.share === edge.share : r.count === edge.count);
       const pct = (r) => `${Math.round(r.share * 1000) / 10}%`;
       const leaderText = leaders.map((r) => r.name).join(" and ");
-      const headline = byShare
+      // Pool-share form ("what share of fresh clients does each
+      // manager hold?"): each group's slice of the whole state
+      // pool, distinct from the within-group rate the percentage
+      // form ranks by. An empty pool has no shares to slice: say
+      // undefined, never a fabricated 0% share.
+      const poolTotal = evaluatedRecords.filter((r) =>
+        clientInStateGroup(state, r)).length;
+      const wantsPoolShare = meaningful.includes("share");
+      const poolShareOf = (r) => poolTotal > 0
+        ? `${(Math.round((r.count / poolTotal) * 1000) / 10).toFixed(1)}%`
+        : "undefined";
+      const poolShareHeadline = wantsPoolShare
+        ? poolTotal > 0
+          ? `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${poolShareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}.`
+          : `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: no ${stateLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${stateGroupAsk.noun}.`
+        : null;
+      // Ordinal form: that rank in the group counts, ties at the
+      // picked value named together, like the footprint ordinal.
+      const COUNT_ORDINALS = { second: 2, "2nd": 2, third: 3,
+        "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
+      const ordinalWord = meaningful.find((t) => COUNT_ORDINALS[t]);
+      const ordinal = ordinalWord ? COUNT_ORDINALS[ordinalWord] : null;
+      const ranked = wantsFewest ? [...rows].reverse() : rows;
+      const ordinalPick = ordinal && ordinal <= ranked.length
+        ? ranked[ordinal - 1] : null;
+      const ordinalLeaders = ordinalPick
+        ? ranked.filter((r) => r.count === ordinalPick.count) : [];
+      const ordinalHeadline = ordinalPick
+        ? (() => {
+            const word = ordinalWord.replace(/^\d/, (d) =>
+              ["", "first", "second", "third", "fourth", "fifth"][Number(d)]);
+            const names = ordinalLeaders.map((r) => r.name).join(" and ");
+            return `${word[0].toUpperCase()}${word.slice(1)} ${stateGroupAsk.noun} by ${stateLabel} clients: ${names} (${ordinalPick.count} each, rank ${ordinal} of ${rows.length} ${stateGroupAsk.plural}).`;
+          })()
+        : null;
+      const headline = ordinalHeadline || poolShareHeadline || (byShare
         ? leaders.length > 1
           ? `${wantsFewest ? "Lowest" : "Highest"} ${stateLabel} share by ${stateGroupAsk.noun}: tie between ${leaderText} (${pct(edge)} each).`
           : `${wantsFewest ? "Lowest" : "Highest"} ${stateLabel} share by ${stateGroupAsk.noun}: ${leaderText} (${pct(edge)}, ${edge.count} of ${edge.total}).`
@@ -1986,7 +2034,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? `Fewest ${stateLabel} clients by ${stateGroupAsk.noun}: ${leaderText} (${edge.count} each).`
           : leaders.length > 1
             ? `Most ${stateLabel} clients by ${stateGroupAsk.noun}: tie between ${leaderText} (${edge.count} each).`
-            : `Most ${stateLabel} clients by ${stateGroupAsk.noun}: ${leaderText} (${edge.count} of ${edge.total}).`;
+            : `Most ${stateLabel} clients by ${stateGroupAsk.noun}: ${leaderText} (${edge.count} of ${edge.total}).`);
       parts.push(`${headline} ${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients per ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${r.count} of ${r.total} (${pct(r)}${r.clients.length ? `: ${r.clients.join(", ")}` : ""})`).join("; ")}.`);
     }
   }
@@ -2214,13 +2262,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // Sharing BOTH roles ("clients that share the same manager and
   // the same tech lead") wants pair groups of 2+, not the manager
   // list alone that used to answer and drop the tech-lead half.
-  const wantsSharedPair = !stateGroupFootprintAsk && !wantsRolePair && wantsSharedRole &&
+  const wantsSharedPair = !stateGroupAsk && !stateGroupFootprintAsk && !wantsRolePair && wantsSharedRole &&
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
-  const wantsSharedManager = !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
+  const wantsSharedManager = !stateGroupAsk && !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
     meaningful.some((t) => ["manager", "managers"].includes(t));
-  const wantsSharedTechLead = !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
+  const wantsSharedTechLead = !stateGroupAsk && !stateGroupFootprintAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
   // Record-age asks ("average age of records?", "median record age")
@@ -3617,7 +3665,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`Difference: ${countA} ${labelA} vs ${countB} ${labelB}, ${verdict}.`);
     }
     if (combinedStates && !wantsPercentage && !wantsStateDifference
-      && !stateGroupFootprintAsk) {
+      && !stateGroupAsk && !stateGroupFootprintAsk) {
       const inCombined = oldestFirst.filter((r) =>
         clientInStateGroup(aggregateStates, r));
       const label = stateGroupLabel(aggregateStates);
