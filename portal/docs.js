@@ -78,7 +78,7 @@
     const answers = () => { const a = {}; for (const [id, { q, inp }] of Object.entries(fields)) { if (q.type === 'boolean') a[id] = inp.checked; else if (q.type === 'number') { if (inp.value !== '') a[id] = Number(inp.value); } else if (q.type === 'string[]') a[id] = inp.value.split(',').map((s) => s.trim()).filter(Boolean); else if (inp.value !== '') a[id] = inp.value; } return a; };
     const refresh = async () => {
       const im = fields.identityModel.inp.value; const { templates } = await api('/templates?condition=' + encodeURIComponent(im));
-      preview.replaceChildren(el('strong', { text: 'The brain will create, as drafts to review: ' }), templates.length + ' documents (' + templates.map((t) => t.title).join(', ') + '), plus password pointers and configuration skeletons for the ' + im + ' setup.');
+      preview.replaceChildren(el('strong', { text: 'Starting from ' + templates.length + ' templates that fit the ' + im + ' setup. ' }), 'The brain creates them as drafts for review, plus password pointers and configuration skeletons. The exact counts are shown the moment it is created.');
     };
     fields.identityModel.inp.addEventListener('change', refresh); refresh().catch(() => {});
     const go2 = async () => { const a = answers(); if (!a.name) { msg = { err: true, text: 'A client name is needed.' }; render(); return; } try { const r = await api('/onboard', { method: 'POST', body: a }); msg = { text: 'Created ' + r.organization.name + ': ' + r.created.documents + ' documents, ' + r.created.passwords + ' password pointers, ' + r.created.configurations + ' configurations. Review each one.' }; view = { ...view, tab: 'orgs', orgId: r.orgId, sub: 'documents', level: '' }; render(); } catch (e) { fail(e); } };
@@ -150,12 +150,27 @@
       el('div', { class: 'dx-form' }, el('label', {}, 'Vendor', f.vendor), el('label', {}, 'Model', f.model), el('label', {}, 'Serial', f.serial), el('label', {}, 'OS / firmware', f.os), el('label', { class: 'wide' }, 'Notes', f.notes)),
       el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', onclick: save(), text: 'Save' }), el('button', { type: 'button', class: 'dx-btn', onclick: save({ status: 'verified', lastVerified: today() }), text: 'Verify, still correct' }), el('button', { type: 'button', class: 'dx-btn', onclick: back('cfgId'), text: 'Back' })));
   }
+  const renderVars = (t, org) => String(t || '').replace(/\{\{(\w+)\}\}/g, (m, k) => { const v = k === 'orgName' ? org.name : org[k]; return v === undefined ? m : Array.isArray(v) ? v.join(', ') : String(v); });
   async function renderTemplates() {
-    const pack = window.DOC_PACK.categories;
-    return el('div', {}, el('div', { class: 'dx-note', text: 'Guide pack: ' + pack.length + ' categories in our own wording, synthetic examples only, no real secrets. Not every company needs every section: a guide drops the parts that do not fit the client (for example cloud only clients skip the on premises steps). The editor is free text, so add or remove anything.' }),
-      ...pack.map((c) => el('div', { class: 'dx-card' }, el('h2', { text: c.name }),
-        ...c.guides.map((g) => el('div', { class: 'dx-inner' }, el('strong', { text: g.title }), el('p', { class: 'dx-muted', text: g.sections.filter((x) => x.h !== 'Header').map((x) => x.h + (x.when ? ' (' + x.when.join('/') + ')' : '')).join(' · ') }))))));
+    const [{ templates, categories, templateStandardUrl }, { organizations }] = await Promise.all([api('/templates'), api('/orgs')]);
+    const pick = el('select', { 'aria-label': 'Apply to client' }, ...organizations.map((o) => el('option', { value: o.orgId, text: o.name + ' (' + o.identityModel + ')' })));
+    const apply = async (t) => {
+      const org = organizations.find((o) => o.orgId === pick.value); if (!org) { msg = { err: true, text: 'Add a client first (Onboard).' }; render(); return; }
+      if ((t.conditions || []).length && !t.conditions.includes(org.identityModel)) { msg = { err: true, text: '"' + t.title + '" does not fit a ' + org.identityModel + ' client (it is for ' + t.conditions.join('/') + ').' }; render(); return; }
+      try {
+        const body = ['# ' + t.title, '', renderVars(t.bodyTemplate, org), '', ...(t.sections || []).flatMap((x) => ['## ' + (x.title || x), '_Fill in for this client._', ''])].join('\n');
+        const r = await api('/orgs/' + encodeURIComponent(org.orgId) + '/documents', { method: 'POST', body: { title: t.title, level: t.level, domain: t.domain, conditions: t.conditions, body, status: 'draft' } });
+        msg = { text: 'Applied "' + t.title + '" to ' + org.name + ' as a draft.' }; view = { ...view, tab: 'orgs', orgId: org.orgId, sub: 'documents', level: '', cat: null, docId: (r.document || {}).docId || null }; render();
+      } catch (e) { fail(e); }
+    };
+    const fits = (t) => { const org = organizations.find((o) => o.orgId === pick.value); return !org || !(t.conditions || []).length || t.conditions.includes(org.identityModel); };
+    return el('div', {}, el('div', { class: 'dx-note', text: templates.length + ' templates in ' + categories.length + ' categories (' + (templateStandardUrl ? 'IT Dock standard' : 'standard') + '). Pick a client, then Apply: the template becomes a draft with its sections. Templates that do not fit the client\'s setup say so. The editor is free text, so add or remove anything.' }),
+      el('div', { class: 'dx-card dx-inner' }, el('label', {}, 'Apply to client ', pick)),
+      ...categories.map((c) => el('div', { class: 'dx-card' }, el('h2', { text: c.label + ' · ' + c.count }),
+        ...templates.filter((t) => t.category === c.id).map((t) => el('div', { class: 'dx-inner' }, el('strong', { text: t.title }), ' ', pill('', t.level), ...(t.conditions || []).map((x) => pill('', x)), ' ', el('button', { type: 'button', class: 'dx-btn', onclick: () => apply(t), text: 'Apply to client' }), el('p', { class: 'dx-muted', text: (t.sections || []).map((x) => x.title || x).join(' · ') }))))));
   }
+
+
 
   document.getElementById('dx-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go({ tab: b.dataset.tab, orgId: null, docId: null, pwId: null, cfgId: null }); });
   document.getElementById('dx-reload').addEventListener('click', () => go({}));

@@ -78,6 +78,7 @@
       <a class="btn" id="open-hands" href="hands.html" title="Screen Hands: procedures, approvals, audit log">Hands</a>
       <a class="btn" id="open-mesh" href="mesh.html" title="Mesh world: core, clients, domains, end nodes">Mesh</a>
       <a class="btn" id="open-docs" href="docs.html" title="Documentation: organizations, assets, templates, revisions">Docs</a>
+      <button class="btn" id="open-export" type="button" title="Download the current synthetic snapshot as a file">Export</button>
       <button class="btn btn-primary" id="open-dump" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span>Dump</span>
@@ -238,7 +239,7 @@
     </div>
 
     <div id="dump-form-wrap">
-      <p class="muted small">Local synthetic mode: your note is saved as a dump file on this device. Nothing is sent anywhere.</p>
+      <p class="muted small">Local synthetic mode: your note is ingested by the brain running on this machine and linked to a client when it names one. Use Export to download.</p>
 
       <div class="callout callout-warn" id="dump-token-warning" hidden>
         <span>No token needed. Dumps stay on this device.</span>
@@ -270,7 +271,7 @@
         <button class="btn btn-ghost" type="button" id="dump-clear">Clear</button>
         <button class="btn btn-primary" type="button" id="dump-submit">
           <span class="spinner" aria-hidden="true"></span>
-          <span class="label">Save dump</span>
+          <span class="label">Ingest dump</span>
         </button>
       </div>
     </div>

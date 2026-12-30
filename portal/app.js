@@ -143,6 +143,8 @@ function expandQueryVariants(q, groups) {
 
     // The local synthetic MSP backend: read-only GETs of /api/msp/*.
     if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && /^\/api\/msp\/(summary|graph|ask|health|records|questions|changelog|export)/.test(u.pathname)) return;
+    // Dump ingest: one POST of the note text to the local synthetic backend. Nothing leaves this machine.
+    if (u.origin === new URL(CONFIG.mspBase).origin && m === 'POST' && u.pathname === '/api/msp/dump') return;
     throw new Error('Blocked by privacy rule: ' + m + ' ' + u.origin + u.pathname);
   }
 
@@ -2858,19 +2860,31 @@ function expandQueryVariants(q, groups) {
     finally { btn.disabled = false; label.textContent = orig; }
   }, true);
   // Dump: save the note as a JSON file on this device. Synthetic data only; nothing is sent.
-  function localDump() {
+  async function localDump() {
     const text = $('#dump-text').value;
     if (text.length > MAX_TEXT) { showSubmitError('The note is over 50,000 characters.'); return; }
-    if (!text.trim() && !dump.files.length) { showSubmitError('Nothing to save yet. Write a note or add a file.'); return; }
-    if (dump.files.length > MAX_FILES) { showSubmitError('Too many files. The limit is ' + MAX_FILES + '.'); return; }
-    for (const f of dump.files) { const err = validateFile(f.file); if (err) { showSubmitError(err); return; } }
-    const now = new Date(), pad = (n) => String(n).padStart(2, '0');
-    const day = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
-    const body = { kind: 'synthetic-local-dump', savedAt: now.toISOString(), note: text.trim(), files: dump.files.map((f) => ({ name: f.name, size: f.file.size })) };
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' })); a.download = 'synthetic-dump-' + day + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.json';
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    $('#dump-clear').click(); closeDump(); toast('Saved ' + a.download + ' (stays on this device)');
+    if (!text.trim()) { showSubmitError(dump.files.length ? 'Files are not ingested in local mode. Write a note to ingest.' : 'Nothing to ingest yet. Write a note.'); return; }
+    if (text.length > 15000) { showSubmitError('The local backend takes notes up to about 15,000 characters.'); return; }
+    try {
+      const r = await guardedFetch(CONFIG.mspBase + '/api/msp/dump', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text.trim() }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { showSubmitError('The brain did not take it: ' + (j.error || 'HTTP ' + r.status)); return; }
+      const linked = (j.linkedClients || []).length;
+      $('#dump-clear').click(); closeDump(); void refreshNeedsYou();
+      toast('Ingested ' + j.dumpId + (linked ? ', linked to ' + linked + ' client' + (linked > 1 ? 's' : '') : ', no client matched') + '. Use Export to download.');
+    } catch { showSubmitError('The backend is not answering. Nothing was ingested.'); }
   }
+  // Export: a separate download of the current synthetic snapshot (GET /api/msp/export).
+  async function localExport() {
+    try {
+      const snap = await mspGet('/api/msp/export');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' }));
+      a.download = 'brain-export-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('Exported ' + snap.recordCount + ' records to ' + a.download);
+    } catch { toast('Export failed: the backend is not answering.', 'err'); }
+  }
+  { const b = $('#open-export'); if (b) b.addEventListener('click', localExport); }
   // Ask: the local deterministic answer (no LLM, synthetic records + graph nodes).
   async function localAsk() {
     const input = $('#askbar-input'), q = input.value.trim(); if (!q) return;
@@ -3366,7 +3380,7 @@ function expandQueryVariants(q, groups) {
     const btn = $('#dump-submit');
     btn.disabled = on;
     btn.classList.toggle('loading', on);
-    btn.querySelector('.label').textContent = on ? 'Saving…' : (dump.session ? 'Retry' : 'Save dump');
+    btn.querySelector('.label').textContent = on ? 'Saving…' : (dump.session ? 'Retry' : 'Ingest dump');
     $('#dump-clear').disabled = on;
     $('#close-dump').disabled = on;
     textEl.readOnly = on;
@@ -3485,7 +3499,7 @@ function expandQueryVariants(q, groups) {
     renderFiles();
     renderFileErrors([]);
     clearSubmitError();
-    $('#dump-submit .label').textContent = 'Save dump';
+    $('#dump-submit .label').textContent = 'Ingest dump';
     $('#dump-success').hidden = true;
     $('#dump-form-wrap').hidden = false;
   }

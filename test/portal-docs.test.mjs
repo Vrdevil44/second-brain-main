@@ -21,7 +21,6 @@ test('docs page never stores or shows a secret and says so', () => {
 
 test('docs page is honest when the backend is down and about placeholder guides', () => {
   assert.match(js, /The backend is not answering/);
-  assert.match(js, /in our own wording, synthetic examples only/);
   assert.match(js, /placeholder: press Load guide structure/);
 });
 
@@ -33,4 +32,9 @@ test('org page has a grouped sidebar (documents by category, records, review)', 
   const js = readFileSync('portal/docs.js', 'utf8');
   assert.match(js, /dx-side/); assert.match(js, /Documentation/); assert.match(js, /Records/);
   assert.match(js, /DOC_PACK\.categories/);
+});
+
+test('templates tab applies backend templates to a client; onboarding states counts honestly', () => {
+  const js = readFileSync('portal/docs.js', 'utf8');
+  assert.match(js, /Apply to client/); assert.match(js, /does not fit a/); assert.match(js, /exact counts are shown/);
 });

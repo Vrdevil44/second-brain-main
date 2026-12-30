@@ -41,6 +41,24 @@
   }
   function startPulse() { pulse = 1; const t0 = performance.now(); (function f(now) { pulse = Math.max(0, 1 - (now - t0) / 1400); Graph.nodeVal(Graph.nodeVal()); if (pulse > 0) requestAnimationFrame(f); })(t0); }
 
+  /* Growth replay: the mesh is rebuilt from the core outward, layer by layer, so you can watch it grow.
+   * Live patching pauses while it plays, then the real graph returns. */
+  let replaying = false;
+  async function replay() {
+    if (replaying || !Graph) return; replaying = true; $('mesh-replay').disabled = true;
+    const all = [...byId.values()]; const links = data.links.map((l) => ({ source: l.source.id || l.source, target: l.target.id || l.target, relation: l.relation }));
+    const order = (n) => (n.kind === 'core' ? 0 : n.kind === 'organization' ? 1 : n.kind === 'domain-hub' ? 2 : 3);
+    const sorted = [...all].sort((a, b) => order(a) - order(b));
+    const total = sorted.length; const step = Math.max(1, Math.ceil(total / 40));
+    for (let i = step; i <= total + step; i += step) {
+      const ids = new Set(sorted.slice(0, i).map((n) => n.id));
+      Graph.graphData({ nodes: sorted.slice(0, i), links: links.filter((l) => ids.has(l.source) && ids.has(l.target)).map((l) => ({ ...l })) });
+      $('mesh-count').textContent = 'replay: ' + Math.min(i, total) + ' / ' + total + ' nodes';
+      await new Promise((r) => setTimeout(r, 160));
+    }
+    Graph.graphData(data); $('mesh-count').textContent = total + ' nodes · ' + data.links.length + ' links'; replaying = false; $('mesh-replay').disabled = false; Graph.zoomToFit(600, 40);
+  }
+
   function init() {
     const stage = $('mesh-stage');
     Graph = window.ForceGraph3D({ controlType: 'orbit' })(stage)
@@ -54,6 +72,7 @@
       .linkDirectionalParticles((l) => (l.relation === 'REMEMBERS' ? 2 : 0)).linkDirectionalParticleWidth(1.6)
       .onNodeClick((n) => { select(n); const d = 90 + (SIZE[n.kind] || 3) * 2; const r = 1 + d / Math.hypot(n.x || 1, n.y || 1, n.z || 1); Graph.cameraPosition({ x: (n.x || 0) * r, y: (n.y || 0) * r, z: (n.z || 0) * r }, n, 900); });
     window.addEventListener('resize', () => Graph.width(stage.clientWidth).height(stage.clientHeight));
+    $('mesh-replay').addEventListener('click', replay);
     stage.dataset.ready = '1';
   }
 
@@ -70,6 +89,7 @@
   }
 
   async function load(first) {
+    if (replaying) return;
     try {
       const r = await fetch(BASE + '/api/doc/graph', { cache: 'no-store' }); if (!r.ok) throw new Error('http ' + r.status);
       const g = await r.json(); counts = g.counts;

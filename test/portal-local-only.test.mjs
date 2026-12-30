@@ -55,9 +55,9 @@ test('demo vitals show real synthetic facts, LOCAL chip, no stale sync age', () 
 
 test('Dump panel copy is truthful in local synthetic mode', () => {
   assert.ok(!/private repo|daily-dump|Dumping needs a GitHub token/.test(html), 'no stale private-repo dump copy');
-  assert.match(html, /Nothing is sent anywhere/);
+  assert.match(html, /ingested by the brain running on this machine/);
   assert.match(app, /\$\('#dump-token-warning'\)\.hidden = true;/);
-  assert.match(html, /Save dump/);
+  assert.match(html, /Ingest dump/);
 });
 
 test('Updates and Settings tell the local truth, no token prompt', () => {
@@ -210,4 +210,18 @@ test('portal shows a live/fallback needs-you line and a proof line under Ask ans
   assert.match(app, /async function refreshNeedsYou\(\)/);
   assert.match(app, /FALLBACK · backend offline/);
   assert.match(app, /Proof: answered by the local/);
+});
+
+test('Dump ingests to the local backend (no download), Export is a separate button', async () => {
+  const { readFileSync } = await import('node:fs');
+  const app = readFileSync('portal/app.js', 'utf8'); const html = readFileSync('portal/index.html', 'utf8');
+  assert.match(app, /\/api\/msp\/dump/); assert.match(app, /async function localExport/);
+  const dumpFn = app.slice(app.indexOf('async function localDump'), app.indexOf('async function localExport'));
+  assert.doesNotMatch(dumpFn, /\.download\s*=/);
+  assert.match(html, /id="open-export"/);
+});
+test('Hands audit shows newest first and hides null details', async () => {
+  const { readFileSync } = await import('node:fs');
+  const h = readFileSync('portal/hands.js', 'utf8');
+  assert.doesNotMatch(h, /\.reverse\(\)\.map\(\(e\)/); assert.match(h, /v !== null/);
 });
