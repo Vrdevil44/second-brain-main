@@ -143,7 +143,7 @@ function expandQueryVariants(q, groups) {
 
     // The local synthetic MSP backend: read-only GETs of /api/msp/*.
     if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && /^\/api\/msp\/(summary|graph|ask|health|records|questions|changelog|export)/.test(u.pathname)) return;
-    if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && u.pathname === '/api/doc/graph') return;
+    if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && (u.pathname === '/api/doc/graph' || u.pathname === '/api/doc/orgs')) return;
     // Dump ingest: one POST of the note text to the local synthetic backend. Nothing leaves this machine.
     if (u.origin === new URL(CONFIG.mspBase).origin && m === 'POST' && u.pathname === '/api/msp/dump') return;
     throw new Error('Blocked by privacy rule: ' + m + ' ' + u.origin + u.pathname);
@@ -1086,7 +1086,7 @@ function expandQueryVariants(q, groups) {
     const baseNodes = (base.nodes || []).filter((n) => !n.docWorld && n.id !== 'core');
     const baseEdges = (base.edges || []).filter((e) => !(e.docWorld));
     const nodes = baseNodes.slice(); const edges = baseEdges.slice();
-    nodes.push({ id: 'core', name: 'Core intelligence', label: 'Core intelligence: soul + memory', domain: 'core', kind: 'core', size: 24, gravity: 1, factCount: 0, docWorld: true });
+    nodes.push({ id: 'core', name: 'Core intelligence', label: 'Core intelligence: the brain\u2019s own memory. It holds the company and every client, and checks them for stale facts.', domain: 'core', kind: 'core', size: 24, gravity: 1, factCount: 0, docWorld: true });
     // Hierarchy: core -> the MSP company (e.g. Aldercrest) -> its clients. Without a company node, core links to the clients.
     const companies = baseNodes.filter((n) => /^msp-/.test(String(n.id)));
     if (companies.length) for (const c of companies) edges.push({ source: 'core', target: c.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 2, docWorld: true });
@@ -1099,15 +1099,24 @@ function expandQueryVariants(q, groups) {
       if (isOrg) edges.push({ source: companies.length ? companies[0].id : 'core', target: n.id, relation: companies.length ? 'SERVED_BY' : 'REMEMBERS', type: companies.length ? 'SERVED_BY' : 'REMEMBERS', weight: 1, docWorld: true });
     }
     for (const e of (doc && doc.edges) || []) edges.push({ source: e.source, target: e.target, relation: e.relation, type: e.relation || 'PART_OF', weight: 1, docWorld: true });
-    // Core is connected to everything that anchors a client: every client record, client organization and domain hub.
-    for (const n of (doc && doc.nodes) || []) if ((n.kind === 'organization' || n.kind === 'domain-hub') && !linked.has(n.id)) { edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 0.4, docWorld: true }); linked.add(n.id); }
+    // Shared links between clients, so the graph is a web and not only a star around the core.
+    const shared = new Set(); const addShared = (s, t, rel, w) => { const k = [s, t].sort().join('|') + rel; if (s === t || shared.has(k)) return; shared.add(k); edges.push({ source: s, target: t, relation: rel, type: rel, weight: w, docWorld: true }); };
+    const nb = new Map(); for (const e of baseEdges) { if (e.source === 'core' || e.target === 'core') continue; for (const [x, y] of [[e.source, e.target], [e.target, e.source]]) { if (!/^client-/.test(String(x)) || /^client-/.test(String(y)) || /^msp-/.test(String(y))) continue; (nb.get(x) || nb.set(x, new Set()).get(x)).add(y); } }
+    const cl = [...nb.keys()]; for (const x of cl) { const scored = cl.filter((y) => y !== x).map((y) => [y, [...nb.get(x)].filter((v) => nb.get(y).has(v)).length]).filter((p) => p[1] >= 2).sort((p, q) => q[1] - p[1]).slice(0, 2); for (const [y, n] of scored) addShared(x, y, 'SIMILAR_TO', Math.min(2, n / 2)); }
+    const orgs = (doc && doc.orgs) || []; const byStack = new Map(); for (const o of orgs) { const k = [o.identityModel, o.mfaProvider, o.backupPlatform].join('|'); (byStack.get(k) || byStack.set(k, []).get(k)).push(o.orgId); }
+    for (const ids of byStack.values()) for (let i = 1; i < ids.length; i++) addShared(ids[i - 1], ids[i], 'SAME_STACK', 1);
+    const byModel = new Map(); for (const o of orgs) (byModel.get(o.identityModel) || byModel.set(o.identityModel, []).get(o.identityModel)).push(o.orgId);
+    for (const ids of byModel.values()) for (let i = 1; i < ids.length; i += 2) addShared(ids[i - 1], ids[i], 'SAME_STACK', 0.6);
+    // Core links to the main level only: the company, every client record and every client organization. Everything else hangs below those.
+    for (const n of (doc && doc.nodes) || []) if (n.kind === 'organization' && !linked.has(n.id)) { edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 0.4, docWorld: true }); linked.add(n.id); }
     return Object.assign({}, base, { nodes, edges });
   }
   async function loadDocWorld(live) {
     try {
       const r = await guardedFetch(CONFIG.mspBase + '/api/doc/graph', { cache: 'no-store' }); if (!r.ok) return false;
       const doc = await r.json();
-      const sig = JSON.stringify([doc.counts, (doc.nodes || []).map((n) => n.id + (n.status || '')), (doc.edges || []).length]);
+      try { const ro = await guardedFetch(CONFIG.mspBase + '/api/doc/orgs', { cache: 'no-store' }); if (ro.ok) doc.orgs = (await ro.json()).organizations || []; } catch { /* shared links need orgs; skip if unavailable */ }
+      const sig = JSON.stringify([doc.counts, (doc.nodes || []).map((n) => n.id + (n.status || '')), (doc.edges || []).length, (doc.orgs || []).length]);
       if (sig === docWorldSig) return false;
       docWorldSig = sig; graphData = mergeDocWorld(graphData, doc);
       if (Array.isArray(kindSlots)) for (const [k, hex] of DOC_KINDS) if (!kindSlots.some((x) => x.kind === k)) { kindSlots.push({ kind: k, hex }); if (kindHex) kindHex.set(k, hex); }

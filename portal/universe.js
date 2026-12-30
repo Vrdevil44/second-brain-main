@@ -153,6 +153,8 @@ function matchScore(text, query) {
     'GOVERNED_BY': '#2ed573',
     'PART_OF': '#c56cf0',
     'REMEMBERS': '#d9b8ff',
+    'SIMILAR_TO': '#7ee0f5',
+    'SAME_STACK': '#ffd479',
     'HAS_DOMAIN': '#6aa8ff',
     'CONTAINS_DOC': '#ff7ac6',
     'HAS_CONFIGURATION': '#ffb547',
@@ -3214,6 +3216,8 @@ function matchScore(text, query) {
     markFresh,
     eventPacket: (edge) => fireEventPacket(edge),
     pulseNode: (id) => pulseNodeRelations(id, 4),
+    // Core patrol: light the node and send packets along its relations and out of the core.
+    visit: (id) => { if (!S || !S.graph) return false; markFresh([id]); pulseNodeRelations(id, 3, 400); pulseNodeRelations('core', 1, 400); return true; },
     focusNode: (id) => {
       if (!S || !S.graph) return false;
       const node = S.graph.graphData().nodes.find((n) => n.id === id);

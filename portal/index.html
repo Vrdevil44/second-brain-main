@@ -74,6 +74,7 @@
     </div>
     <div class="topbar-actions">
       <button class="btn btn-icon" id="toggle-legend" type="button" title="Domains and relations" aria-label="Domains and relations" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5" transform="translate(0 -2)"/></svg></button>
+      <button class="btn btn-icon" id="toggle-patrol" type="button" title="Core patrol: the core checks each node for stale facts" aria-label="Core patrol" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 12l6-6"/></svg></button>
       <button class="btn" id="view-toggle" type="button" title="Switch view" aria-label="Toggle 3D / 2D view">2D</button>
       <a class="btn btn-icon" id="open-kb" href="kb.html" title="Knowledge Base: live board, questions, log, growth" aria-label="Knowledge Base"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16M8 16v-5M12 16V8M16 16v-8"/></svg><span class="sr-only">Knowledge</span></a>
       <a class="btn btn-icon" id="open-hands" href="hands.html" title="Screen Hands: record, learn, replay" aria-label="Screen Hands"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a5 5 0 0 1-4-2l-2-3a1.5 1.5 0 0 1 2.4-1.8L8 15"/></svg><span class="sr-only">Hands</span></a>
@@ -424,5 +425,6 @@
   <script src="vitals.js?v=__BUILD_ID__" defer></script>
   <script src="live.js?v=__BUILD_ID__" defer></script>
   <script src="ui-chrome.js?v=__BUILD_ID__" defer></script>
+  <script src="patrol.js?v=__BUILD_ID__" defer></script>
 </body>
 </html>

@@ -44,5 +44,5 @@ test('Clean chrome: icon top bar, left slide-out for domains and relations, core
   assert.match(html, /id="toggle-legend"/); assert.match(html, /ui-chrome\.js/);
   assert.match(html, /id="open-replay"[^>]*aria-label="Replay"/);
   assert.match(css, /body\.legend-open \.u-left/); assert.match(css, /#vitals-strip \{/);
-  assert.match(app, /Core is connected to everything/);
+  assert.match(app, /Core links to the main level/);
 });
