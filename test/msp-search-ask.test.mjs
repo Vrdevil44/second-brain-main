@@ -3567,3 +3567,125 @@ test('21) ask percentage denominator is the scoped remainder: roster-except, sib
       /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, c.q);
   }
 });
+
+test('22) ask person/target OR unions and state difference counts answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-union-diff-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline (asOf 2026-12-29, 30d window, QA-derived from
+  // graph.json): all 10 stale, 0 fresh; missing-info CL-001,
+  // CL-002, CL-003, CL-005, CL-008, CL-009, CL-010; complete
+  // CL-004, CL-006, CL-007. Lucia manages CL-001/003/005/006,
+  // Harpreet manages CL-004/008/009/010, Seattle holds CL-001.
+  // An "or" between two people, or between a target and a
+  // person, unions both lists; before this the second person
+  // was dropped and target+person intersected to CL-001 alone.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const luciaOrHarpreet = ['CL-001', 'CL-003', 'CL-004', 'CL-005',
+    'CL-006', 'CL-008', 'CL-009', 'CL-010'];
+  const seattleOrLucia = ['CL-001', 'CL-003', 'CL-005', 'CL-006'];
+
+  const assertListed = (r, clientIds, q) => {
+    assert.equal(r.ok, true, q);
+    assert.equal(r.matchedCount, 0, q);
+    for (const id of clientIds) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${q}: missing ${labels[id]}`);
+    }
+    for (const id of allIds.filter((id) => !clientIds.includes(id))) {
+      assert.ok(!r.answer.includes(labels[id]),
+        `${q}: ${labels[id]} must not be listed`);
+    }
+    if (clientIds.length === 0) assert.match(r.answer, /\bnone\b/i, q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  };
+
+  for (const c of [
+    { q: 'clients managed by Lucia or Harpreet?',
+      clientIds: luciaOrHarpreet, unionPeople: true },
+    { q: 'which clients does Lucia or Harpreet manage?',
+      clientIds: luciaOrHarpreet, unionPeople: true },
+    // Hinglish: ya = or.
+    { q: 'Lucia ya Harpreet ke clients',
+      clientIds: luciaOrHarpreet, unionPeople: true },
+    { q: 'which clients are in Seattle or managed by Lucia?',
+      clientIds: seattleOrLucia, unionPeople: false },
+    { q: 'Seattle ya Lucia ke clients',
+      clientIds: seattleOrLucia, unionPeople: false },
+    // State qualifier and percentage compose over the union:
+    // 2 of the 8 union clients are complete (CL-004, CL-006).
+    { q: 'clients managed by Lucia or Harpreet that are complete',
+      clientIds: ['CL-004', 'CL-006'], unionPeople: true },
+    { q: 'what percentage of clients managed by Lucia or Harpreet are complete?',
+      clientIds: ['CL-004', 'CL-006'], unionPeople: true,
+      matches: [/25% of 8/] }
+  ]) {
+    const r = ask(c.q);
+    for (const pattern of c.matches || []) assert.match(r.answer, pattern, c.q);
+    assert.deepEqual(r.personClients.clientIds, c.clientIds, c.q);
+    assert.equal(Boolean(r.personClients.unionPeople), c.unionPeople, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // The target-only OR inside one person's list stays an
+  // intersection with her list, never a union with all of it.
+  const inside = ask("Lucia's clients in Seattle or Portland");
+  assert.deepEqual(inside.personClients.clientIds, ['CL-001', 'CL-003']);
+  assertListed(inside, ['CL-001', 'CL-003'],
+    "Lucia's clients in Seattle or Portland");
+
+  // "clients that are stale or fresh" is the state union (all
+  // 10), not a stray node card.
+  const thatForm = ask('clients that are stale or fresh?');
+  assert.equal(thatForm.ok, true);
+  assert.match(thatForm.answer, /Stale or fresh records \(10/);
+  for (const id of allIds) {
+    assert.ok(thatForm.answer.includes(labels[id]),
+      `that-form missing ${labels[id]}`);
+  }
+
+  // Difference asks report both counts and the gap, exclusive:
+  // no trailing state list, no node card.
+  for (const c of [
+    { q: 'how many more stale clients than fresh clients are there?',
+      states: ['stale', 'fresh'], counts: [10, 0], difference: 10,
+      matches: [/10 stale vs 0 fresh/, /10 more stale than fresh/] },
+    { q: 'how many fewer complete than missing info clients?',
+      states: ['complete', 'missing-info'], counts: [3, 7], difference: -4,
+      matches: [/3 complete vs 7 missing info/,
+        /4 fewer complete than missing info/] },
+    { q: 'how many more missing info than complete clients?',
+      states: ['missing-info', 'complete'], counts: [7, 3], difference: 4,
+      matches: [/4 more missing info than complete/] },
+    // Hinglish: kitne zyada = how many more.
+    { q: 'stale clients fresh se kitne zyada hain?',
+      states: ['stale', 'fresh'], counts: [10, 0], difference: 10,
+      matches: [/10 more stale than fresh/] }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.ok, true, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.deepEqual(r.aggregate.stateDifference.states, c.states, c.q);
+    assert.deepEqual(r.aggregate.stateDifference.counts, c.counts, c.q);
+    assert.equal(r.aggregate.stateDifference.difference, c.difference, c.q);
+    for (const pattern of c.matches) assert.match(r.answer, pattern, c.q);
+    assert.doesNotMatch(r.answer,
+      /Stale records \(|Missing information \(|Decision Record/, c.q);
+  }
+});

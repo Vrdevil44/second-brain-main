@@ -1617,7 +1617,11 @@ const AGGREGATE_VOCAB = new Set([
   // info", "fresh or stale", "neither fresh nor stale"): without
   // these the double-state ask fell out of the aggregate vocabulary
   // into token noise and the second qualifier never applied.
-  "and", "or", "but", "both", "either", "neither", "nor"
+  "and", "or", "but", "both", "either", "neither", "nor",
+  // Difference asks ("how many more stale than fresh clients?",
+  // "clients that are stale or fresh"): without more/than/that the
+  // ask fell out of the vocabulary into a stray node card.
+  "more", "than", "fewer", "less", "that"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1726,6 +1730,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         || ["missing-info", "complete"].includes(s))
       && new Set(aggregateStateParts.map((s) =>
         ["fresh", "stale"].includes(s) ? "freshness" : "completeness")).size === 1);
+  // Difference asks ("how many more stale than fresh clients?",
+  // "how many fewer complete than missing info?", Hinglish "stale
+  // clients fresh se kitne zyada hain?" where zyada maps to most)
+  // want the count gap between two states, not the combined list
+  // the & join would otherwise print.
+  const wantsStateDifference = aggregateStateParts.length === 2
+    && ((meaningful.some((t) => ["more", "fewer", "less"].includes(t))
+      && meaningful.includes("than"))
+      || (meaningful.includes("most") && meaningful.includes("many")));
   const wantsVerification = !combinedStates
     && meaningful.some((t) => ["verification", "verify"].includes(t));
   const wantsAttention = !wantsVerification && meaningful.some((t) =>
@@ -1762,7 +1775,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsPercentage =
     meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
   const wantsStatusList =
-    !wantsPercentage && !combinedStates &&
+    !wantsPercentage && !combinedStates && !wantsStateDifference &&
     meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "missing", "questions", "question", "oldest", "newest", "attention",
@@ -1778,7 +1791,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which clients are missing information?" wants the missing-info queue
   // itself; token search matched stale-noise records instead.
   const wantsMissingList =
-    !wantsPercentage && !combinedStates &&
+    !wantsPercentage && !combinedStates && !wantsStateDifference &&
     meaningful.includes("missing") &&
     !meaningful.some((t) => ["questions", "question"].includes(t));
   const wantsNewest = !wantsChanges &&
@@ -1874,8 +1887,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which records are complete / incomplete?" wants records split by
   // missing-info reasons; "which clients are unverified?" wants the
   // never-verified queue. Token search matched fact words or nothing.
-  const wantsCompleteList = !wantsPercentage && !combinedStates && meaningful.some((t) => ["complete", "incomplete"].includes(t));
-  const wantsUnverifiedList = !wantsPercentage && !combinedStates && meaningful.includes("unverified");
+  const wantsCompleteList = !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.some((t) => ["complete", "incomplete"].includes(t));
+  const wantsUnverifiedList = !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.includes("unverified");
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
   // a stray systems node never named them. Coverage asks ("no tech
@@ -2183,7 +2196,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats || wantsPercentage || combinedStates;
+  let stateDifference = null;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -2212,7 +2226,26 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(`${share("Fresh", summary.fresh)}; ${share("Stale", summary.stale)}; ${share("Missing-info", summary.missingInfo)}.`);
       }
     }
-    if (combinedStates && !wantsPercentage) {
+    if (wantsStateDifference && !wantsPercentage) {
+      const [stateA, stateB] = aggregateStateParts;
+      const countA = evaluatedRecords.filter((r) =>
+        clientInStateGroup(stateA, r)).length;
+      const countB = evaluatedRecords.filter((r) =>
+        clientInStateGroup(stateB, r)).length;
+      const labelA = stateGroupLabel(stateA);
+      const labelB = stateGroupLabel(stateB);
+      const diff = countA - countB;
+      const verdict = diff > 0
+        ? `${diff} more ${labelA} than ${labelB}`
+        : diff < 0
+          ? `${-diff} fewer ${labelA} than ${labelB}`
+          : `no difference, equal numbers of ${labelA} and ${labelB}`;
+      stateDifference = {
+        states: [stateA, stateB], counts: [countA, countB], difference: diff
+      };
+      parts.push(`Difference: ${countA} ${labelA} vs ${countB} ${labelB}, ${verdict}.`);
+    }
+    if (combinedStates && !wantsPercentage && !wantsStateDifference) {
       const inCombined = oldestFirst.filter((r) =>
         clientInStateGroup(aggregateStates, r));
       const label = stateGroupLabel(aggregateStates);
@@ -2389,7 +2422,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     clientSizeRanking,
     nodeConnectionRanking,
     edgeGroupRankings,
-    clientFootprintRanking
+    clientFootprintRanking,
+    stateDifference
   };
 }
 
@@ -3003,6 +3037,121 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // whole roster.
   const matchedTargets = matchClientTargets(nodes, edges, tokens);
   const side = exclusion ? exclusionSideTokens(tokens, cleanQ) : [];
+  // OR-union across people / target+person ("clients managed by
+  // Lucia or Harpreet", "which clients are in Seattle or managed
+  // by Lucia?", Hinglish "Lucia ya Harpreet ke clients", "Seattle
+  // ya Lucia ke clients") wants the union of both lists. Before
+  // this only the first person answered (Harpreet silently
+  // dropped) and the target+person form intersected to the one
+  // client in both. An "or" between two targets alone ("Lucia's
+  // clients in Seattle or Portland") stays the target union
+  // inside her list below: only an adjacent mention pair that
+  // involves a person unions across components.
+  if (!exclusion && !explicitIds.length && tokens.includes("or")) {
+    const mentionAt = (parts) => {
+      const hits = parts.map((part) => tokens.indexOf(part))
+        .filter((i) => i >= 0);
+      return hits.length ? Math.min(...hits) : -1;
+    };
+    const namedPeople = people
+      .map((p) => ({
+        person: p,
+        at: mentionAt(String(p.label || "").toLowerCase()
+          .split(/[^a-z0-9-]+/).filter(Boolean)
+          .filter((part) => namePartCount.get(part) === 1))
+      }))
+      .filter((x) => x.at >= 0)
+      .sort((a, b) => a.at - b.at);
+    const TARGET_GENERIC = new Set([
+      "decision", "record", "standard", "privacy", "law", "card",
+      "payments", "security", "requirements", "and", "wa", "ab", "or", "bc"
+    ]);
+    const components = [
+      ...namedPeople.map((x) => ({ kind: "person", at: x.at, person: x.person })),
+      ...matchedTargets.map((t) => ({
+        kind: "target",
+        at: mentionAt(t.label.toLowerCase().split(/[^a-z0-9-]+/)
+          .filter(Boolean)
+          .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x]))
+          .filter((x) => x.length >= 3 && !TARGET_GENERIC.has(x))),
+        target: t
+      }))
+    ].filter((c) => c.at >= 0).sort((a, b) => a.at - b.at);
+    const orJoinsPerson = components.some((c, i) => {
+      const next = components[i + 1];
+      if (!next || (c.kind === "target" && next.kind === "target")) return false;
+      return tokens.some((t, j) => t === "or" && j > c.at && j < next.at);
+    });
+    if (orJoinsPerson && components.length > 1) {
+      const clientsOf = (type, targetId) => edges
+        .filter((e) => e?.type === type && e?.target === targetId
+          && typeof e?.source === "string" && e.source.startsWith("client-"))
+        .map((e) => ({ id: e.source, label: labelById.get(e.source) || String(e.source) }));
+      const unionById = new Map();
+      const phrases = [];
+      for (const c of components) {
+        if (c.kind === "target") {
+          phrases.push(`${TARGET_REL_PHRASE[c.target.type]} ${c.target.label}`);
+          for (const cl of clientsOf(c.target.type, c.target.id)) {
+            unionById.set(cl.id, cl);
+          }
+        } else {
+          const managedClients = clientsOf("MANAGED_BY", c.person.id);
+          const techClients = clientsOf("TECH_LEAD", c.person.id);
+          const useTech = wantsTechLead && !wantsManaged
+            ? true
+            : !wantsManaged && !managedClients.length && techClients.length > 0;
+          phrases.push(useTech
+            ? `tech-led by ${c.person.label}`
+            : `managed by ${c.person.label}`);
+          for (const cl of (useTech ? techClients : managedClients)) {
+            unionById.set(cl.id, cl);
+          }
+        }
+      }
+      const unionClients = [...unionById.values()]
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const unionState = qualifierState(tokens);
+      const unionStateLabel = stateGroupLabel(unionState);
+      const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+      const shown = unionState
+        ? unionClients.filter((c) =>
+          clientInStateGroup(unionState, byId.get(c.id)))
+        : unionClients;
+      const subject = `Clients ${phrases.join(" or ")} (${unionClients.length})`;
+      let text;
+      if (!unionState) {
+        text = unionClients.length
+          ? `${subject}: ${unionClients.map((c) => c.label).join("; ")}.`
+          : `${subject}: none.`;
+      } else {
+        const sharePart = wantsPercentageAsk(tokens)
+          ? ` (${sharePercent(shown.length, unionClients.length)} of ${unionClients.length})`
+          : "";
+        text = shown.length
+          ? `${subject}, ${shown.length} ${unionStateLabel}${sharePart}: ${shown.map((c) => c.label).join("; ")}.`
+          : `${subject}, none ${unionStateLabel}${sharePart}: none.`;
+      }
+      return {
+        personId: namedPeople[0]?.person.id || person.id,
+        personIds: namedPeople.map((x) => x.person.id),
+        state: unionState,
+        excludedIds: [],
+        excludedState: null,
+        unknownIds: [],
+        notHeldIds: [],
+        targetIds: matchedTargets.map((t) => t.id),
+        targetTypes: [...new Set(matchedTargets.map((t) => t.type))],
+        unionTargets: matchedTargets.length > 0,
+        unionPeople: namedPeople.length > 1,
+        targetNegated: false,
+        negatedTargetIds: [],
+        notInTargetIds: [],
+        clientIds: shown.map((c) => String(c.label).split(" ")[0]).sort(),
+        text
+      };
+    }
+  }
   // Sibling / compare asks naming this person only as the excluded
   // group ("share a tech lead with CL-001 except Lucia's clients",
   // "compare CL-001 and CL-002 and CL-003 except Lucia's clients",
@@ -4094,7 +4243,10 @@ export function askSyntheticRecords({
   if (personClients) {
     if (personClients.excludedIds.length) compare = null;
     matches = [];
-    nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
+    nodeMatches = nodeMatches.filter((n) =>
+      n.id === personClients.personId
+      || (personClients.personIds || []).includes(n.id)
+      || (personClients.targetIds || []).includes(n.id));
   }
   // Sibling and target-filter forms are more specific than the roster
   // exclusion: "clients in Seattle except CL-001" is the Seattle set
@@ -4651,6 +4803,8 @@ export function askSyntheticRecords({
         targetTypes: personClients.targetTypes,
         ...(personClients.unionTargets
           ? { unionTargets: true } : {}),
+        ...(personClients.unionPeople
+          ? { unionPeople: true, personIds: personClients.personIds } : {}),
         targetNegated: personClients.targetNegated,
         ...(personClients.negatedTargetIds.length
           && personClients.targetIds.length > 1
