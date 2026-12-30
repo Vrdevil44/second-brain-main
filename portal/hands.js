@@ -19,7 +19,7 @@
     document.querySelectorAll('#dx-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === view.tab));
     try {
       main.replaceChildren(el('p', { class: 'dx-muted', text: 'Loading…' }));
-      const node = view.tab === 'audit' ? await renderAudit() : view.id ? await renderProc() : await renderList();
+      const node = view.tab === 'audit' ? await renderAudit() : view.tab === 'sessions' ? await renderSessions() : view.id ? await renderProc() : await renderList();
       setMode(true); main.replaceChildren(...[msg ? el('div', { class: 'dx-note' + (msg.err ? ' err' : ''), role: 'status', text: msg.text }) : null, node].filter(Boolean));
     } catch (e) { setMode(false); main.replaceChildren(el('div', { class: 'dx-note err', text: e.offline ? 'The backend is not answering. Start it with npm run dev:all, then Reload.' : 'Error: ' + e.message })); }
   }
@@ -61,6 +61,28 @@
         el('ol', { class: 'dx-steps' }, p.steps.map((s) => el('li', {}, el('strong', { text: s.op }), ' ' + (s.label || s.target) + ' ', el('span', { class: 'dx-muted', text: '→ ' + s.target + (s.value ? ' = "' + s.value + '"' : '') }), ' ', ...risksOf(s).map((x) => pill('missing', 'gate: ' + x))))),
         el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn', onclick: () => run(true, []), text: 'Dry run (check the gate, touch nothing)' }), el('button', { type: 'button', class: 'dx-btn', onclick: () => go({ id: null }), text: 'Back' })), runBox),
         el('div', {}, approveBox)));
+  }
+
+  /* Recording sessions: share-screen dump -> steps -> learned procedure -> replay (dry run first). The live screen capture runs on the Windows machine; here steps are recorded or pasted in by hand. */
+  const OPS = ['inspect', 'find', 'read', 'focus', 'click', 'setValue', 'verify'];
+  async function renderSessions() {
+    const r = await api('/sessions'); const sessions = r.sessions || [];
+    const name = el('input', { type: 'text', placeholder: 'Session name, e.g. Reset a locked user' }); const app = el('input', { type: 'text', placeholder: 'App, e.g. Browser (Synthetic Demo)' }); const win = el('input', { type: 'text', placeholder: 'Window title (optional)' });
+    const start = async () => { if (!name.value.trim() || !app.value.trim()) { msg = { err: true, text: 'Name and app are needed.' }; render(); return; } try { const j = await api('/sessions', { method: 'POST', body: { name: name.value.trim(), app: app.value.trim(), windowTitle: win.value.trim() || undefined } }); view = { ...view, sid: j.sessionId }; msg = { text: 'Recording started: ' + j.sessionId + '. Add the steps you saw.' }; render(); } catch (e) { msg = { err: true, text: 'Could not start: ' + e.message }; render(); } };
+    const sel = sessions.find((x) => x.sessionId === view.sid);
+    let detail = null;
+    if (sel) {
+      const op = el('select', {}, ...OPS.map((o) => el('option', { value: o, text: o }))); const target = el('input', { type: 'text', placeholder: 'Target, e.g. button:Save' }); const label = el('input', { type: 'text', placeholder: 'What it does' }); const value = el('input', { type: 'text', placeholder: 'Value (setValue only)' });
+      const add = async () => { try { await api('/sessions/' + encodeURIComponent(sel.sessionId) + '/steps', { method: 'POST', body: { op: op.value, target: target.value.trim(), label: label.value.trim() || undefined, value: value.value || undefined } }); msg = { text: 'Step added.' }; render(); } catch (e) { msg = { err: true, text: e.status === 422 ? 'Refused: ' + e.message + ' (passwords and personal data are never recorded).' : 'Could not add: ' + e.message }; render(); } };
+      const promote = async () => { try { const j = await api('/sessions/' + encodeURIComponent(sel.sessionId) + '/promote', { method: 'POST', body: {} }); msg = { text: 'Learned. It is now the procedure ' + j.procedureId + '. Open it under Procedures and dry run it.' }; view = { ...view, tab: 'procedures', id: j.procedureId, sid: null }; render(); } catch (e) { msg = { err: true, text: 'Could not promote: ' + e.message }; render(); } };
+      detail = el('div', { class: 'dx-card' }, el('h2', { text: sel.name }), el('div', { class: 'dx-muted', text: sel.app + ' · ' + sel.status + ' · ' + sel.steps.length + ' steps' + (sel.promotedProcedureId ? ' · learned as ' + sel.promotedProcedureId : '') }),
+        el('ol', { class: 'dx-steps' }, sel.steps.map((s) => el('li', {}, el('strong', { text: s.op }), ' ' + (s.label || s.target) + ' ', el('span', { class: 'dx-muted', text: '→ ' + s.target + (s.value ? ' = "' + s.value + '"' : '') })))),
+        sel.status === 'promoted' ? el('p', { class: 'dx-muted', text: 'Already learned. Replay it from Procedures.' }) : el('div', {}, el('div', { class: 'dx-form' }, el('label', {}, 'Step', op), el('label', {}, 'Target', target), el('label', {}, 'Label', label), el('label', {}, 'Value', value)),
+          el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn', text: 'Add step', onclick: add }), el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Learn: save as procedure', onclick: promote }))));
+    }
+    return el('div', {}, el('div', { class: 'dx-note', text: 'Share-screen, learn, replay. Record what you saw on a screen (or paste a dump of it as steps), turn it into a procedure, then replay it as a dry run. Passwords and personal data are refused. The live screen capture itself runs on the Windows machine, not in this page.' }),
+      el('div', { class: 'dx-card' }, el('h2', { text: 'Start a recording' }), el('div', { class: 'dx-form' }, el('label', {}, 'Name', name), el('label', {}, 'App', app), el('label', {}, 'Window', win)), el('div', { class: 'dx-actions' }, el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Start recording', onclick: start }))),
+      detail, el('div', { class: 'dx-card' }, el('h2', { text: 'Sessions · ' + sessions.length }), sessions.length ? el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Name', 'App', 'Steps', 'State'].map((h) => el('th', { text: h })))), el('tbody', {}, sessions.map((x) => el('tr', { class: 'row', tabindex: '0', onclick: () => { view = { ...view, sid: x.sessionId }; render(); } }, el('td', { text: x.name }), el('td', { text: x.app }), el('td', { text: x.steps.length }), el('td', {}, pill(x.status === 'promoted' ? 'fresh' : 'missing', x.status)))))) : el('p', { class: 'dx-muted', text: 'No recordings yet.' })));
   }
 
   async function renderAudit() {
