@@ -5757,3 +5757,62 @@ test('55) ask complete/missing-scoped call queue, state-scoped queue position ho
   assert.match(ask('Rossi Fabrication queue mein kis number par hai?').answer,
     /CL-001 · Rossi Fabrication is 1st of 10 in the flagged call queue \(0 ahead, 9 behind/);
 });
+
+test('56) ask negated-state call/queue scope parity: not-complete, not-fresh, not-stale, not missing-info', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Hyphenated negated states are one token; before, not-complete
+  // / non-complete / not-fresh / not-stale fell out of the
+  // aggregate vocabulary into token noise, and spaced "not
+  // fresh" answered the fresh nobody line (exact inversion).
+  for (const q of ['which not-complete client should I call first?',
+    'which non-complete client should I call first?',
+    'which not complete client should I call first?']) {
+    assert.match(ask(q).answer,
+      /Call first among missing-info clients: CL-001 · Rossi Fabrication, 1st of 7 missing-info clients in the flagged queue \(1st of 10 overall\)\./);
+  }
+  assert.match(ask('not-complete client ko dusre number par call karun?').answer,
+    /Call second among missing-info clients: CL-002 · Alder Manufacturing, 2nd of 7 missing-info clients/);
+  assert.match(ask('how many not-complete clients are there?').answer,
+    /Incomplete records \(7, oldest first\): CL-001 · Rossi Fabrication/);
+  assert.match(ask('not-complete clients kitne hain?').answer,
+    /Incomplete records \(7, oldest first\)/);
+  assert.match(ask('what share of not-complete clients sit under each account manager?').answer,
+    /Share of not complete clients by manager: Harpreet Gill 42\.9% \(3 of 7\); Lucia Fernandez 42\.9% \(3 of 7\)/);
+
+  // Not-fresh is the flagged queue itself; not-stale has no
+  // flagged member here (all 10 stale), so nobody, honestly.
+  for (const q of ['which not-fresh client should I call first?',
+    'which not fresh client should I call first?']) {
+    const a = ask(q).answer;
+    assert.match(a,
+      /Call first among not fresh clients: CL-001 · Rossi Fabrication, 1st of 10 not fresh clients in the flagged queue \(1st of 10 overall\)\./);
+    assert.doesNotMatch(a, /0 fresh clients/);
+  }
+  assert.match(ask('which not-stale client should I call first?').answer,
+    /Call first among not stale clients: nobody, there are 0 not stale clients in the flagged queue \(10 flagged\)/);
+
+  // Not missing-info names the complete pool by negation; the
+  // pick must stay inside it (CL-004), not unscoped CL-001.
+  const notMissing = ask('which not missing-info client should I call first?').answer;
+  assert.match(notMissing,
+    /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients in the flagged queue \(4th of 10 overall/);
+  assert.doesNotMatch(notMissing, /Call first: CL-001/);
+
+  // Negated queue-position scope: CL-004 holds no not-complete
+  // (missing-info) position; CL-001 is 1st of 10 not fresh.
+  assert.match(ask('what position is CL-004 in the not-complete call queue?').answer,
+    /CL-004 · Birchfieldline Hotel is not a missing-info client, so it holds no position among missing-info clients \(7 missing-info in the queue\)\. In the flagged queue overall: CL-004 · Birchfieldline Hotel is 4th of 10/);
+  assert.match(ask('what position is CL-001 in the not-fresh call queue?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 10 among not fresh clients in the flagged call queue\. Overall: CL-001 · Rossi Fabrication is 1st of 10/);
+
+  // Guards: plain fresh/complete scopes unchanged.
+  assert.match(ask('which fresh client should I call second?').answer,
+    /Call second among fresh clients: nobody, there are 0 fresh clients/);
+  assert.match(ask('which complete client should I call first?').answer,
+    /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients/);
+});

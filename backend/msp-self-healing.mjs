@@ -1835,6 +1835,17 @@ function normalizeAskTokens(cleanQ) {
       // "missing information" form instead of falling out of the
       // aggregate vocabulary into token noise.
       if (t === "missing-info") return ["missing", "info"];
+      // Hyphenated negated states ("not-complete clients",
+      // "not-fresh queue", "non-complete") are one token; expand
+      // so adjacency negation sees them like the spaced "not
+      // complete" form instead of falling out of the aggregate
+      // vocabulary into token noise.
+      if (t === "not-missing-info" || t === "non-missing-info") {
+        return ["not", "missing", "info"];
+      }
+      const negState = t.match(
+        /^(?:not|non)-(complete|incomplete|fresh|stale|unverified)$/);
+      if (negState) return ["not", negState[1]];
       // "seats" is how MSPs count licensed users ("average seats
       // per client", "largest seat count"); the footprint facts
       // record users, so map the synonym onto that metric.
@@ -4155,8 +4166,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // karun?") must not silently name the stale queue head:
       // fresh clients hold no flagged-queue position. Before,
       // CL-001 (stale) answered as the fresh call-first pick.
+      // Negated freshness is its complement pool, never the
+      // fresh pool: "not fresh" is the flagged queue itself,
+      // "not stale" the flagged-but-incomplete subset. Before,
+      // "which not fresh client should I call first?" answered
+      // the fresh nobody line, the exact inversion.
+      const freshNegatedCall = meaningful.includes("fresh") &&
+        stateWordNegated(meaningful, ["fresh"]);
+      const staleNegatedCall = meaningful.includes("stale") &&
+        stateWordNegated(meaningful, ["stale"]);
       const freshScopedCall = meaningful.includes("fresh") &&
-        !meaningful.includes("stale");
+        !meaningful.includes("stale") && !freshNegatedCall;
       // Completeness-scoped call asks ("which complete client
       // should I call first?", "complete client ko pehle call
       // karun?", second/last forms) pick within that subset of
@@ -4165,9 +4185,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // unscoped head/tail (CL-001 / CL-010, both missing-info)
       // answered a complete-scoped ask, and the missing-scoped
       // next list walked into complete CL-004.
-      const completeScopedCall = meaningful.includes("complete") &&
-        !meaningful.includes("incomplete") &&
-        !stateWordNegated(meaningful, ["complete"]);
+      // "Not missing-info" / "not incomplete" name the complete
+      // pool by negation; before, the list said complete but
+      // the call pick stayed unscoped CL-001 (missing-info).
+      const completeScopedCall = (meaningful.includes("complete") &&
+          !meaningful.includes("incomplete") &&
+          !stateWordNegated(meaningful, ["complete"])) ||
+        (meaningful.includes("missing") &&
+          stateWordNegated(meaningful, ["missing"])) ||
+        (meaningful.includes("incomplete") &&
+          stateWordNegated(meaningful, ["incomplete"]));
       const missingScopedCall = !completeScopedCall &&
         (meaningful.includes("incomplete") ||
           (meaningful.includes("missing") &&
@@ -4183,7 +4210,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             ? { label: "missing-info",
                 queue: flagged.filter((r) =>
                   hasMissingInfoReasons(r.reasons)) }
-            : null;
+            : freshNegatedCall
+              ? { label: "not fresh", queue: flagged }
+              : staleNegatedCall
+                ? { label: "not stale",
+                    queue: flagged.filter((r) =>
+                      r.status !== "stale") }
+                : null;
       if (scopedCall) {
         const scopedIndex = wantsCallLast && !callOrdinalWord
           ? scopedCall.queue.length - 1
@@ -4247,23 +4280,43 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // in that scope at all, instead of silently substituting
       // its flagged-queue place; a client inside the scope gets
       // its rank among scoped clients plus the overall place.
+      // Negated scopes name the complement pool here too:
+      // "CL-004 not-complete queue mein" is a missing-info
+      // position ask, "not missing-info queue" the complete
+      // pool, "not fresh queue" the flagged queue itself.
       const queueScope = meaningful.includes("fresh") &&
-            !meaningful.includes("stale")
+            !meaningful.includes("stale") &&
+            !stateWordNegated(meaningful, ["fresh"])
         ? { label: "fresh", article: "a fresh",
             queue: oldestFirst.filter((r) => !r.flagged) }
-        : meaningful.includes("complete") &&
-            !meaningful.includes("incomplete") &&
-            !stateWordNegated(meaningful, ["complete"])
+        : (meaningful.includes("complete") &&
+              !meaningful.includes("incomplete") &&
+              !stateWordNegated(meaningful, ["complete"])) ||
+            (meaningful.includes("missing") &&
+              stateWordNegated(meaningful, ["missing"])) ||
+            (meaningful.includes("incomplete") &&
+              stateWordNegated(meaningful, ["incomplete"]))
           ? { label: "complete", article: "a complete",
               queue: flagged.filter((r) =>
                 !hasMissingInfoReasons(r.reasons)) }
           : meaningful.includes("incomplete") ||
               (meaningful.includes("missing") &&
-                !stateWordNegated(meaningful, ["missing"]))
+                !stateWordNegated(meaningful, ["missing"])) ||
+              (meaningful.includes("complete") &&
+                stateWordNegated(meaningful, ["complete"]))
             ? { label: "missing-info", article: "a missing-info",
                 queue: flagged.filter((r) =>
                   hasMissingInfoReasons(r.reasons)) }
-            : null;
+            : meaningful.includes("fresh") &&
+                stateWordNegated(meaningful, ["fresh"])
+              ? { label: "not fresh", article: "a not-fresh",
+                  queue: flagged }
+              : meaningful.includes("stale") &&
+                  stateWordNegated(meaningful, ["stale"])
+                ? { label: "not stale", article: "a not-stale",
+                    queue: flagged.filter((r) =>
+                      r.status !== "stale") }
+                : null;
       const inScope = (r) => queueScope?.queue.some((s) =>
         s.clientId === r.clientId);
       if (!wantedId && queueNameMatches.length === 0 &&
