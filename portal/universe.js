@@ -1366,7 +1366,13 @@ function matchScore(text, query) {
       .map((d) => (KIND_HEX && KIND_HEX.has(d))
         ? legendRow('domain', d, KIND_HEX.get(d), dCount.get(d) || 0)
         : legendRow('domain', d, UNASSIGNED_COLOR, dCount.get(d) || 0, 'unassigned: ' + d));
-    const tRows = TYPES.map((t) => legendRow('type', t, TYPE_COLORS[t], tCount.get(t) || 0));
+    // Same D11 rule for RELATIONS: a type with no edges in this graph gets
+    // no row. On the synthetic MSP graph the personal-brain types would
+    // otherwise list as a wall of zeroes and push the real relations
+    // (MANAGED_BY, SERVED_BY, ...) below the fold.
+    const tRows = TYPES
+      .filter((t) => (tCount.get(t) || 0) > 0)
+      .map((t) => legendRow('type', t, TYPE_COLORS[t], tCount.get(t) || 0));
     if (coreRow) dRows.push(coreRow);
     box.append(collapsibleSection('Domains', dRows));
     box.append(collapsibleSection('Relations', tRows));

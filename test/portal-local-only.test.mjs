@@ -72,3 +72,8 @@ test('beat demands render their headline, never [object Object]', () => {
   assert.ok(!/li\.textContent = String\(d\)/.test(app));
   assert.match(app, /appendBeatUpdates\.lastSig/);
 });
+
+test('Relations legend hides zero-count types, same D11 rule as Domains', () => {
+  const u = readFileSync('portal/universe.js', 'utf8');
+  assert.match(u, /const tRows = TYPES\s*\n\s*\.filter\(\(t\) => \(tCount\.get\(t\) \|\| 0\) > 0\)/);
+});
