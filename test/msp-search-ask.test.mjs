@@ -5434,3 +5434,61 @@ test('49) ask open questions by group, call queue ordinal and fresh share honest
   assert.match(ask('Which client has the most open questions?').answer,
     /Most open questions: tie between all 10 clients \(1 open question each\)\./);
 });
+
+test('50) ask open questions share/ordinal, call last and Hinglish queue answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Open-question pool share per group; before, only raw counts
+  // answered and largest-share named no group at all. QA-derived:
+  // manager 40/40/10/10, tech lead Yuki 40%, city Metro
+  // Vancouver 40%, stack DR-ARCH-02 30% largest.
+  assert.match(ask('what share of open questions does each manager hold?').answer,
+    /Share of open questions by manager: Harpreet Gill 40\.0% \(4 of 10\); Lucia Fernandez 40\.0% \(4 of 10\); Kevin Nakamura 10\.0% \(1 of 10\); Tom Becker 10\.0% \(1 of 10\)\./);
+  assert.match(ask('what percentage of open questions does each tech lead hold?').answer,
+    /Share of open questions by tech lead: Yuki Tanabe 40\.0% \(4 of 10\)/);
+  assert.match(ask('open questions share per city?').answer,
+    /Share of open questions by city: Metro Vancouver, BC 40\.0% \(4 of 10\)/);
+  assert.match(ask('which stack holds the largest share of open questions?').answer,
+    /Share of open questions by stack: Decision Record DR-ARCH-02: Appliance Continuity 30\.0% \(3 of 10\)/);
+  assert.match(ask('har manager ke paas open questions ka kitna share hai?').answer,
+    /Share of open questions by manager: Harpreet Gill 40\.0% \(4 of 10\)/);
+
+  // Ordinal group level: top tied at 4, so second-most is the
+  // 1 level, tied Kevin/Tom; before, no ordinal headline.
+  assert.match(ask('which manager has the second most open questions?').answer,
+    /Second most open questions by manager: tie between Kevin Nakamura and Tom Becker \(1 each\)\./);
+
+  // Named-person share against the whole pool; before, only
+  // her node card and a matched-record list answered.
+  assert.match(ask('what share of open questions does Lucia Fernandez hold?').answer,
+    /Open questions on those clients: 4 of 10 open questions \(40% share\)\./);
+
+  // Call-queue tail, English and Hinglish; before, call-last
+  // answered the stale list, contact-last topic cards, and the
+  // Hinglish ordinal forms fell out of the vocabulary.
+  assert.match(ask('Who should I call last about stale documentation?').answer,
+    /Call last: CL-010 · Johansson Property Management, last in the flagged queue \(10 flagged/);
+  assert.match(ask('Which client should I contact last?').answer,
+    /Call last: CL-010 · Johansson Property Management/);
+  assert.match(ask('dusre number par kisko call karun?').answer,
+    /Call second: CL-002 · Alder Manufacturing, second in the flagged queue/);
+  assert.match(ask('aakhri number par kisko call karun?').answer,
+    /Call last: CL-010 · Johansson Property Management/);
+  assert.match(ask('pehle number par kisko call karun?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('call queue mein sabse aakhir mein kaun hai?').answer,
+    /Call last: CL-010 · Johansson Property Management/);
+
+  // Guards: call first, manager ranking and last-verified
+  // unchanged.
+  assert.match(ask('Who should I call first about stale documentation?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('Which manager has the most clients?').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('which client was last verified?').answer,
+    /last verified/i);
+});

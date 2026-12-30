@@ -1734,7 +1734,11 @@ const AGGREGATE_VOCAB = new Set([
   // verified date oldest first"): without been/call/date the
   // asks fell out of the vocabulary into node cards that never
   // named the queue the user asked about.
-  "been", "call", "date", "dates", "contact"
+  "been", "call", "date", "dates", "contact",
+  // Call-queue tail asks ("call queue mein sabse aakhir mein
+  // kaun hai?", "who is last in the call queue?"): without
+  // queue the ask fell out of the vocabulary into a no-match.
+  "queue"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1777,7 +1781,16 @@ const HINGLISH_TOKENS = new Map([
   ["bada", "biggest"], ["badi", "biggest"], ["bade", "biggest"],
   ["chhota", "smallest"], ["chhoti", "smallest"], ["chhote", "smallest"],
   ["beech", "between"], ["dusra", "second"], ["dusre", "second"],
-  ["teesra", "third"], ["hisaab", null], ["hisab", null],
+  ["dusri", "second"], ["teesra", "third"], ["teesri", "third"],
+  // Call-queue Hinglish ("dusre number par kisko call karun?",
+  // "aakhri number par kisko call karun?", "pehle number par
+  // kisko call karun?"): kisko/karun/aakhri fell out of the
+  // vocabulary into a no-match while the English ordinal forms
+  // answer direct. aakhir/aakhri = last in queue here.
+  ["kisko", "which"], ["karun", "call"], ["karoon", "call"],
+  ["aakhri", "last"], ["aakhiri", "last"], ["aakhir", "last"],
+  ["pehla", "first"], ["pehli", "first"],
+  ["hisaab", null], ["hisab", null],
   ["har", "each"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   ["farak", "difference"], ["antar", "difference"],
@@ -1895,11 +1908,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     second: 2, "2nd": 2, third: 3, "3rd": 3, fourth: 4,
     "4th": 4, fifth: 5, "5th": 5 };
   const callOrdinalWord = meaningful.find((t) => CALL_ORDINALS[t]);
+  // Tail form ("who should I call last?", "which client should
+  // I contact last?", Hinglish "aakhri number par kisko call
+  // karun?") names the end of the same flagged queue; before,
+  // call-last answered the stale list and contact-last topic
+  // cards. "last verified" keeps its own path (verified token).
+  const wantsCallLast = meaningful.some((t) =>
+      ["call", "contact", "queue"].includes(t)) &&
+    meaningful.includes("last") &&
+    !meaningful.includes("verified");
   const wantsCallFirst = meaningful.some((t) =>
       ["call", "contact"].includes(t)) &&
-    Boolean(callOrdinalWord);
-  const callQueuePosition = wantsCallFirst
-    ? CALL_ORDINALS[callOrdinalWord] : null;
+    (Boolean(callOrdinalWord) || wantsCallLast);
+  const callQueuePosition = !wantsCallFirst ? null
+    : wantsCallLast && !callOrdinalWord
+      ? Math.max(summary.openQuestions, 1)
+      : CALL_ORDINALS[callOrdinalWord];
   // "List clients by last verified date, oldest first" wants
   // the roster in verified-date order, not the generic client
   // list plus a separate oldest headline.
@@ -2000,10 +2024,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // manager form answered the most-clients ranking (same numbers
   // by accident, wrong label, no question count) and the other
   // groupings never stated a count at all.
+  // Share / ordinal / largest forms join the same path: "what
+  // share of open questions does each manager hold?", "which
+  // stack holds the largest share of open questions?" and
+  // "which manager has the second most open questions?" want
+  // each group's slice of the question pool / that rank level;
+  // before, only the raw per-group counts answered (or, for
+  // largest-share, no group count at all).
   const wantsOpenQuestionsGroup = wantsQuestions &&
     stateGroupKinds.length === 1 &&
     meaningful.some((t) => ["per", "each", "most", "fewest",
-      "least", "by", "grouped"].includes(t))
+      "least", "by", "grouped", "share", "percentage", "percent",
+      "proportion", "largest", "highest", "lowest", "second",
+      "third", "fourth", "fifth", "2nd", "3rd", "4th",
+      "5th"].includes(t))
     ? stateGroupKinds[0] : null;
   if (stateGroupAsk && evaluatedRecords.length) {
     const state = aggregateStates;
@@ -3913,28 +3947,66 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         a.name.localeCompare(b.name));
       if (rows.length) {
         const fewest = meaningful.some((t) =>
-          ["fewest", "least"].includes(t));
+          ["fewest", "least", "lowest"].includes(t));
         const ranking = meaningful.some((t) =>
-          ["most", "fewest", "least"].includes(t));
+          ["most", "fewest", "least", "largest", "highest",
+            "lowest"].includes(t));
         const edge = fewest ? rows[rows.length - 1] : rows[0];
         const leaders = rows.filter((r) => r.count === edge.count);
         const leaderText = leaders.map((r) => r.name).join(" and ");
-        const headline = ranking
+        // Pool share: each group's slice of all open questions
+        // in these groups (one group per client for manager /
+        // tech lead / city / stack, so slices sum to 100%). An
+        // empty pool has no share: say undefined, never 0% of 0.
+        const poolTotal = rows.reduce((sum, r) => sum + r.count, 0);
+        const wantsShare = meaningful.some((t) =>
+          ["share", "percentage", "percent",
+            "proportion"].includes(t));
+        const shareOf = (r) => poolTotal > 0
+          ? `${(Math.round((r.count / poolTotal) * 1000) / 10).toFixed(1)}%`
+          : "undefined";
+        const shareHeadline = wantsShare
+          ? poolTotal > 0
+            ? `Share of open questions by ${wantsOpenQuestionsGroup.noun}: ${rows.map((r) => `${r.name} ${shareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}. `
+            : `Share of open questions by ${wantsOpenQuestionsGroup.noun}: no open questions (0 of 0), so the share is undefined for every ${wantsOpenQuestionsGroup.noun}. `
+          : "";
+        // Ordinal form: that distinct count level, ties named
+        // together (top tied at 4, so second-most is the 1 level).
+        const GROUP_ORDINALS = { second: 2, "2nd": 2, third: 3,
+          "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5 };
+        const ordinalWord = meaningful.find((t) =>
+          GROUP_ORDINALS[t]);
+        let ordinalHeadline = "";
+        if (ordinalWord) {
+          const levels = [...new Set(rows.map((r) => r.count))]
+            .sort((a, b) => b - a);
+          const level = levels[GROUP_ORDINALS[ordinalWord] - 1];
+          const atLevel = level === undefined ? []
+            : rows.filter((r) => r.count === level);
+          const levelText = atLevel.map((r) => r.name).join(" and ");
+          ordinalHeadline = atLevel.length
+            ? `${ordinalWord[0].toUpperCase()}${ordinalWord.slice(1)} most open questions by ${wantsOpenQuestionsGroup.noun}: ${atLevel.length > 1 ? `tie between ${levelText} (${level} each)` : `${levelText} (${level})`}. `
+            : `No ${ordinalWord} most open questions by ${wantsOpenQuestionsGroup.noun}: only ${levels.length} distinct count level${levels.length === 1 ? "" : "s"} (${levels.join(", ")}). `;
+        }
+        const headline = ranking && !ordinalWord
           ? `${fewest ? "Fewest" : "Most"} open questions by ${wantsOpenQuestionsGroup.noun}: ${leaders.length > 1 ? `tie between ${leaderText} (${edge.count} each)` : `${leaderText} (${edge.count})`}. `
           : "";
-        parts.push(`${headline}Open questions per ${wantsOpenQuestionsGroup.noun}: ${rows.map((r) => `${r.name} ${r.count}${r.clients.length ? ` (${r.clients.join(", ")})` : ""}`).join("; ")}.`);
+        parts.push(`${shareHeadline}${ordinalHeadline}${headline}Open questions per ${wantsOpenQuestionsGroup.noun}: ${rows.map((r) => `${r.name} ${r.count}${r.clients.length ? ` (${r.clients.join(", ")})` : ""}`).join("; ")}.`);
       }
     }
     if (wantsCallFirst) {
       const flagged = oldestFirst.filter((r) => r.flagged);
-      const positionWord = ["", "first", "second", "third",
-        "fourth", "fifth"][callQueuePosition] || "first";
+      const positionWord = wantsCallLast &&
+          callQueuePosition === flagged.length
+        ? "last"
+        : ["", "first", "second", "third",
+          "fourth", "fifth"][callQueuePosition] || "first";
       const pick = flagged[callQueuePosition - 1];
       if (!flagged.length) {
         parts.push("Call first: nobody, no record is flagged, so there is no stale-documentation queue.");
       } else if (!pick) {
         parts.push(`Call ${positionWord}: nobody, the flagged queue has only ${flagged.length} record${flagged.length === 1 ? "" : "s"}, so there is no ${positionWord} in queue.`);
-      } else if (callQueuePosition === 1) {
+      } else if (callQueuePosition === 1 && !wantsCallLast) {
         const headAge = flagged[0].ageDays;
         const sameAge = flagged.filter((r) => r.ageDays === headAge);
         parts.push(sameAge.length === flagged.length && flagged.length > 1
@@ -4638,8 +4710,14 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // before only the node card answered.
   const wantsPersonFootprint = has("users", "user", "devices", "device",
     "footprint");
+  // Named-person open-question asks ("what share of open
+  // questions does Lucia Fernandez hold?", "how many open
+  // questions does Yuki have?") want that person's flagged
+  // clients against the whole question pool; before, only her
+  // node card and a matched-record list answered.
+  const wantsPersonOpenQuestions = has("questions", "question");
   if (!has("clients", "client") && !wantsManaged && !wantsTechLead
-    && !wantsPersonFootprint) return null;
+    && !wantsPersonFootprint && !wantsPersonOpenQuestions) return null;
   // Person negation and the Hinglish remaining form ("Lucia ke alawa
   // baaki clients dikhao" = show the remaining clients besides
   // Lucia) want the roster complement, not this person's list.
@@ -5409,18 +5487,28 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return parts.join("");
     }).join("");
   };
+  const openQuestionsSuffix = (shown) => {
+    if (!wantsPersonOpenQuestions) return "";
+    const flaggedIds = new Set(evaluatedRecords
+      .filter((r) => r.flagged).map((r) => r.clientId));
+    const mine = shown.filter((c) => flaggedIds.has(c.id)).length;
+    const total = flaggedIds.size;
+    return total > 0
+      ? ` Open questions on those clients: ${mine} of ${total} open questions (${sharePercent(mine, total)} share).`
+      : ` Open questions on those clients: 0 of 0 open questions, so the share is undefined.`;
+  };
   const describe = (clients, verb, before) => {
     const besidesPart = besidesFor(before);
     const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${targetPhrase ? ` ${targetPhrase}` : ""}${besidesPart}`;
-    if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}`;
+    if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}${openQuestionsSuffix(clients)}`;
     const filtered = inState(clients);
     // Percentage ask scoped to this person: report the share of
     // their list in that state, not just the filtered list.
     const sharePart = wantsPercentageAsk(tokens) && !wantsFootprintShare
       ? ` (${sharePercent(filtered.length, clients.length)} of ${clients.length})`
       : "";
-    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}`;
-    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}`;
+    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}`;
+    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}`;
   };
   const parts = [];
   if (unknownIds.length) {
