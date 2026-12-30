@@ -2488,3 +2488,139 @@ test('14) ask two-client commonality and shared-manager questions answer direct,
   assert.equal(plain.ok, true);
   assert.match(plain.answer, /^Comparing/);
 });
+
+test('15) ask sibling target-group and compare exclusions subtract inside the scoped set', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-sibling-compare-except-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline (asOf 2026-12-29, 30d window): 0 fresh / 10 stale.
+  // Edges: Lucia Fernandez MANAGED_BY is CL-001, CL-003, CL-005,
+  // CL-006, so CL-001's manager-siblings are CL-003, CL-005, CL-006;
+  // ARCH-02 RUNS_STACK is CL-001, CL-002, CL-006 (only CL-006 is a
+  // sibling); Seattle LOCATED_IN is CL-001 alone (no sibling).
+  // "Siblings except <target group>" subtracts that group inside
+  // the sibling set; "compare <ids> except <group/id/state>"
+  // subtracts inside the named compare set. An exclusion matching
+  // nothing in scope says so instead of silently listing all.
+  const siblingIds = ['CL-003', 'CL-005', 'CL-006'];
+
+  // Sibling set minus a target group: ARCH-02 drops CL-006 only.
+  const siblingArch = ask(
+    'which clients share a manager with CL-001 except those running ARCH-02?');
+  assert.equal(siblingArch.ok, true);
+  assert.equal(siblingArch.aggregate, null);
+  assert.equal(siblingArch.compare, null);
+  assert.equal(siblingArch.matchedCount, 0);
+  assert.deepEqual(siblingArch.matches, []);
+  assert.deepEqual(siblingArch.siblingClients.anchorIds, ['CL-001']);
+  assert.deepEqual(siblingArch.siblingClients.types, ['MANAGED_BY']);
+  assert.deepEqual(siblingArch.siblingClients.clientIds, ['CL-003', 'CL-005']);
+  assert.deepEqual(siblingArch.siblingClients.excludedIds, ['CL-006']);
+  assert.deepEqual(siblingArch.siblingClients.unknownIds, []);
+  assert.deepEqual(siblingArch.siblingClients.notSiblingIds, []);
+  assert.match(siblingArch.answer, /ARCH-02/);
+  assert.match(siblingArch.answer, /\(2 of 3\)/);
+  assert.match(siblingArch.answer, /CL-003 · Rossi Foundation/);
+  assert.match(siblingArch.answer, /CL-005 · MacLeod & Lindgren Engineering/);
+  assert.doesNotMatch(siblingArch.answer,
+    /CL-006|nothing was excluded|Matched \d+ synthetic MSP record/i);
+
+  // Sibling set minus a group matching no sibling: all three stay,
+  // excludedIds empty, and the answer says nothing was excluded.
+  const siblingSeattle = ask(
+    'which clients share a manager with CL-001 except those in Seattle?');
+  assert.equal(siblingSeattle.ok, true);
+  assert.equal(siblingSeattle.aggregate, null);
+  assert.equal(siblingSeattle.compare, null);
+  assert.equal(siblingSeattle.matchedCount, 0);
+  assert.deepEqual(siblingSeattle.siblingClients.anchorIds, ['CL-001']);
+  assert.deepEqual(siblingSeattle.siblingClients.types, ['MANAGED_BY']);
+  assert.deepEqual(siblingSeattle.siblingClients.clientIds, siblingIds);
+  assert.deepEqual(siblingSeattle.siblingClients.excludedIds, []);
+  assert.deepEqual(siblingSeattle.siblingClients.unknownIds, []);
+  assert.deepEqual(siblingSeattle.siblingClients.notSiblingIds, []);
+  assert.match(siblingSeattle.answer, /Seattle/);
+  assert.match(siblingSeattle.answer, /nothing was excluded/i);
+  assert.match(siblingSeattle.answer, /CL-003 · Rossi Foundation/);
+  assert.match(siblingSeattle.answer, /CL-005 · MacLeod & Lindgren Engineering/);
+  assert.match(siblingSeattle.answer, /CL-006 · Westbrook Wellness Clinic/);
+  assert.doesNotMatch(siblingSeattle.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Compare minus a state group: CL-001 and CL-002 are both stale
+  // at baseline, so except-stale leaves none to compare.
+  const compareStale = ask('compare CL-001 and CL-002 except stale ones');
+  assert.equal(compareStale.ok, true);
+  assert.equal(compareStale.siblingClients, null);
+  assert.equal(compareStale.matchedCount, 0);
+  assert.deepEqual(compareStale.compare.clientIds, []);
+  assert.deepEqual(compareStale.compare.excludedIds, ['CL-001', 'CL-002']);
+  assert.match(compareStale.answer, /none remain|no clients remain/i);
+  assert.doesNotMatch(compareStale.answer,
+    /^Comparing|Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
+  // Compare minus a named ID: only the other two are compared.
+  const compareNamed = ask('compare CL-001, CL-002 and CL-003 except CL-003');
+  assert.equal(compareNamed.ok, true);
+  assert.equal(compareNamed.siblingClients, null);
+  assert.equal(compareNamed.matchedCount, 2);
+  assert.deepEqual(compareNamed.compare.clientIds, ['CL-001', 'CL-002']);
+  assert.deepEqual(compareNamed.compare.excludedIds, ['CL-003']);
+  assert.match(compareNamed.answer, /^Comparing CL-001 vs CL-002/);
+  assert.match(compareNamed.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(compareNamed.answer, /CL-002 · Alder Manufacturing/);
+  assert.doesNotMatch(compareNamed.answer, /nothing was excluded/i);
+
+  // Compare minus a target group: Seattle is CL-001 alone, so
+  // only CL-003 remains and there is no pair to compare.
+  const compareSeattle = ask('compare CL-001 and CL-003 except those in Seattle');
+  assert.equal(compareSeattle.ok, true);
+  assert.equal(compareSeattle.siblingClients, null);
+  assert.equal(compareSeattle.matchedCount, 1);
+  assert.deepEqual(compareSeattle.compare.clientIds, ['CL-003']);
+  assert.deepEqual(compareSeattle.compare.excludedIds, ['CL-001']);
+  assert.match(compareSeattle.answer, /Seattle/);
+  assert.match(compareSeattle.answer, /CL-003 · Rossi Foundation/);
+  assert.doesNotMatch(compareSeattle.answer,
+    /^Comparing CL-001|nothing was excluded/i);
+
+  // Compare minus a state group matching nothing (0 fresh at
+  // baseline): both compared, excludedIds empty, note stated.
+  const compareFresh = ask('compare CL-001 and CL-002 except fresh ones');
+  assert.equal(compareFresh.ok, true);
+  assert.equal(compareFresh.siblingClients, null);
+  assert.equal(compareFresh.matchedCount, 2);
+  assert.deepEqual(compareFresh.compare.clientIds, ['CL-001', 'CL-002']);
+  assert.deepEqual(compareFresh.compare.excludedIds, []);
+  assert.match(compareFresh.answer, /^Comparing CL-001 vs CL-002/);
+  assert.match(compareFresh.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(compareFresh.answer, /CL-002 · Alder Manufacturing/);
+  assert.match(compareFresh.answer, /nothing was excluded/i);
+
+  // Guards unchanged: plain sibling list and plain compare keep
+  // their existing shapes, with no exclusion note.
+  const plainSiblings = ask('clients sharing a manager with CL-001');
+  assert.equal(plainSiblings.matchedCount, 0);
+  assert.deepEqual(plainSiblings.siblingClients, {
+    anchorIds: ['CL-001'], types: ['MANAGED_BY'],
+    clientIds: siblingIds, state: null, excludedIds: [], unknownIds: [],
+    notSiblingIds: []
+  });
+  assert.match(plainSiblings.answer,
+    /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+  assert.doesNotMatch(plainSiblings.answer, /nothing was excluded/i);
+
+  const plainCompare = ask('compare CL-001 vs CL-002');
+  assert.equal(plainCompare.ok, true);
+  assert.equal(plainCompare.siblingClients, null);
+  assert.equal(plainCompare.matchedCount, 2);
+  assert.deepEqual(plainCompare.compare.clientIds, ['CL-001', 'CL-002']);
+  assert.match(plainCompare.answer, /^Comparing CL-001 vs CL-002:/);
+  assert.match(plainCompare.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(plainCompare.answer, /CL-002 · Alder Manufacturing/);
+  assert.doesNotMatch(plainCompare.answer,
+    /CL-003|nothing was excluded|Matched \d+ synthetic MSP record/i);
+});
