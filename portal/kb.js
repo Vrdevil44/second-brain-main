@@ -245,5 +245,5 @@
     for (const n of ['state', 'beat', 'graph', 'core.pulse', 'doorbell', 'message']) es.addEventListener(n, onEvt);
   }
   setInterval(() => { if (!document.hidden) refresh(); }, 15000);
-  refresh().then(stream);
+  refresh().then(() => { stream(); const h = location.hash.slice(1); const t = h && document.getElementById(h); if (t) { if (t.tagName === 'DETAILS') t.open = true; t.scrollIntoView(); } });
 })();

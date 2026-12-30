@@ -21,11 +21,13 @@
     chip.title = state === 'live' ? 'Connected to ' + base + '. Last event ' + Math.max(0, Math.round((Date.now() - lastAt) / 1000)) + 's ago. Changes show without a reload.'
       : state === 'retry' ? 'Lost the stream, retrying. What you see may be out of date.' : 'The box is not answering. You are looking at the baked synthetic graph.';
   }
+  let docT = null;
   function connect() {
     if (typeof EventSource !== 'function') { chip.dataset.state = 'off'; chip.textContent = 'LOCAL'; chip.title = 'This browser has no live stream. Showing local synthetic data.'; return; }
     try { es = new EventSource(base + '/api/stream'); } catch { retry(); return; }
     const alive = () => { open = true; failures = 0; lastAt = Date.now(); paint(); };
     for (const name of ['state', 'beat', 'graph', 'ping']) es.addEventListener(name, alive);
+    es.addEventListener('graph', () => { clearTimeout(docT); docT = setTimeout(() => { if (typeof window.__refreshDocWorld === 'function') window.__refreshDocWorld(); }, 600); });
     es.onopen = alive;
     es.onerror = () => { try { es.close(); } catch { /* already closed */ } es = null; open = false; failures++; paint(); retry(); };
   }

@@ -1121,6 +1121,11 @@ function expandQueryVariants(q, groups) {
     if (!chip) { chip = document.createElement('span'); chip.id = 'head-chip'; chip.className = 'head-chip'; sub.insertBefore(chip, sub.firstChild); }
     else if (chip.parentNode !== sub) sub.insertBefore(chip, sub.firstChild);
     if (chip.textContent !== headText) chip.textContent = headText; chip.title = headTitle;
+    // One line that says exactly what is drawn, so two machines can be compared at a glance.
+    let nc = $('#nodes-chip');
+    if (!nc) { nc = document.createElement('span'); nc.id = 'nodes-chip'; nc.className = 'head-chip'; sub.insertBefore(nc, chip.nextSibling); } else if (nc.parentNode !== sub) sub.insertBefore(nc, chip.nextSibling);
+    const nn = graphData && Array.isArray(graphData.nodes) ? graphData.nodes.length : 0; const ee = graphData && Array.isArray(graphData.edges) ? graphData.edges.length : 0;
+    const t = nn + ' nodes · ' + ee + ' links'; if (nc.textContent !== t) nc.textContent = t; nc.title = 'Everything drawn on the graph right now, documents included.';
   }
   async function refreshHead() {
     try { const h = await mspGet('/api/msp/health'); headText = 'HEAD ' + (h.commit || 'unknown'); headTitle = 'The backend on this machine is running commit ' + (h.commit || 'unknown') + '. If this is not the newest, pull and restart.'; }
@@ -1129,6 +1134,8 @@ function expandQueryVariants(q, groups) {
   }
   setInterval(paintHead, 1000); // the vitals strip is redrawn by other code: put the chip back whenever it is dropped
   setTimeout(refreshHead, 2500); setInterval(refreshHead, 30000);
+  async function refreshDocWorldNow() { if (graphData && await loadDocWorld(true)) { const view = window.BrainUniverse && BrainUniverse.getView ? BrainUniverse.getView() : null; await rebuildGraphView(); if (view && BrainUniverse.setView) for (let k = 1; k <= 30; k++) setTimeout(() => BrainUniverse.setView(view), k * 300); renderGraphMeta(); try { if (window.BrainUniverse && BrainUniverse.syncDone) BrainUniverse.syncDone(1, []); } catch { /* scene not ready */ } } }
+  window.__refreshDocWorld = refreshDocWorldNow;
   setInterval(async () => { if (graphData && await loadDocWorld(true)) { const view = window.BrainUniverse && BrainUniverse.getView ? BrainUniverse.getView() : null; await rebuildGraphView(); if (view && BrainUniverse.setView) for (let k = 1; k <= 30; k++) setTimeout(() => BrainUniverse.setView(view), k * 300); renderGraphMeta(); try { if (window.BrainUniverse && BrainUniverse.syncDone) BrainUniverse.syncDone(1, []); } catch { /* scene not ready */ } } }, 8000);
 
   async function loadGraph() {

@@ -1301,6 +1301,8 @@ function matchScore(text, query) {
     S.graph.d3ReheatSimulation();
   }
 
+  // Plain names for the left rail. The data keys stay as they are; only the label changes.
+  const DOMAIN_NAMES = { projects: 'Clients', topics: 'Industries and compliance', patterns: 'Architecture', library: 'Reference', systems: 'Our company', people: 'People', places: 'Places', documents: 'Documents', configurations: 'Configurations', passwords: 'Vault pointers', security: 'Security', 'microsoft-365': 'Microsoft 365', mfa: 'MFA', operations: 'Operations', 'client-docs': 'Client folders' };
   function legendRow(kind, key, color, count, label) {
     const isKind = kind === 'domain';
     const set = isKind ? null : S.types;
@@ -1310,7 +1312,8 @@ function matchScore(text, query) {
     // Kind rows carry the domain-tier shape (diamond) in the kind colour; relation rows stay line marks.
     const sw = h('i', 'u-swatch' + (kind === 'type' ? ' u-swatch-line' : ' u-swatch-diamond'));
     sw.style.background = color;
-    b.append(sw, h('span', 'u-legend-name', label || key), h('small', 'u-legend-count', String(count)));
+    b.append(sw, h('span', 'u-legend-name', label || (isKind ? (DOMAIN_NAMES[key] || key) : String(key).replace(/_/g, ' ').toLowerCase())), h('small', 'u-legend-count', String(count)));
+    b.title = isKind ? key + ' domain' : String(key) + ' relation';
     b.addEventListener('click', () => {
       const on = isKind ? S.hiddenKinds.has(key) : !set.has(key);
       if (isKind) { if (on) S.hiddenKinds.delete(key); else S.hiddenKinds.add(key); }
