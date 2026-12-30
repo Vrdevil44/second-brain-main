@@ -1,7 +1,7 @@
 import { isAllClear, type Summary } from './summary';
 
 export type Mode = 'live' | 'mock';
-export interface Strip { update(s: Summary, open: number, queueOpen: boolean): void; setMode(m: Mode): void; dispose(): void }
+export interface Strip { update(s: Summary, open: number, queueOpen: boolean, changesOpen?: boolean): void; setMode(m: Mode): void; dispose(): void }
 
 const ICON = {
   fresh: 'M5 19C5 8 12 5 20 5c0 9-5 14-15 14zM5 19l8-8',
@@ -10,6 +10,7 @@ const ICON = {
   alarm: 'M12 4l9 16H3zM12 10v4M12 17h.01',
   wifi: 'M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01',
   off: 'M3 3l18 18M5 12.5a10 10 0 0 1 5-2.7M14 10a10 10 0 0 1 5 2.5M8.5 16a5 5 0 0 1 3-1.4M15.5 16a5 5 0 0 0-1-.9M12 19.5h.01',
+  history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
   queue: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
 };
 const COLOR = { fresh: '#5fe0b8', stale: '#ffb85a', missing: '#8fb0ff', alarm: '#ff8080' } as const;
@@ -17,7 +18,7 @@ const LABEL = { fresh: 'Fresh', stale: 'Stale', missing: 'Missing information', 
 const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
 /** One slim icon-led strip: fresh / stale / missing counts, a proportion bar, and the question-queue toggle. */
-export function createStrip(root: HTMLElement, onToggle: () => void, onRetry: () => void = () => {}): Strip {
+export function createStrip(root: HTMLElement, onToggle: () => void, onRetry: () => void = () => {}, onChanges: () => void = () => {}): Strip {
   const el = document.createElement('div');
   el.style.cssText = 'position:absolute;left:16px;top:12px;z-index:2;display:flex;flex-direction:column;gap:6px;font:15px system-ui,sans-serif;color:#c9d1e6;width:max-content;max-width:calc(100% - 32px)';
   const row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:14px';
@@ -29,9 +30,14 @@ export function createStrip(root: HTMLElement, onToggle: () => void, onRetry: ()
   const link = document.createElement('button'); link.type = 'button';
   link.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;background:none;border:1px solid transparent;border-radius:10px;font:inherit;cursor:pointer';
   link.addEventListener('click', () => { if (link.dataset.mode === 'mock') onRetry(); });
-  row.append(counts, btn, link); el.append(row, bar); root.appendChild(el);
+  const hist = document.createElement('button'); hist.type = 'button';
+  hist.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;color:#aab3c9;background:none;border:1px solid #222a3e;border-radius:10px;font:inherit;cursor:pointer';
+  hist.innerHTML = svg(ICON.history); hist.title = 'Recent changes'; hist.setAttribute('aria-label', 'Recent changes'); hist.addEventListener('click', onChanges);
+  row.append(counts, btn, hist, link); el.append(row, bar); root.appendChild(el);
 
-  const update = (s: Summary, open: number, queueOpen: boolean) => {
+  const update = (s: Summary, open: number, queueOpen: boolean, changesOpen = false) => {
+    hist.setAttribute('aria-pressed', String(changesOpen)); hist.setAttribute('aria-expanded', String(changesOpen));
+    hist.style.background = changesOpen ? '#18213a' : 'none'; hist.style.borderColor = changesOpen ? '#6ea8ff' : '#222a3e'; hist.style.color = changesOpen ? '#fff' : '#aab3c9';
     const clear = isAllClear(s);
     const kinds = clear ? (['fresh'] as const) : ( (['fresh', 'stale', 'missing', 'alarm'] as const).filter((k) => k !== 'alarm' || s.alarm > 0));
     counts.replaceChildren(...kinds.map((k) => {

@@ -12,7 +12,7 @@ const svg = (d: string, n = 20) =>
   `<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
 const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:56px;width:min(300px,calc(100% - 32px));box-sizing:border-box;background:#070a13;border:1px solid #222a3e;border-radius:14px;padding:14px;color:#c9d1e6;font:15px system-ui,sans-serif;animation:lbin .2s ease-out}
-.lb-panel[hidden]{display:none}.lb-panel h2{font-size:16px;margin:0;flex:1}
+.lb-panel[hidden],.lb-panel form[hidden]{display:none}.lb-panel h2{font-size:16px;margin:0;flex:1}
 .lb-panel .hd{display:flex;align-items:center;gap:8px}.lb-panel .st{display:flex;align-items:center;gap:6px;margin:8px 0 6px;color:#ffb85a}
 .lb-panel .st.missing{color:#8fb0ff}.lb-panel p{margin:6px 0 10px;max-height:9em;overflow:auto}
 .lb-panel .row{display:flex;gap:8px}.lb-panel input{flex:1;min-width:0;font:inherit;color:inherit;background:#0a0e19;border:1px solid #222a3e;border-radius:10px;padding:9px 12px}

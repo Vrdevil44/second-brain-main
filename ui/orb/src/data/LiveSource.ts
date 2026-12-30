@@ -1,5 +1,5 @@
 import type { DataSource } from './DataSource';
-import { answeredFrom, MspDown, MspRefused, mspToState, parseAnswer, parseGraph, parseQuestions, type MspSummary } from './msp';
+import { answeredFrom, MspDown, MspRefused, mspToState, parseAnswer, parseChangelog, parseGraph, parseQuestions, parseSummary, type MspSummary } from './msp';
 import type { Answered, BrainState, Fact, HistoryItem } from './types';
 
 type Fetch = typeof fetch;
@@ -9,6 +9,7 @@ const REFUSALS: Record<number, string> = { 400: 'Type an answer first.', 404: 'T
 export class LiveSource implements DataSource {
   private ids = new Map<number, string>();
   private facts = new Map<number, Fact>();
+  private labels = new Map<string, string>();
   /** Server-side summary from the last successful load (for reconciling the strip). */
   summary: MspSummary | null = null;
 
@@ -27,11 +28,13 @@ export class LiveSource implements DataSource {
   }
 
   async loadState(): Promise<BrainState> {
-    const [g, q] = await Promise.all([this.call('/api/msp/graph'), this.call('/api/msp/questions?limit=50')]);
-    if (g.status !== 200 || q.status !== 200) throw new MspDown(`http ${g.status}/${q.status}`);
-    const graph = parseGraph(g.body);
+    // The strip, queue and orb all come from one fresh read of graph, summary and questions.
+    const [g, m, q] = await Promise.all([this.call('/api/msp/graph'), this.call('/api/msp/summary'), this.call('/api/msp/questions?limit=50')]);
+    if (g.status !== 200 || m.status !== 200 || q.status !== 200) throw new MspDown(`http ${g.status}/${m.status}/${q.status}`);
+    const graph = parseGraph(g.body), summary = parseSummary(m.body);
     const { state, ids } = mspToState(graph, parseQuestions(q.body));
-    this.ids = ids; this.summary = graph.summary; this.facts = new Map(state.facts.map((f) => [f.id, f]));
+    this.labels = new Map(graph.nodes.map((n) => [n.id, n.label]));
+    this.ids = ids; this.summary = summary; this.facts = new Map(state.facts.map((f) => [f.id, f]));
     return state;
   }
 
@@ -48,7 +51,12 @@ export class LiveSource implements DataSource {
   async feedFact(): Promise<Fact | null> { return null; }
   async confirmAsk(): Promise<Fact | null> { return null; }
   async searchFacts(): Promise<Fact[]> { return []; }
-  async getHistory(): Promise<HistoryItem[]> { return []; }
+  /** Newest first, answers only. Shows which record, and when. */
+  async getHistory(limit = 8): Promise<HistoryItem[]> {
+    const r = await this.call(`/api/msp/changelog?limit=${Math.max(1, Math.min(200, Math.floor(limit)))}`);
+    if (r.status !== 200) throw new MspDown(`http ${r.status}`);
+    return parseChangelog(r.body).map((c) => ({ ts: c.at, action: 'Answered', detail: this.labels.get(c.clientId) ?? c.clientId, canUndo: false }));
+  }
   async undoLastFeed(): Promise<boolean> { return false; }
   async reset(): Promise<void> {}
 }

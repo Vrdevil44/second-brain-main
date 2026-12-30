@@ -27,14 +27,18 @@ const numOrNull = (x: unknown, why: string): number | null => (x === null || x =
 const strOrNull = (x: unknown): string | null => (typeof x === 'string' ? x : null);
 const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : []);
 
-export function parseGraph(raw: unknown): MspGraph {
-  if (!isObj(raw) || raw['ok'] !== true || !isObj(raw['summary']) || !Array.isArray(raw['nodes'])) throw new MspDown('graph shape');
-  const s = raw['summary'];
-  const summary: MspSummary = {
+export function parseSummary(s: unknown): MspSummary {
+  if (!isObj(s)) throw new MspDown('summary shape');
+  return {
     source: str(s['source'], 'summary.source'), windowDays: num(s['windowDays'], 'summary.windowDays'), asOf: str(s['asOf'], 'summary.asOf'),
     totalRecords: num(s['totalRecords'], 'summary.totalRecords'), fresh: num(s['fresh'], 'summary.fresh'), stale: num(s['stale'], 'summary.stale'),
     missingInfo: num(s['missingInfo'], 'summary.missingInfo'), openQuestions: num(s['openQuestions'], 'summary.openQuestions'),
   };
+}
+
+export function parseGraph(raw: unknown): MspGraph {
+  if (!isObj(raw) || raw['ok'] !== true || !isObj(raw['summary']) || !Array.isArray(raw['nodes'])) throw new MspDown('graph shape');
+  const summary = parseSummary(raw['summary']);
   const nodes: MspNode[] = [];
   for (const n of raw['nodes']) {
     if (!isObj(n) || n['isClientRecord'] !== true) continue; // only client records carry freshness
@@ -97,4 +101,14 @@ export function answeredFrom(prev: Fact, a: MspAnswer): Answered {
     state: s.status === 'fresh' ? 'fresh' : hasMissing(s.reasons) && fallback === 'missing' ? 'missing' : 'stale',
   });
   return { before: { ...prev }, after: mk(a.after, 'fresh') };
+}
+
+export interface MspChange { at: string; clientId: string; afterStatus: string }
+/** GET /api/msp/changelog, newest first. Answer text is deliberately not read: the view shows who and when, not what was typed. */
+export function parseChangelog(raw: unknown): MspChange[] {
+  if (!isObj(raw) || !Array.isArray(raw['entries'])) throw new MspDown('changelog shape');
+  return raw['entries'].map((e) => {
+    if (!isObj(e)) throw new MspDown('changelog entry');
+    return { at: str(e['at'], 'entry.at'), clientId: str(e['clientId'], 'entry.client'), afterStatus: isObj(e['after']) ? strOrNull(e['after']['status']) ?? '' : '' };
+  });
 }

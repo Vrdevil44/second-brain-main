@@ -2,6 +2,7 @@ import { createSource } from './data';
 import { toGraph } from './data/graph';
 import type { BrainState, Fact } from './data/types';
 import { createOrb } from './scene/orb';
+import { createChanges } from './ui/changes';
 import { createKeys } from './ui/keys';
 import { step } from './ui/nav';
 import { createPanel } from './ui/panel';
@@ -23,11 +24,13 @@ async function boot() {
     const g = toGraph(state); // typed graph adapter: same shape from live or mock
     const sum = summarizeGraph(g);
     items = queueFromGraph(g);
-    strip.update(sum, items.length, queue.isOpen());
+    strip.update(sum, items.length, queue.isOpen(), changes.isOpen());
     queue.render(items);
     orb.setQuiet(isAllClear(sum));
   };
-  const reload = async () => { state = await src.loadState(); orb.setState(state); refresh(); };
+  const loadChanges = async () => { if (changes.isOpen()) changes.render(await src.getHistory(8)); };
+  // After any answer the strip, queue and orb are rebuilt from a fresh read of the server, not from local clearing.
+  const reload = async () => { state = await src.loadState(); orb.setState(state); refresh(); await loadChanges(); };
   const pick = (f: Fact) => {
     openId = f.id; lastIndex = items.findIndex((i) => i.factId === f.id);
     orb.focus(f.id); orb.hold(true);
@@ -36,7 +39,11 @@ async function boot() {
   const go = (id: number) => { const f = state.facts.find((x) => x.id === id); if (f) pick(f); };
 
   const queue = createQueue(root, (id) => { queue.hide(); go(id); }, () => refresh());
-  const strip = createStrip(root, () => { queue.toggle(); }, () => void reload());
+  const changes = createChanges(root, () => refresh());
+  const strip = createStrip(root, () => { changes.hide(); queue.toggle(); }, () => void reload(), () => {
+    queue.hide();
+    if (changes.toggle()) void loadChanges();
+  });
   const panel = createPanel(root, async (factId, answer) => {
     try {
       const res = await src.answerFact(factId, answer);

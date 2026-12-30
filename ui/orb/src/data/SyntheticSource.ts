@@ -132,8 +132,8 @@ export class SyntheticSource implements DataSource {
     return this.facts.map((f) => this.view(f)).filter((f) => `${f.key} ${f.value}`.toLowerCase().includes(q));
   }
 
-  async getHistory(): Promise<HistoryItem[]> {
-    return [...this.history].reverse().map((h) => ({ ts: h.ts, action: h.action, detail: h.detail, canUndo: !!h.undo }));
+  async getHistory(limit = 200): Promise<HistoryItem[]> {
+    return [...this.history].reverse().slice(0, limit).map((h) => ({ ts: h.ts, action: h.action, detail: h.detail, canUndo: !!h.undo }));
   }
 
   async undoLastFeed(): Promise<boolean> {

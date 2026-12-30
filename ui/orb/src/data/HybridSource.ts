@@ -33,7 +33,14 @@ export class HybridSource implements DataSource {
   feedFact(t: string): Promise<Fact | null> { return this.pick().feedFact(t); }
   confirmAsk(id: string): Promise<Fact | null> { return this.pick().confirmAsk(id); }
   searchFacts(q: string): Promise<Fact[]> { return this.pick().searchFacts(q); }
-  getHistory(): Promise<HistoryItem[]> { return this.pick().getHistory(); }
+  /** Answers only, newest first. Live changelog when up; on the mock, the answers given on this page. */
+  async getHistory(limit = 8): Promise<HistoryItem[]> {
+    if (this.mode === 'live') {
+      try { return await this.live.getHistory(limit); }
+      catch (e) { if (!(e instanceof MspDown)) throw e; this.set('mock'); }
+    }
+    return (await this.mock.getHistory()).filter((h) => h.action === 'Answered').slice(0, limit);
+  }
   undoLastFeed(): Promise<boolean> { return this.pick().undoLastFeed(); }
   reset(): Promise<void> { return this.pick().reset(); }
 }

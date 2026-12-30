@@ -9,7 +9,8 @@ export interface DataSource {
   /** Answer a stale or missing fact. Local state only. Null if blank or nothing to answer. */
   answerFact(factId: number, answer: string): Promise<Answered | null>;
   searchFacts(query: string): Promise<Fact[]>;
-  getHistory(): Promise<HistoryItem[]>;
+  /** Newest first. `limit` caps the list. */
+  getHistory(limit?: number): Promise<HistoryItem[]>;
   undoLastFeed(): Promise<boolean>;
   reset(): Promise<void>;
 }
