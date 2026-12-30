@@ -100,3 +100,28 @@ Returns deterministic synthetic `nodes` and `edges` (sorted by `id` / `source|ta
 | `GET /api/msp/questions` | `?windowDays=30&asOf=YYYY-MM-DD&limit=50` | `{ source, windowDays, asOf, total, count, questionCount, limit, questions[] }` (oldest first, answered excluded) | `405`, `503` |
 | `POST /api/msp/answer` | `{ clientId, answer, questionId?, windowDays?, asOf? }` | `{ ok, status, clientId, before, after, remainingQuestions, logEntry }` | `400` empty/invalid, `404` unknown client, `413` >2000 chars or >16 KB body, `422` secret refused |
 | `GET /api/msp/changelog` | `?limit=50` (`1..200`) | `{ source, total, count, limit, entries[] }` (newest first) | `405` |
+| `GET /api/msp/records/:id` | `?windowDays=30&asOf=YYYY-MM-DD` | `{ ok, status, source, windowDays, asOf, record }` (`state`, `ageDays`, `openQuestionField`, `openQuestion`, `reasons`, editable field values) | `400` invalid params, `404` unknown id |
+| `PATCH /api/msp/records/:id` | JSON object with allow-listed fields only (`notes`, `lastVerified`, `complianceReviewed`, `migrationPlanConfirmed`, `status`) | `{ ok, status, source, clientId, patchedFields, before, after, record, logEntry }` (recomputes staleness, logs changelog, never mutates source files) | `400` empty/unknown field/wrong type/empty value/invalid date or enum, `404` unknown id, `413` `notes` >1000 chars or body >16 KB, `422` secret refused |
+
+---
+
+## 3. `GET /api/msp/records/:id` & `PATCH /api/msp/records/:id`
+
+### Allow-Listed Editable Fields (`PATCH`)
+| Field | Type / Constraint | Effect on Staleness |
+| :--- | :--- | :--- |
+| `notes` | non-empty string (`1..1000` chars, secret-scanned) | Stored on local synthetic working copy |
+| `lastVerified` | `YYYY-MM-DD` valid date | Recomputes `ageDays` against `windowDays` |
+| `complianceReviewed` | boolean | Clears `missing_compliance_confirmation` when `true` |
+| `migrationPlanConfirmed` | boolean | Clears `legacy_arch08_migration_unconfirmed` when `true` |
+| `status` | `"active"` \| `"attention"` \| `"remediation"` | Updates record status on working copy |
+
+### Error Shapes (`PATCH`, zero state or changelog write on failure)
+- Unknown field (`400`): `{ "ok": false, "status": 400, "error": "unknown_field", "fields": ["badField"], "allowedFields": [...] }`
+- Wrong type (`400`): `{ "ok": false, "status": 400, "error": "invalid_type", "field": "complianceReviewed", "expected": "boolean" }`
+- Empty value (`400`): `{ "ok": false, "status": 400, "error": "empty_value", "field": "notes" }`
+- Oversized (`413`): `{ "ok": false, "status": 413, "error": "notes exceeds 1000 character limit", "field": "notes", "maxLength": 1000, "actualLength": 1050 }`
+- Unknown id (`404`): `{ "ok": false, "status": 404, "error": "synthetic record not found: client-cl-999" }`
+- Secret refused (`422`): `{ "ok": false, "status": 422, "error": "privacy_refused", "field": "notes", "patterns": ["github-pat"] }`
+
+CORS on `/api/msp/*` allows `GET, POST, PATCH, OPTIONS` for local orb origins only (`http://127.0.0.1:4173`, `http://localhost:4173`, or `PORTAL_ORIGINS`).

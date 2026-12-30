@@ -26,7 +26,7 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
-import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph } from "./msp-self-healing.mjs";
+import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord } from "./msp-self-healing.mjs";
 
 const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
 const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
@@ -1241,7 +1241,7 @@ const server = http.createServer((req, res) => {
       }
       res.writeHead(204, {
         "Access-Control-Allow-Origin": origin,
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Vary": "Origin"
       });
@@ -1262,7 +1262,7 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph"
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path.startsWith("/api/msp/records/")
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
@@ -1441,6 +1441,76 @@ const server = http.createServer((req, res) => {
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
       res.end(JSON.stringify(out));
     });
+  } else if (path.startsWith("/api/msp/records/")) {
+    const rawId = decodeURIComponent(path.slice("/api/msp/records/".length));
+    if (!rawId || rawId.includes("/")) {
+      res.writeHead(400, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 400, error: "invalid record id" }));
+    }
+    const sp = new URL(req.url, "http://x").searchParams;
+    const windowDays = sp.has("windowDays") ? sp.get("windowDays") : undefined;
+    const asOf = sp.has("asOf") ? sp.get("asOf") : undefined;
+    if (req.method === "GET") {
+      showMaster("portal/graph.json").then((buf) => {
+        if (!buf) {
+          res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+          return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+        }
+        const out = getSyntheticRecord({
+          graph: JSON.parse(buf.toString("utf8")),
+          stateFile: SYNTHETIC_STATE_FILE,
+          clientId: rawId,
+          windowDays,
+          asOf
+        });
+        res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        res.end(JSON.stringify(out));
+      });
+    } else if (req.method === "PATCH") {
+      const MAX_BODY_BYTES = 16384;
+      const chunks = []; let size = 0; let tooLarge = false;
+      req.on("data", (c) => {
+        if (tooLarge) return;
+        size += c.length;
+        if (size > MAX_BODY_BYTES) {
+          tooLarge = true;
+          res.writeHead(413, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+          res.end(JSON.stringify({ ok: false, status: 413, error: "payload_too_large", maxBytes: MAX_BODY_BYTES }));
+          req.resume();
+        } else {
+          chunks.push(c);
+        }
+      });
+      req.on("end", () => {
+        if (tooLarge) return;
+        let data = null;
+        try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) {}
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+          res.writeHead(400, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+          return res.end(JSON.stringify({ ok: false, status: 400, error: "invalid JSON body" }));
+        }
+        showMaster("portal/graph.json").then((buf) => {
+          if (!buf) {
+            res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+            return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+          }
+          const out = patchSyntheticRecord({
+            graph: JSON.parse(buf.toString("utf8")),
+            stateFile: SYNTHETIC_STATE_FILE,
+            changelogFile: SYNTHETIC_CHANGELOG_FILE,
+            clientId: rawId,
+            patch: data,
+            windowDays,
+            asOf
+          });
+          res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+          res.end(JSON.stringify(out));
+        });
+      });
+    } else {
+      res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET, PATCH" }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" }));
+    }
   } else if (path === "/api/msp/changelog") {
     if (req.method !== "GET") { res.writeHead(405, { "Content-Type": "application/json", "Allow": "GET" }); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
     const sp = new URL(req.url, "http://x").searchParams;

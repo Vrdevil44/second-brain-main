@@ -10,10 +10,19 @@ import { scanPrivacy } from "./ask-stub.mjs";
 
 export const DEFAULT_WINDOW_DAYS = 30;
 export const MAX_ANSWER_LEN = 2000;
+export const MAX_PATCH_NOTES_LEN = 1000;
 export const DEFAULT_CHANGELOG_LIMIT = 50;
 export const MAX_CHANGELOG_LIMIT = 200;
 export const DEFAULT_QUESTIONS_LIMIT = 50;
 export const MAX_QUESTIONS_LIMIT = 200;
+export const PATCH_ALLOWED_FIELDS = Object.freeze([
+  "notes",
+  "lastVerified",
+  "complianceReviewed",
+  "migrationPlanConfirmed",
+  "status"
+]);
+const ALLOWED_STATUS_VALUES = new Set(["active", "attention", "remediation"]);
 const DAY_MS = 86400 * 1000;
 
 function todayUtcDate(now = new Date()) {
@@ -432,5 +441,187 @@ export function readChangelog({ changelogFile, limit = DEFAULT_CHANGELOG_LIMIT }
     count: entries.length,
     limit: cap,
     entries
+  };
+}
+
+function formatRecordDetail(rec, ev, windowDays) {
+  const isStale = ev.flagged && (ev.ageDays === null || ev.ageDays > windowDays);
+  const hasMissingInfo =
+    ev.reasons.includes("missing_verified_date") ||
+    ev.reasons.includes("missing_compliance_confirmation") ||
+    ev.reasons.includes("legacy_arch08_migration_unconfirmed");
+  const state = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
+
+  let openQuestion = null;
+  if (ev.flagged) {
+    const prompts = [];
+    for (const reason of ev.reasons) {
+      if (reason === "missing_verified_date") {
+        prompts.push("No verification date is recorded. When was this client's documentation last verified, and is it still current?");
+      } else if (reason.startsWith("stale_past_")) {
+        prompts.push(`Last verified ${ev.ageDays} days ago (${ev.lastVerified}), past the ${ev.windowDays}-day freshness window. Please confirm current user/device counts, stack status, and any operational changes.`);
+      } else if (reason === "missing_compliance_confirmation") {
+        prompts.push("No compliance flags are recorded. Confirm whether this client has any regulatory or cyber-insurance obligations, or confirm none apply.");
+      } else if (reason === "legacy_arch08_migration_unconfirmed") {
+        prompts.push("Client is on legacy archetype ARCH-08. What is the target migration window to move off ARCH-08?");
+      }
+    }
+    openQuestion = `${ev.label}: ${prompts.join(" ")}`;
+  }
+
+  return {
+    clientId: rec.clientId,
+    label: rec.label,
+    status: rec.status || "active",
+    state,
+    flagged: ev.flagged,
+    hasMissingInfo,
+    ageDays: ev.ageDays,
+    lastVerified: rec.lastVerified,
+    reasons: ev.reasons,
+    openQuestionField: ev.flagged ? primaryFieldForReasons(ev.reasons) : null,
+    openQuestionId: ev.flagged ? `Q-${rec.clientId}` : null,
+    openQuestion,
+    complianceReviewed: Boolean(rec.complianceReviewed || rec.hasCompliance),
+    migrationPlanConfirmed: Boolean(rec.migrationPlanConfirmed || !rec.isLegacyStack),
+    notes: rec.notes || null,
+    factCount: rec.factCount || 0,
+    updatesCount: Array.isArray(rec.updates) ? rec.updates.length : 0
+  };
+}
+
+export function getSyntheticRecord({
+  graph,
+  stateFile,
+  clientId,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  const cid = typeof clientId === "string" ? clientId.trim() : "";
+  if (!cid) return { ok: false, status: 400, error: "record id is required" };
+
+  const state = loadSyntheticState({ graph, stateFile });
+  const rec = state.records.find((r) => r.clientId.toLowerCase() === cid.toLowerCase());
+  if (!rec) return { ok: false, status: 404, error: `synthetic record not found: ${cid}` };
+
+  const ev = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    windowDays: w,
+    asOf: d,
+    record: formatRecordDetail(rec, ev, w)
+  };
+}
+
+export function patchSyntheticRecord({
+  graph,
+  stateFile,
+  changelogFile,
+  clientId,
+  patch,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  const cid = typeof clientId === "string" ? clientId.trim() : "";
+  if (!cid) return { ok: false, status: 400, error: "record id is required" };
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    return { ok: false, status: 400, error: "patch body must be a JSON object" };
+  }
+
+  const keys = Object.keys(patch);
+  if (keys.length === 0) {
+    return { ok: false, status: 400, error: "patch body must include at least one allowed field", allowedFields: PATCH_ALLOWED_FIELDS };
+  }
+
+  const unknown = keys.filter((k) => !PATCH_ALLOWED_FIELDS.includes(k));
+  if (unknown.length > 0) {
+    return { ok: false, status: 400, error: "unknown_field", fields: unknown, allowedFields: PATCH_ALLOWED_FIELDS };
+  }
+
+  const cleanPatch = {};
+  for (const k of keys) {
+    const val = patch[k];
+    if (k === "notes") {
+      if (typeof val !== "string") return { ok: false, status: 400, error: "invalid_type", field: k, expected: "string" };
+      const trimmed = val.trim();
+      if (!trimmed) return { ok: false, status: 400, error: "empty_value", field: k };
+      if (trimmed.length > MAX_PATCH_NOTES_LEN) {
+        return { ok: false, status: 413, error: `notes exceeds ${MAX_PATCH_NOTES_LEN} character limit`, field: k, maxLength: MAX_PATCH_NOTES_LEN, actualLength: trimmed.length };
+      }
+      const priv = scanPrivacy(trimmed);
+      if (!priv.clean) return { ok: false, status: 422, error: "privacy_refused", field: k, patterns: priv.patterns };
+      cleanPatch.notes = trimmed;
+    } else if (k === "lastVerified") {
+      if (typeof val !== "string") return { ok: false, status: 400, error: "invalid_type", field: k, expected: "YYYY-MM-DD" };
+      const s = val.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s + "T00:00:00Z"))) {
+        return { ok: false, status: 400, error: "invalid_date", field: k, expected: "YYYY-MM-DD" };
+      }
+      cleanPatch.lastVerified = s;
+    } else if (k === "complianceReviewed" || k === "migrationPlanConfirmed") {
+      if (typeof val !== "boolean") return { ok: false, status: 400, error: "invalid_type", field: k, expected: "boolean" };
+      cleanPatch[k] = val;
+    } else if (k === "status") {
+      if (typeof val !== "string") return { ok: false, status: 400, error: "invalid_type", field: k, expected: "string" };
+      const s = val.trim().toLowerCase();
+      if (!ALLOWED_STATUS_VALUES.has(s)) {
+        return { ok: false, status: 400, error: "invalid_value", field: k, allowedValues: Array.from(ALLOWED_STATUS_VALUES) };
+      }
+      cleanPatch.status = s;
+    }
+  }
+
+  const state = loadSyntheticState({ graph, stateFile });
+  const rec = state.records.find((r) => r.clientId.toLowerCase() === cid.toLowerCase());
+  if (!rec) return { ok: false, status: 404, error: `synthetic record not found: ${cid}` };
+
+  const before = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
+
+  Object.assign(rec, cleanPatch);
+  if (!Array.isArray(rec.updates)) rec.updates = [];
+  const at = new Date().toISOString();
+  rec.updates.push({ at, asOf: d, action: "patch", fields: cleanPatch });
+
+  if (stateFile) {
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + "\n", "utf8");
+  }
+
+  const after = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
+  const logEntry = {
+    at,
+    source: "synthetic-msp-copy",
+    action: "patch",
+    clientId: rec.clientId,
+    patchedFields: cleanPatch,
+    before: { status: before.status, flagged: before.flagged, ageDays: before.ageDays, reasons: before.reasons },
+    after: { status: after.status, flagged: after.flagged, ageDays: after.ageDays, reasons: after.reasons }
+  };
+
+  if (changelogFile) {
+    fs.mkdirSync(path.dirname(changelogFile), { recursive: true });
+    fs.appendFileSync(changelogFile, JSON.stringify(logEntry) + "\n", "utf8");
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    clientId: rec.clientId,
+    patchedFields: Object.keys(cleanPatch),
+    before,
+    after,
+    record: formatRecordDetail(rec, after, w),
+    logEntry
   };
 }
