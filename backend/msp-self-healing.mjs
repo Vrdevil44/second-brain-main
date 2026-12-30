@@ -535,14 +535,14 @@ export function buildSyntheticOrbGraph({
     `${a.source}|${a.target}|${a.relation}`.localeCompare(`${b.source}|${b.target}|${b.relation}`)
   );
 
-  const counts = {
-    totalRecords: summary.totalRecords,
-    fresh: summary.fresh,
-    stale: summary.stale,
-    missingInfo: summary.missingInfo,
-    openQuestions: summary.openQuestions,
-    changelogTotal: summary.changelogTotal
-  };
+  const counts = computeSyntheticCounts({
+    graph,
+    stateFile,
+    changelogFile,
+    windowDays: w,
+    asOf: d,
+    report: staleness
+  });
 
   return {
     ok: true,
@@ -559,19 +559,20 @@ export function buildSyntheticOrbGraph({
   };
 }
 
-export function getSyntheticSummary({
+export function computeSyntheticCounts({
   graph,
   stateFile,
   changelogFile,
   windowDays = DEFAULT_WINDOW_DAYS,
-  asOf = todayUtcDate()
+  asOf = todayUtcDate(),
+  report = null
 }) {
-  const report = runStalenessCheck({ graph, stateFile, windowDays, asOf });
+  const staleness = report || runStalenessCheck({ graph, stateFile, windowDays, asOf });
   const changelog = readChangelog({ changelogFile, limit: 1 });
   let fresh = 0;
   let stale = 0;
   let missingInfo = 0;
-  for (const r of report.records) {
+  for (const r of staleness.records) {
     if (!r.flagged) {
       fresh++;
       continue;
@@ -586,15 +587,28 @@ export function getSyntheticSummary({
     }
   }
   return {
-    source: "synthetic-msp-copy",
-    windowDays,
-    asOf,
-    totalRecords: report.totalRecords,
+    totalRecords: staleness.totalRecords,
     fresh,
     stale,
     missingInfo,
-    openQuestions: report.flaggedCount,
+    openQuestions: staleness.flaggedCount,
     changelogTotal: changelog.total
+  };
+}
+
+export function getSyntheticSummary({
+  graph,
+  stateFile,
+  changelogFile,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const counts = computeSyntheticCounts({ graph, stateFile, changelogFile, windowDays, asOf });
+  return {
+    source: "synthetic-msp-copy",
+    windowDays,
+    asOf,
+    ...counts
   };
 }
 
@@ -771,6 +785,7 @@ function formatRecordDetail(rec, ev, windowDays) {
 
   return {
     clientId: rec.clientId,
+    name: rec.label,
     label: rec.label,
     domain: rec.domain || "projects",
     relations: Array.isArray(rec.relations) ? rec.relations : [],
@@ -1444,8 +1459,9 @@ export function searchSyntheticRecords({
     if (score > 0) {
       scored.push({
         clientId: detail.clientId,
+        name: detail.label,
         label: detail.label,
-        domain: gNode?.domain || "projects",
+        domain: detail.domain,
         state: detail.state,
         hasMissingInfo: detail.hasMissingInfo,
         ageDays: detail.ageDays,

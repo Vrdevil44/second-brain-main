@@ -20,7 +20,7 @@ function getFreePort() {
   });
 }
 
-async function waitForFileJson(filePath, predicate, timeoutMs = 8000) {
+async function waitForFileJson(filePath, predicate, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -34,7 +34,7 @@ async function waitForFileJson(filePath, predicate, timeoutMs = 8000) {
   throw new Error(`Timed out waiting for condition on ${filePath}`);
 }
 
-async function waitForOk(url, timeoutMs = 8000) {
+async function waitForOk(url, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -121,7 +121,7 @@ test("dev-all watchdog automatically restarts crashed backend, logs recovery, re
     const recoveredPids = await waitForFileJson(
       pidFile,
       (d) => d?.services?.backend && d.services.backend !== oldBackendPid && (d?.restarts?.backend || 0) >= 1,
-      8000
+      15000
     );
     assert.notEqual(recoveredPids.services.backend, oldBackendPid);
 

@@ -191,7 +191,7 @@ function writePidFile() {
   } catch {}
 }
 
-async function waitForOk(url, timeoutMs = 5000) {
+async function waitForOk(url, timeoutMs = 12000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
