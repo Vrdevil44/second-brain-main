@@ -1,0 +1,21 @@
+# Enforce consistent LF line endings cross-platform (Windows ROG + Linux box + CI)
+# so byte-exact SHA-256 manifest pins (backend/backend-manifest.json) match everywhere.
+* text=auto eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.ts text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.csv text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
