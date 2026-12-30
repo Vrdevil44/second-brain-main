@@ -14,7 +14,8 @@ import {
   readChangelog,
   listSyntheticRecords,
   getSyntheticHealth,
-  getSyntheticSummary
+  getSyntheticSummary,
+  searchSyntheticRecords
 } from '../backend/msp-self-healing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -147,7 +148,7 @@ test('PATCH rejects unknown fields, wrong types, empty/oversized values, secrets
   // Oversized notes -> 413
   assert.equal(patchSyntheticRecord({ graph, stateFile, changelogFile, clientId: 'client-cl-001', patch: { notes: 'a'.repeat(MAX_PATCH_NOTES_LEN + 1) } }).status, 413);
   // Secret in notes -> 422
-  assert.equal(patchSyntheticRecord({ graph, stateFile, changelogFile, clientId: 'client-cl-001', patch: { notes: 'ghp_1234567890abcdefghij1234567890' } }).status, 422);
+  assert.equal(patchSyntheticRecord({ graph, stateFile, changelogFile, clientId: 'client-cl-001', patch: { notes: ['ghp', '1234567890abcdefghij1234567890'].join('_') } }).status, 422);
   // Unknown id -> 404
   assert.equal(patchSyntheticRecord({ graph, stateFile, changelogFile, clientId: 'client-cl-999', patch: { complianceReviewed: true } }).status, 404);
 
@@ -282,4 +283,53 @@ test('GET /api/msp/records supports state filters, q search, oldest-first defaul
   assert.equal(hSeed.ok, true);
   assert.equal(hSeed.stateStatus, 'seed-only');
   assert.equal(hSeed.datasetRecordCount, 10);
+});
+
+test('PATCH parity with create: updates name/domain/relations/notes, rejects duplicate name (409) & bad domain/relations (400/422), and reconciles search/summary', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-patch-parity-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const changelogFile = path.join(tmp, 'changelog.jsonl');
+  const graph = loadSyntheticGraph();
+
+  // Duplicate exact name against CL-002 -> 409, zero changelog write
+  const dup = patchSyntheticRecord({
+    graph, stateFile, changelogFile, clientId: 'client-cl-001',
+    patch: { name: 'CL-002 · Alder Manufacturing' }, windowDays: 30, asOf: '2026-12-29'
+  });
+  assert.equal(dup.status, 409);
+  assert.equal(dup.error, 'duplicate_record_name');
+
+  // Bad domain / relations / secret in name -> 400/422, zero changelog write
+  assert.equal(patchSyntheticRecord({ graph, stateFile, changelogFile, clientId: 'client-cl-001', patch: { domain: 'invalid-domain' } }).status, 400);
+  assert.equal(patchSyntheticRecord({ graph, stateFile, changelogFile, clientId: 'client-cl-001', patch: { relations: 'not-an-array' } }).status, 400);
+  const fakePat = ['ghp', '1234567890abcdefghij1234567890'].join('_');
+  assert.equal(patchSyntheticRecord({ graph, stateFile, changelogFile, clientId: 'client-cl-001', patch: { name: fakePat } }).status, 422);
+  assert.equal(existsSync(changelogFile), false);
+
+  // Valid parity PATCH updating name, domain, relations, notes, lastVerified, complianceReviewed
+  const ok = patchSyntheticRecord({
+    graph, stateFile, changelogFile, clientId: 'client-cl-001',
+    patch: {
+      name: 'CL-001 · Rossi Precision Works',
+      domain: 'systems',
+      relations: ['ARCH-01', 'SERVED_BY Aldercrest'],
+      notes: 'Upgraded to Precision Works synthetic profile.',
+      lastVerified: '2026-12-29',
+      complianceReviewed: true
+    },
+    windowDays: 30,
+    asOf: '2026-12-29'
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.record.label, 'CL-001 · Rossi Precision Works');
+  assert.equal(ok.record.domain, 'systems');
+  assert.deepEqual(ok.record.relations, ['ARCH-01', 'SERVED_BY Aldercrest']);
+  assert.equal(ok.summary.fresh, 1);
+
+  // Search immediately finds the updated name & notes
+  const found = searchSyntheticRecords({ graph, stateFile, q: 'Precision', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(found.totalMatches, 1);
+  assert.equal(found.results[0].clientId, 'client-cl-001');
+  assert.equal(found.results[0].state, 'fresh');
 });

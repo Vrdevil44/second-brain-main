@@ -100,6 +100,9 @@ export const MAX_CHANGELOG_LIMIT = 200;
 export const DEFAULT_QUESTIONS_LIMIT = 50;
 export const MAX_QUESTIONS_LIMIT = 200;
 export const PATCH_ALLOWED_FIELDS = Object.freeze([
+  "name",
+  "domain",
+  "relations",
   "notes",
   "lastVerified",
   "complianceReviewed",
@@ -723,7 +726,35 @@ export function patchSyntheticRecord({
   const cleanPatch = {};
   for (const k of keys) {
     const val = patch[k];
-    if (k === "notes") {
+    if (k === "name") {
+      if (typeof val !== "string") return { ok: false, status: 400, error: "invalid_type", field: k, expected: "string" };
+      const trimmed = val.trim();
+      if (!trimmed) return { ok: false, status: 400, error: "empty_value", field: k };
+      if (trimmed.length > 120) return { ok: false, status: 400, error: "name_too_long", field: k, maxLength: 120 };
+      const priv = scanPrivacy(trimmed);
+      if (!priv.clean) return { ok: false, status: 422, error: "privacy_refused", field: k, patterns: priv.patterns };
+      cleanPatch.label = trimmed;
+    } else if (k === "domain") {
+      if (typeof val !== "string") return { ok: false, status: 400, error: "invalid_type", field: k, expected: "string" };
+      const dom = val.trim().toLowerCase();
+      if (!ALLOWED_DOMAINS.has(dom)) return { ok: false, status: 400, error: "invalid_value", field: k, allowedValues: Array.from(ALLOWED_DOMAINS) };
+      cleanPatch.domain = dom;
+    } else if (k === "relations") {
+      if (!Array.isArray(val) || val.length > 10) {
+        return { ok: false, status: 400, error: "invalid_relations", field: k, expected: "array of up to 10 strings" };
+      }
+      const cleanRels = [];
+      for (let i = 0; i < val.length; i++) {
+        const rel = val[i];
+        if (typeof rel !== "string" || !rel.trim() || rel.trim().length > 120) {
+          return { ok: false, status: 400, error: "invalid_relation_item", field: k, index: i };
+        }
+        const priv = scanPrivacy(rel);
+        if (!priv.clean) return { ok: false, status: 422, error: "privacy_refused", field: k, index: i, patterns: priv.patterns };
+        cleanRels.push(rel.trim());
+      }
+      cleanPatch.relations = cleanRels;
+    } else if (k === "notes") {
       if (typeof val !== "string") return { ok: false, status: 400, error: "invalid_type", field: k, expected: "string" };
       const trimmed = val.trim();
       if (!trimmed) return { ok: false, status: 400, error: "empty_value", field: k };
@@ -757,9 +788,21 @@ export function patchSyntheticRecord({
   const rec = state.records.find((r) => r.clientId.toLowerCase() === cid.toLowerCase());
   if (!rec) return { ok: false, status: 404, error: `synthetic record not found: ${cid}` };
 
+  if (cleanPatch.label) {
+    const dup = state.records.find(
+      (r) => r.clientId !== rec.clientId && String(r.label || "").trim().toLowerCase() === cleanPatch.label.toLowerCase()
+    );
+    if (dup) {
+      return { ok: false, status: 409, error: "duplicate_record_name", existingId: dup.clientId };
+    }
+  }
+
   const before = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
 
   Object.assign(rec, cleanPatch);
+  if (cleanPatch.relations !== undefined) {
+    rec.isLegacyStack = cleanPatch.relations.some((r) => /\bARCH-08\b/i.test(r));
+  }
   if (!Array.isArray(rec.updates)) rec.updates = [];
   const at = new Date().toISOString();
   rec.updates.push({ at, asOf: d, action: "patch", fields: cleanPatch });
@@ -784,6 +827,7 @@ export function patchSyntheticRecord({
     fs.appendFileSync(changelogFile, JSON.stringify(logEntry) + "\n", "utf8");
   }
 
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
   return {
     ok: true,
     status: 200,
@@ -793,6 +837,7 @@ export function patchSyntheticRecord({
     before,
     after,
     record: formatRecordDetail(rec, after, w),
+    summary,
     logEntry
   };
 }
