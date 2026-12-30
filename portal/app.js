@@ -1233,6 +1233,8 @@ function expandQueryVariants(q, groups) {
         contactAt: contactAt,
         live: contactAt > 0,
         relations: unlocked ? portalGraphCounts().edges : null,
+        demo: !!(graphData && graphData.demo),
+        facts: (() => { const fc = faceCounts(graphData); return fc && fc.carriesFacts ? fc.facts : null; })(),
         unlocked: unlocked,
       };
     },
@@ -1588,7 +1590,7 @@ function expandQueryVariants(q, groups) {
     const t = Date.parse(liveSseState && liveSseState.st && liveSseState.st.ts);
     return Number.isFinite(t) && Date.now() - t <= LIVE_DATA_FRESH_MS;
   };
-  const liveModeWord = () => ((sseHealthy() && liveDataFresh()) ? 'LIVE' : ((!graphData || !liveApiBase()) ? 'BAKED' : 'FALLBACK'));
+  const liveModeWord = () => ((graphData && graphData.demo) ? 'LOCAL' : ((sseHealthy() && liveDataFresh()) ? 'LIVE' : ((!graphData || !liveApiBase()) ? 'BAKED' : 'FALLBACK')));
   function renderModeChip() {
     const chip = $('#mode-chip');
     if (!chip) return;

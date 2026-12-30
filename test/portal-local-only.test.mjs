@@ -42,3 +42,11 @@ test('original 3D interaction: node drag on, relations visible, synthetic labell
   assert.match(readme, /4173.*original 3D graph|original Second Brain 3D graph portal/);
   assert.ok(!/Living Brain Orb \(127\.0\.0\.1:4173\)/.test(readme), 'README must not send users to orb as main');
 });
+
+test('demo vitals show real synthetic facts, LOCAL chip, no stale sync age', () => {
+  assert.match(app, /demo: !!\(graphData && graphData\.demo\)/);
+  assert.match(app, /graphData\.demo\) \? 'LOCAL'/);
+  const v = readFileSync('portal/vitals.js', 'utf8');
+  assert.match(v, /Local demo · synthetic data/);
+  assert.match(v, /v\.demo && typeof v\.facts/);
+});

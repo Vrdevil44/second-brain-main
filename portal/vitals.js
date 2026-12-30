@@ -96,7 +96,7 @@
   function render(v, now) {
     var st = v && v.st;
     var vals = [
-      v && v.census && v.census.facts ? num(v.census.facts.live) : (st && st.facts_source === 'census' ? num(st.facts) : DASH),
+      v && v.demo && typeof v.facts === 'number' ? num(v.facts) : (v && v.census && v.census.facts ? num(v.census.facts.live) : (st && st.facts_source === 'census' ? num(st.facts) : DASH)),
       v && v.relations === null ? DASH : num(v && v.relations),
       st && num(st.beat),
       st && typeof st.demands_open === 'number' && isFinite(st.demands_open) ? String(Math.round(st.demands_open)) : (st && Array.isArray(st.demands) ? String(st.demands.length) : DASH),
@@ -105,7 +105,7 @@
     for (var i = 0; i < metrics.length; i++) setValue(metrics[i], vals[i] || DASH);
     var age = v ? ageSecs(st, v.contactAt, now) : null;
     var a = age === null ? DASH : age + 's';
-    var t = sleeping ? 'brain asleep · sync age ' + a : (age === null ? 'Sync age ' + DASH : 'Sync age ' + age + 's ago');
+    var t = (v && v.demo) ? 'Local demo · synthetic data' : (sleeping ? 'brain asleep · sync age ' + a : (age === null ? 'Sync age ' + DASH : 'Sync age ' + age + 's ago'));
     if (t !== syncText) { syncText = t; syncEl.textContent = t; }
   }
 
