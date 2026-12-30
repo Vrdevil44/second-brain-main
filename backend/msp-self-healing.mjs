@@ -1980,8 +1980,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       ["call", "contact", "queue"].includes(t)) &&
     meaningful.includes("last") &&
     !meaningful.includes("verified");
-  const wantsCallFirst = meaningful.some((t) =>
-      ["call", "contact"].includes(t)) &&
+  const wantsCallFirst = (meaningful.some((t) =>
+        ["call", "contact"].includes(t)) ||
+      // Queue-only scoped form ("complete queue mein sabse
+      // pehle kaun hai?") names the same pick without a call
+      // token; the state word keeps it narrow.
+      (meaningful.includes("queue") && meaningful.some((t) =>
+        ["fresh", "complete", "incomplete", "missing"].includes(t)))) &&
     (Boolean(callOrdinalWord) || wantsCallLast);
   const callQueuePosition = !wantsCallFirst ? null
     : wantsCallLast && !callOrdinalWord
@@ -2172,10 +2177,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             poolAssignments !== poolAssignedIds.size)
         ? ` (${poolUnassigned} of ${poolTotal} ${stateLabel} clients have no ${stateGroupAsk.noun} recorded${poolAssignments !== poolAssignedIds.size ? `, and ${poolAssignedIds.size} client${poolAssignedIds.size === 1 ? "" : "s"} sit${poolAssignedIds.size === 1 ? "s" : ""} under ${poolAssignments} ${stateGroupAsk.plural} between them` : ""}, so shares are of all ${poolTotal} ${stateLabel} clients and need not sum to 100%)`
         : "";
+      // Empty pool (fresh compliance share): the undefined-share
+      // headline still owes the assignment picture, or the five
+      // framework rows read as covering every client when 6 of
+      // 10 have none and 4 sit under 8 between them.
+      const allAssignedIds = new Set(
+        [...byGroup.values()].flat());
+      const allAssignments = rows.reduce((sum, r) => sum + r.total, 0);
+      const allUnassigned = evaluatedRecords.length -
+        allAssignedIds.size;
+      const emptyPoolNote = allUnassigned > 0 ||
+          allAssignments !== allAssignedIds.size
+        ? ` (${allUnassigned} of ${evaluatedRecords.length} clients have no ${stateGroupAsk.noun} recorded${allAssignments !== allAssignedIds.size ? `, and ${allAssignedIds.size} clients sit under ${allAssignments} ${stateGroupAsk.plural} between them` : ""})`
+        : "";
       const poolShareHeadline = wantsPoolShare
         ? poolTotal > 0
           ? `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${poolShareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}${poolShareNote}.`
-          : `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: no ${stateLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${stateGroupAsk.noun}.`
+          : `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: no ${stateLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${stateGroupAsk.noun}${emptyPoolNote}.`
         : null;
       // Ordinal form: that rank in the group counts, ties at the
       // picked value named together, like the footprint ordinal.
@@ -2999,10 +3017,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             return `${word[0].toUpperCase()}${word.slice(1)} ${stateGroupFootprintAsk.noun} by ${metric} in ${stateLabel} clients: ${names} (${ordinalPick.sum} ${metric} across ${clientWord(ordinalPick.count)}${ordinalLeaders.length > 1 ? " each" : ""}, rank ${ordinal} of ${rows.length} ${stateGroupFootprintAsk.plural}).`;
           })()
         : null;
+      const allAssignedIds = new Set(
+        [...byGroup.values()].flat());
+      const allAssignments = rows.reduce((sum, r) => sum + r.total, 0);
+      const allUnassigned = evaluatedRecords.length -
+        allAssignedIds.size;
+      const emptyPoolNote = allUnassigned > 0 ||
+          allAssignments !== allAssignedIds.size
+        ? ` (${allUnassigned} of ${evaluatedRecords.length} clients have no ${stateGroupFootprintAsk.noun} recorded${allAssignments !== allAssignedIds.size ? `, and ${allAssignedIds.size} clients sit under ${allAssignments} ${stateGroupFootprintAsk.plural} between them` : ""})`
+        : "";
       const shareHeadline = wantsShare
         ? stateTotal > 0
           ? `Share of ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: ${rows.map((r) => `${r.name} ${shareOf(r)} (${r.sum} of ${stateTotal} ${metric})`).join("; ")}${shareNote}.`
-          : `Share of ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: no ${stateLabel} clients, so the share is undefined for every ${stateGroupFootprintAsk.noun} (0 of 0 ${metric}).`
+          : `Share of ${metric} in ${stateLabel} clients by ${stateGroupFootprintAsk.noun}: no ${stateLabel} clients, so the share is undefined for every ${stateGroupFootprintAsk.noun} (0 of 0 ${metric})${emptyPoolNote}.`
         : null;
       const headline = ordinalHeadline || shareHeadline || (byAverage
         ? leaders.length > 1
@@ -4130,7 +4157,52 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // CL-001 (stale) answered as the fresh call-first pick.
       const freshScopedCall = meaningful.includes("fresh") &&
         !meaningful.includes("stale");
-      if (freshScopedCall) {
+      // Completeness-scoped call asks ("which complete client
+      // should I call first?", "complete client ko pehle call
+      // karun?", second/last forms) pick within that subset of
+      // the flagged queue: complete clients are still stale, so
+      // CL-004 is first complete but 4th overall. Before, the
+      // unscoped head/tail (CL-001 / CL-010, both missing-info)
+      // answered a complete-scoped ask, and the missing-scoped
+      // next list walked into complete CL-004.
+      const completeScopedCall = meaningful.includes("complete") &&
+        !meaningful.includes("incomplete") &&
+        !stateWordNegated(meaningful, ["complete"]);
+      const missingScopedCall = !completeScopedCall &&
+        (meaningful.includes("incomplete") ||
+          (meaningful.includes("missing") &&
+            !stateWordNegated(meaningful, ["missing"])) ||
+          (meaningful.includes("complete") &&
+            stateWordNegated(meaningful, ["complete"])));
+      const scopedCall = freshScopedCall ? null
+        : completeScopedCall
+          ? { label: "complete",
+              queue: flagged.filter((r) =>
+                !hasMissingInfoReasons(r.reasons)) }
+          : missingScopedCall
+            ? { label: "missing-info",
+                queue: flagged.filter((r) =>
+                  hasMissingInfoReasons(r.reasons)) }
+            : null;
+      if (scopedCall) {
+        const scopedIndex = wantsCallLast && !callOrdinalWord
+          ? scopedCall.queue.length - 1
+          : callQueuePosition - 1;
+        const scopedPick = scopedCall.queue[scopedIndex];
+        const scopedWord = wantsCallLast && !callOrdinalWord
+          ? "last" : positionWord;
+        if (!scopedPick) {
+          parts.push(`Call ${scopedWord} among ${scopedCall.label} clients: nobody, there are ${scopedCall.queue.length} ${scopedCall.label} clients in the flagged queue (${flagged.length} flagged), so no ${scopedCall.label} client holds that position.`);
+        } else {
+          const overall = flagged.findIndex((r) =>
+            r.clientId === scopedPick.clientId) + 1;
+          const ordinalOf = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th"
+            : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
+          const nextScoped = scopedCall.queue.slice(scopedIndex + 1,
+            scopedIndex + 4);
+          parts.push(`Call ${scopedWord} among ${scopedCall.label} clients: ${scopedPick.label}, ${ordinalOf(scopedIndex + 1)} of ${scopedCall.queue.length} ${scopedCall.label} clients in the flagged queue (${ordinalOf(overall)} of ${flagged.length} overall${scopedCall.label === "complete" ? "; complete means no missing information, but the record is still stale and flagged" : ""}).${nextScoped.length ? ` Next ${scopedCall.label} in queue: ${nextScoped.map((r) => r.label).join("; ")}.` : ""}`);
+        }
+      } else if (freshScopedCall) {
         const freshRecords = oldestFirst.filter((r) => !r.flagged);
         parts.push(freshRecords.length
           ? `Call ${positionWord} among fresh clients: nobody in the flagged queue, fresh clients are not flagged (${freshRecords.length} fresh: ${freshRecords.map((r) => r.label).join("; ")}; ${flagged.length} flagged in the call queue), so no fresh client holds a queue position.`
@@ -4169,6 +4241,31 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             queuePartialMatches[0].clientId === r.clientId);
       const ordinalOf = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th"
         : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
+      // State-scoped position asks ("Rossi fresh queue mein hai
+      // kya?", "Rossi Fabrication complete queue mein kis
+      // number par hai?") must say when the named client is not
+      // in that scope at all, instead of silently substituting
+      // its flagged-queue place; a client inside the scope gets
+      // its rank among scoped clients plus the overall place.
+      const queueScope = meaningful.includes("fresh") &&
+            !meaningful.includes("stale")
+        ? { label: "fresh", article: "a fresh",
+            queue: oldestFirst.filter((r) => !r.flagged) }
+        : meaningful.includes("complete") &&
+            !meaningful.includes("incomplete") &&
+            !stateWordNegated(meaningful, ["complete"])
+          ? { label: "complete", article: "a complete",
+              queue: flagged.filter((r) =>
+                !hasMissingInfoReasons(r.reasons)) }
+          : meaningful.includes("incomplete") ||
+              (meaningful.includes("missing") &&
+                !stateWordNegated(meaningful, ["missing"]))
+            ? { label: "missing-info", article: "a missing-info",
+                queue: flagged.filter((r) =>
+                  hasMissingInfoReasons(r.reasons)) }
+            : null;
+      const inScope = (r) => queueScope?.queue.some((s) =>
+        s.clientId === r.clientId);
       if (!wantedId && queueNameMatches.length === 0 &&
           queuePartialMatches.length > 1) {
         const named = queuePartialTokens.join(" ");
@@ -4178,7 +4275,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             ? `${r.label} (not in the flagged queue)`
             : `${r.label} is ${ordinalOf(i + 1)} of ${flagged.length}`;
         });
-        parts.push(`"${named}" matches ${queuePartialMatches.length} clients, so there is no single queue position: ${places.join("; ")} in the flagged call queue. Ask with the full name or client ID to pick one.`);
+        const scopeNote = queueScope &&
+            !queuePartialMatches.some((r) => inScope(r))
+          ? `None of them is ${queueScope.article} client (${queueScope.queue.length} ${queueScope.label} clients), so none holds a position among ${queueScope.label} clients; the places below are in the flagged queue. `
+          : "";
+        parts.push(`${scopeNote}"${named}" matches ${queuePartialMatches.length} clients, so there is no single queue position: ${places.join("; ")} in the flagged call queue. Ask with the full name or client ID to pick one.`);
       } else if (at === -1) {
         const named = wantedId ||
           queueNameMatches[0]?.record?.label ||
@@ -4197,7 +4298,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           flagged.every((r) => r.lastVerified === pick.lastVerified);
         const ahead = at;
         const behind = flagged.length - at - 1;
-        parts.push(`${pick.label} is ${ordinalOf(at + 1)} of ${flagged.length} in the flagged call queue (${ahead} ahead, ${behind} behind${allSameDate ? `; all ${flagged.length} flagged last verified ${pick.lastVerified}, ${pick.ageDays}d ago, so the queue order is by client ID, not age` : ""}).`);
+        const scopedAt = queueScope
+          ? queueScope.queue.findIndex((r) =>
+              r.clientId === pick.clientId)
+          : -1;
+        const scopePrefix = !queueScope ? ""
+          : scopedAt === -1
+            ? `${pick.label} is not ${queueScope.article} client, so it holds no position among ${queueScope.label} clients (${queueScope.queue.length} ${queueScope.label} in the queue). In the flagged queue overall: `
+            : `${pick.label} is ${ordinalOf(scopedAt + 1)} of ${queueScope.queue.length} among ${queueScope.label} clients in the flagged call queue. Overall: `;
+        parts.push(`${scopePrefix}${pick.label} is ${ordinalOf(at + 1)} of ${flagged.length} in the flagged call queue (${ahead} ahead, ${behind} behind${allSameDate ? `; all ${flagged.length} flagged last verified ${pick.lastVerified}, ${pick.ageDays}d ago, so the queue order is by client ID, not age` : ""}).`);
       }
     }
     if (wantsVerifiedRoster) {

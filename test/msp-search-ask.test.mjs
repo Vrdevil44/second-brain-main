@@ -5693,3 +5693,67 @@ test('54) ask fresh-scoped call queue honesty, missing-info compliance share not
   assert.match(ask('who should I call last?').answer,
     /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
 });
+
+test('55) ask complete/missing-scoped call queue, state-scoped queue position honesty, fresh compliance share note', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Complete-scoped call asks pick inside the complete subset
+  // (QA: CL-004 4th, CL-006 6th, CL-007 7th overall). Before,
+  // the unscoped head/tail CL-001 / CL-010 (both missing-info)
+  // answered, and second complete answered CL-002.
+  for (const q of ['which complete client should I call first?',
+    'complete client ko pehle call karun?',
+    'sabse pehle kis complete client ko call karun?',
+    'complete queue mein sabse pehle kaun hai?']) {
+    const a = ask(q).answer;
+    assert.match(a,
+      /Call first among complete clients: CL-004 · Birchfieldline Hotel, 1st of 3 complete clients in the flagged queue \(4th of 10 overall; complete means no missing information, but the record is still stale and flagged\)\. Next complete in queue: CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic\./);
+    assert.doesNotMatch(a, /Call first: CL-001/);
+  }
+  assert.match(ask('last complete client in the call queue?').answer,
+    /Call last among complete clients: CL-007 · Ahmed Medical Clinic, 3rd of 3 complete clients in the flagged queue \(7th of 10 overall/);
+  assert.match(ask('which second complete client should I call?').answer,
+    /Call second among complete clients: CL-006 · Westbrook Wellness Clinic, 2nd of 3 complete clients in the flagged queue \(6th of 10 overall/);
+  // Missing-scoped next list stays inside missing-info (no
+  // complete CL-004 walking in as next).
+  assert.match(ask('which missing-info client should I call first?').answer,
+    /Call first among missing-info clients: CL-001 · Rossi Fabrication, 1st of 7 missing-info clients in the flagged queue \(1st of 10 overall\)\. Next missing-info in queue: CL-002 · Alder Manufacturing; CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering\./);
+
+  // State-scoped queue position by name: a client outside the
+  // scope holds no scoped position; inside, scoped rank plus
+  // overall place. Before, the flagged place silently answered
+  // a fresh/complete/missing-scoped ask.
+  assert.match(ask('what position is Rossi Fabrication in the fresh call queue?').answer,
+    /CL-001 · Rossi Fabrication is not a fresh client, so it holds no position among fresh clients \(0 fresh in the queue\)\. In the flagged queue overall: CL-001 · Rossi Fabrication is 1st of 10/);
+  assert.match(ask('Rossi fresh queue mein hai kya?').answer,
+    /None of them is a fresh client \(0 fresh clients\), so none holds a position among fresh clients/);
+  assert.match(ask('Rossi Fabrication complete queue mein kis number par hai?').answer,
+    /CL-001 · Rossi Fabrication is not a complete client, so it holds no position among complete clients \(3 complete in the queue\)\./);
+  assert.match(ask('Birchfieldline complete queue mein kis number par hai?').answer,
+    /CL-004 · Birchfieldline Hotel is 1st of 3 among complete clients in the flagged call queue\. Overall: CL-004 · Birchfieldline Hotel is 4th of 10/);
+  assert.match(ask('Birchfieldline Hotel missing-info queue mein kis number par hai?').answer,
+    /CL-004 · Birchfieldline Hotel is not a missing-info client, so it holds no position among missing-info clients \(7 missing-info in the queue\)\./);
+
+  // Fresh compliance share (empty pool): undefined share still
+  // carries the assignment picture (QA: 6 of 10 no framework,
+  // 4 clients under 8), clients and footprint forms alike.
+  assert.match(ask('what share of fresh clients sit under each compliance framework?').answer,
+    /Share of fresh clients by compliance framework: no fresh clients \(0 of 10\), so the share is undefined for every compliance framework \(6 of 10 clients have no compliance framework recorded, and 4 clients sit under 8 compliance frameworks between them\)\./);
+  assert.match(ask('what share of fresh users sit under each compliance framework?').answer,
+    /undefined for every compliance framework \(0 of 0 users\) \(6 of 10 clients have no compliance framework recorded, and 4 clients sit under 8 compliance frameworks between them\)\./);
+  // One-group kinds stay note-free on the empty pool.
+  assert.doesNotMatch(ask('what share of fresh clients sit under each account manager?').answer,
+    /have no manager recorded/);
+
+  // Guards: unscoped/stale call and plain queue position unchanged.
+  assert.match(ask('who should I call first?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('which stale client should I call first?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('Rossi Fabrication queue mein kis number par hai?').answer,
+    /CL-001 · Rossi Fabrication is 1st of 10 in the flagged call queue \(0 ahead, 9 behind/);
+});
