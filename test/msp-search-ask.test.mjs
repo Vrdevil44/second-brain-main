@@ -5935,3 +5935,54 @@ test('58) ask verified call-last and verification-window call scope honesty', (t
   assert.match(ask('who should I call last?').answer,
     /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
 });
+
+test('59) ask verified-scope completeness intersection and scoped recency tie honesty', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Baseline: all 10 dated 2026-11-24 (36d ago), complete
+  // CL-004/CL-006/CL-007, missing-info the other 7. Before,
+  // verified was not a state candidate, so only the bare
+  // complete list or the all-records percentage answered and
+  // the scoped denominator was never stated.
+  for (const q of ['how many verified clients are complete?',
+    'kitne verified clients complete hain?']) {
+    assert.match(ask(q).answer,
+      /Among verified clients \(10\), complete: 3 \(30% of verified clients\): CL-004 · Birchfieldline Hotel; CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic\./);
+  }
+  assert.match(ask('what percentage of verified clients are missing info?').answer,
+    /Among verified clients \(10\), missing info: 7 \(70% of verified clients\)/);
+
+  // Inside the window the pool is empty: the intersection is
+  // 0 with an undefined share, never the 3 complete records
+  // listed as if they answered, and never 0% over nothing.
+  const inside = ask('how many clients verified in the last 30 days are complete?').answer;
+  assert.match(inside,
+    /Among verified in the last 30 days clients \(0\), complete: 0 \(share undefined, pool is empty\)\./);
+  assert.doesNotMatch(inside, /Complete records \(3/);
+  assert.match(ask('what share of unverified clients are complete?').answer,
+    /Share: undefined \(0 of 0 unverified clients, pool is empty\)\./);
+
+  // Outside the window is the whole stale pool, scoped as such.
+  assert.match(ask('what percentage of clients not verified in 30 days are missing info?').answer,
+    /Among not verified in the last 30 days clients \(10\), missing info: 7 \(70% of not verified in the last 30 days clients\)/);
+  assert.match(ask('30 din se verified nahi hai, kitne complete hain?').answer,
+    /Among not verified in the last 30 days clients \(10\), complete: 3 \(30% of not verified in the last 30 days clients\)/);
+
+  // Completeness-scoped recency names the tie set instead of
+  // leaving the reader to intersect the full roster by eye.
+  for (const q of ['which complete client was verified most recently?',
+    'sabse recently verified complete client kaun sa hai?']) {
+    assert.match(ask(q).answer,
+      /Most recently verified among complete clients: 2026-11-24 \(36d ago\), tied 3 of 3 complete clients: CL-004 · Birchfieldline Hotel; CL-006 · Westbrook Wellness Clinic; CL-007 · Ahmed Medical Clinic\./);
+  }
+
+  // Guards: bare complete list and bare percentage keep theirs.
+  assert.match(ask('which clients are complete?').answer,
+    /Complete records \(3, no missing information\)/);
+  assert.match(ask('what percentage of records are stale?').answer,
+    /Stale: 100% \(10 of 10 records\)\./);
+});

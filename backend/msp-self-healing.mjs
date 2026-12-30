@@ -2396,6 +2396,40 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsVerifiedWindow = meaningful.some((t) =>
     ["verified", "verify"].includes(t))
     && (verifiedWindowMatch !== null || verifiedMonthMatch !== null);
+  // Verified-scope completeness intersection ("how many verified
+  // clients are complete?", "what percentage of clients not
+  // verified in 30 days are missing info?", Hinglish "kitne
+  // verified clients complete hain?"): verified is not a state
+  // candidate, so before, only the bare complete list or the
+  // all-records percentage answered and the scoped denominator
+  // was never stated -- worst inside the window, where the pool
+  // is empty and the 3 complete records read as the answer.
+  // The pool is ever-verified, inside/outside the named window,
+  // or never-verified when verified itself is negated with no
+  // window; an empty pool's share is undefined, never 0%.
+  const completenessTarget = meaningful.includes("complete")
+    ? (stateWordNegated(meaningful, ["complete"])
+      ? "missing-info" : "complete")
+    : meaningful.includes("incomplete")
+      ? (stateWordNegated(meaningful, ["incomplete"])
+        ? "complete" : "missing-info")
+      : meaningful.includes("missing")
+        ? (stateWordNegated(meaningful, ["missing"])
+          ? "complete" : "missing-info")
+        : null;
+  const verifiedScope = verifiedMonthMatch ? null
+    : verifiedWindowMatch
+      ? (verifiedWindowOutside ? "outside-window" : "inside-window")
+      : meaningful.includes("verified")
+        ? (stateWordNegated(meaningful, ["verified"])
+          ? "never" : "ever")
+        : null;
+  const verifiedCompletenessAsk = Boolean(completenessTarget
+    && verifiedScope && !combinedStates && !stateGroupAsk
+    && !stateGroupFootprintAsk && !wantsCallFirst
+    && !wantsQueuePosition
+    && meaningful.some((t) => ["many", "percentage", "percent",
+      "proportion", "share", "count", "counts"].includes(t)));
   // Region-compare asks ("average users in BC vs Alberta",
   // "compare total devices in Canada and USA") want the two
   // regions side by side; the target filter listed their union
@@ -2578,7 +2612,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which records are complete / incomplete?" wants records split by
   // missing-info reasons; "which clients are unverified?" wants the
   // never-verified queue. Token search matched fact words or nothing.
-  const wantsCompleteList = !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.some((t) => ["complete", "incomplete"].includes(t));
+  const wantsCompleteList = !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference && !verifiedCompletenessAsk && !(wantsLastVerified && completenessTarget) && meaningful.some((t) => ["complete", "incomplete"].includes(t));
   const wantsUnverifiedList = !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.includes("unverified");
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
@@ -3895,7 +3929,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsVerifiedRoster || wantsMostOpenQuestions;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -3904,7 +3938,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     if (wantsHelp) {
       parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Dump saves a note locally; Sync re-reads the graph and freshness summary.");
     }
-    if (wantsPercentage && !stateGroupAsk && !stateGroupFootprintAsk) {
+    if (wantsPercentage && !stateGroupAsk && !stateGroupFootprintAsk && !verifiedCompletenessAsk) {
       const total = summary.totalRecords || evaluatedRecords.length;
       const share = (label, count) => {
         const pct = total ? Math.round((count / total) * 1000) / 10 : 0;
@@ -3962,9 +3996,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         && aggregateStateParts.length === 2) {
         const pool = evaluatedRecords.filter((r) =>
           clientInStateGroup(aggregateStateParts[0], r)).length;
-        const pct = pool
-          ? Math.round((inCombined.length / pool) * 1000) / 10 : 0;
-        parts.push(`Share: ${Number.isInteger(pct) ? pct : pct.toFixed(1)}% (${inCombined.length} of ${pool} ${stateGroupLabel(aggregateStateParts[0])} clients).`);
+        // An empty denominator pool has no share: "0% (0 of 0
+        // unverified clients)" invents a percentage over
+        // nothing, so state undefined like sharePercent does.
+        parts.push(`Share: ${sharePercent(inCombined.length, pool)} (${inCombined.length} of ${pool} ${stateGroupLabel(aggregateStateParts[0])} clients${pool ? "" : ", pool is empty"}).`);
       }
     }
     if (wantsStatusList) {
@@ -3984,7 +4019,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             : `No records are ${state}: ${state === "fresh" ? "every record is flagged stale or incomplete" : "every record is fresh"}.`);
       }
     }
-    if (wantsMissingList && !wantsClientCoverage.length) {
+    if (wantsMissingList && !wantsClientCoverage.length && !verifiedCompletenessAsk) {
       if (stateWordNegated(meaningful, ["missing"])) {
         const complete = oldestFirst.filter((r) => !hasMissingInfoReasons(r.reasons));
         parts.push(complete.length
@@ -4021,6 +4056,27 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(newestDate === oldestDate
           ? `Last verified: every dated client was last verified on the same date, ${newestDate} (${dated[0].ageDays}d ago, ${dated.length} of ${oldestFirst.length} clients), so most recently and longest ago are the same set. Last verified by client: ${roster}.${undated.length ? ` No verified date: ${undated.map((r) => r.label).join("; ")}.` : ""}`
           : `Most recently verified: ${newestDate} (${mostRecent[0].ageDays}d ago): ${mostRecent.map((r) => r.label).join("; ")}. Verified longest ago: ${oldestDate} (${longestAgo[0].ageDays}d ago): ${longestAgo.map((r) => r.label).join("; ")}. Last verified by client: ${roster}.${undated.length ? ` No verified date: ${undated.map((r) => r.label).join("; ")}.` : ""}`);
+        // Completeness-scoped recency ("which complete client
+        // was verified most recently?"): the roster above is
+        // every client, so name the scoped winner set and its
+        // tie explicitly instead of leaving the reader to
+        // intersect two lists by eye.
+        if (completenessTarget) {
+          const scoped = dated.filter((r) =>
+            completenessTarget === "complete"
+              ? !hasMissingInfoReasons(r.reasons)
+              : hasMissingInfoReasons(r.reasons));
+          const scopedLabel = completenessTarget === "complete"
+            ? "complete" : "missing info";
+          if (scoped.length) {
+            const scopedNewest = scoped[scoped.length - 1].lastVerified;
+            const tied = scoped.filter((r) =>
+              r.lastVerified === scopedNewest);
+            parts.push(`Most recently verified among ${scopedLabel} clients: ${scopedNewest} (${tied[0].ageDays}d ago)${tied.length > 1 ? `, tied ${tied.length} of ${scoped.length} ${scopedLabel} clients` : ""}: ${tied.map((r) => r.label).join("; ")}.`);
+          } else {
+            parts.push(`Most recently verified among ${scopedLabel} clients: none, no ${scopedLabel} client has a verified date.`);
+          }
+        }
       }
     }
     if (wantsVerifiedWindow) {
@@ -4055,6 +4111,28 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           : `${dir} ${monthName[0].toUpperCase()}${monthName.slice(1)} ${year}`;
         parts.push(`Verified ${phrase}: ${inside.length} of ${oldestFirst.length} clients${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified}`).join("; ")}` : ""}.`);
       }
+    }
+    if (verifiedCompletenessAsk) {
+      const days = verifiedWindowMatch
+        ? Number(verifiedWindowMatch[1]) : null;
+      const pool = oldestFirst.filter((r) =>
+        verifiedScope === "ever" ? r.ageDays !== null
+          : verifiedScope === "never" ? r.ageDays === null
+            : verifiedScope === "inside-window"
+              ? r.ageDays !== null && r.ageDays <= days
+              : !(r.ageDays !== null && r.ageDays <= days));
+      const poolLabel = verifiedScope === "ever" ? "verified"
+        : verifiedScope === "never"
+          ? "not verified (no verified date)"
+          : verifiedScope === "inside-window"
+            ? `verified in the last ${days} days`
+            : `not verified in the last ${days} days`;
+      const hits = pool.filter((r) => completenessTarget === "complete"
+        ? !hasMissingInfoReasons(r.reasons)
+        : hasMissingInfoReasons(r.reasons));
+      const targetLabel = completenessTarget === "complete"
+        ? "complete" : "missing info";
+      parts.push(`Among ${poolLabel} clients (${pool.length}), ${targetLabel}: ${hits.length} (${pool.length ? `${sharePercent(hits.length, pool.length)} of ${poolLabel} clients` : "share undefined, pool is empty"})${hits.length ? `: ${hits.map((r) => r.label).join("; ")}` : ""}.`);
     }
     if (wantsAttention) {
       const flagged = oldestFirst.filter((r) => r.flagged);
