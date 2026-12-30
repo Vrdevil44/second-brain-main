@@ -26,7 +26,9 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
-import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken } from "./msp-self-healing.mjs";
+import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog } from "./msp-self-healing.mjs";
+
+const mspWriteLimiter = createWriteRateLimiter();
 
 const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
 const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
@@ -1234,6 +1236,22 @@ async function historyCatchupLine(baseBuf) {
 const server = http.createServer((req, res) => {
   let path = "/";
   try { path = new URL(req.url, "http://x").pathname; } catch (e) {}
+  const isMspPath = path.startsWith("/api/msp/");
+  const reqStartMs = isMspPath ? Date.now() : 0;
+  const reqId = isMspPath ? makeRequestId(req.headers["x-request-id"]) : "";
+  if (isMspPath) {
+    res.on("finish", () => {
+      const line = formatMspAccessLog({
+        requestId: reqId,
+        method: req.method,
+        pathname: path,
+        status: res.statusCode,
+        durationMs: Date.now() - reqStartMs
+      });
+      console.log(line);
+      log(line);
+    });
+  }
   if (path === "/api/portal-ask") return portalAsk(req, res); // S4: before the generic OPTIONS block
   if (path === "/api/auth") return portalAuth(req, res);
   if (path === "/api/auth/device") return portalAuthDevice(req, res);
@@ -1243,15 +1261,15 @@ const server = http.createServer((req, res) => {
     if (path.startsWith("/api/msp/")) {
       const origin = mspCorsOrigin(req);
       if (!origin) {
-        res.writeHead(403, { "Content-Type": "application/json", "Vary": "Origin" });
+        res.writeHead(403, mspSecurityHeaders(reqId, { "Content-Type": "application/json", "Vary": "Origin" }));
         return res.end(JSON.stringify({ ok: false, status: 403, error: "origin_not_allowed" }));
       }
-      res.writeHead(204, {
+      res.writeHead(204, mspSecurityHeaders(reqId, {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, x-msp-write-token",
         "Vary": "Origin"
-      });
+      }));
       return res.end();
     }
     // Auth on: exact-match echo only. Auth off: legacy wildcard.
@@ -1274,10 +1292,10 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
   // Gated routes echo an allowlisted Origin when auth is on; wildcard only in legacy mode.
-  // /api/msp/* is ALWAYS scoped to local orb origins (never wildcard '*').
+  // /api/msp/* is ALWAYS scoped to local orb origins (never wildcard '*') + security headers.
   const acao = authEnabled() ? corsEcho(req) : "*";
   const corsH = path.startsWith("/api/msp/")
-    ? mspCorsHeaders(req)
+    ? mspSecurityHeaders(reqId, mspCorsHeaders(req))
     : (acao ? { "Access-Control-Allow-Origin": acao, "Vary": "Origin" } : { "Vary": "Origin" });
   if (path === "/api/live-state" || path === "/live-state") {
     refreshLiveFacts().then(() => {
@@ -1518,6 +1536,11 @@ const server = http.createServer((req, res) => {
         res.writeHead(401, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
         return res.end(JSON.stringify({ ok: false, status: 401, error: authCheck.error }));
       }
+      const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+      if (!rl.ok) {
+        res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
+      }
       const MAX_BODY_BYTES = 16384;
       const chunks = []; let size = 0; let tooLarge = false;
       req.on("data", (c) => {
@@ -1570,11 +1593,16 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
     res.end(JSON.stringify(out));
   } else if (path === "/api/msp/answer") {
-    if (req.method !== "POST") { res.writeHead(405, { "Content-Type": "application/json", "Allow": "POST" }); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
+    if (req.method !== "POST") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "POST" }, corsH)); return res.end(JSON.stringify({ error: "method_not_allowed" })); }
     const authCheck = verifyMspWriteToken(req.headers["x-msp-write-token"]);
     if (!authCheck.ok) {
       res.writeHead(401, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
       return res.end(JSON.stringify({ ok: false, status: 401, error: authCheck.error }));
+    }
+    const rl = mspWriteLimiter.check(req.socket && req.socket.remoteAddress);
+    if (!rl.ok) {
+      res.writeHead(429, Object.assign({ "Content-Type": "application/json", "Retry-After": String(rl.retryAfterSec) }, corsH));
+      return res.end(JSON.stringify({ ok: false, status: 429, error: rl.error, retryAfterSec: rl.retryAfterSec }));
     }
     const MAX_BODY_BYTES = 16384;
     const chunks = []; let size = 0; let tooLarge = false;

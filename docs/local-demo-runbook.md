@@ -70,6 +70,7 @@ npm.cmd run test:msp  # Synthetic MSP portal payload smoke (2/2)
 - Answers (`POST /api/msp/answer`) and edits (`PATCH /api/msp/records/:id`) persist across backend restarts in gitignored `.brain/synthetic-msp-state.json` and `.brain/synthetic-msp-changelog.jsonl` (override paths with `BRAIN_SYNTHETIC_STATE_FILE` / `BRAIN_SYNTHETIC_CHANGELOG_FILE`).
 - Original dataset files (`portal/graph.json`, `demo/clients/master/clients.csv`) are never modified.
 - Optional write protection: set `MSP_WRITE_TOKEN=<secret>` before starting the backend to require `x-msp-write-token: <secret>` on `POST /api/msp/answer` and `PATCH /api/msp/records/:id` (`401` otherwise; `GET /api/msp/health` reports `writeAuth: "enabled"`). Leave unset for open local dev.
+- Write rate limit: defaults to `30` writes/min per IP (`MSP_RATE_LIMIT_MAX` / `MSP_RATE_LIMIT_WINDOW_MS`); exceeding returns `HTTP 429` with `Retry-After`. Reads are unaffected. Every `/api/msp/*` response includes `X-Request-Id` and security headers (`nosniff`, `no-store`, `DENY`).
 - If the local state file is missing or corrupted, the backend logs a `[msp-self-healing]` warning and cleanly re-seeds from `portal/graph.json` without crashing.
 
 To stop and reset back to the clean flagged seed:

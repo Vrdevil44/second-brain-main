@@ -6,8 +6,71 @@
 // Hard rules: synthetic data only; never loads or touches portal/knowledge-base.json or real personal data.
 import fs from "node:fs";
 import path from "node:path";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { scanPrivacy } from "./ask-stub.mjs";
+
+export const DEFAULT_RATE_LIMIT_MAX = 30;
+export const DEFAULT_RATE_LIMIT_WINDOW_MS = 60000;
+
+export function createWriteRateLimiter({
+  maxWrites = Number(process.env.MSP_RATE_LIMIT_MAX) || DEFAULT_RATE_LIMIT_MAX,
+  windowMs = Number(process.env.MSP_RATE_LIMIT_WINDOW_MS) || DEFAULT_RATE_LIMIT_WINDOW_MS
+} = {}) {
+  const cap = Math.max(1, Math.floor(Number(maxWrites) || DEFAULT_RATE_LIMIT_MAX));
+  const win = Math.max(1000, Math.floor(Number(windowMs) || DEFAULT_RATE_LIMIT_WINDOW_MS));
+  const buckets = new Map();
+
+  return {
+    cap,
+    windowMs: win,
+    check(ip, now = Date.now()) {
+      const key = String(ip || "127.0.0.1");
+      const cutoff = now - win;
+      const prev = (buckets.get(key) || []).filter((t) => t > cutoff);
+      if (prev.length >= cap) {
+        const oldest = prev[0];
+        const retryAfterSec = Math.max(1, Math.ceil((oldest + win - now) / 1000));
+        buckets.set(key, prev);
+        return { ok: false, status: 429, error: "rate_limited", retryAfterSec };
+      }
+      prev.push(now);
+      buckets.set(key, prev);
+      return { ok: true, remaining: cap - prev.length };
+    }
+  };
+}
+
+export function makeRequestId(incoming) {
+  const s = typeof incoming === "string" ? incoming.trim() : "";
+  if (/^[A-Za-z0-9_-]{1,32}$/.test(s)) return s;
+  return randomUUID().slice(0, 12);
+}
+
+export function mspSecurityHeaders(requestId, extra = {}) {
+  return Object.assign(
+    {
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "X-Request-Id": String(requestId || ""),
+      "Access-Control-Expose-Headers": "X-Request-Id, Retry-After"
+    },
+    extra
+  );
+}
+
+export function formatMspAccessLog({ requestId, method, pathname, status, durationMs }) {
+  // Never log query strings, tokens, headers, or request bodies.
+  return JSON.stringify({
+    type: "msp_access",
+    requestId: String(requestId || ""),
+    method: String(method || "GET"),
+    path: String(pathname || "/").split("?")[0],
+    status: Number(status) || 0,
+    ms: Math.max(0, Math.round(Number(durationMs) || 0))
+  });
+}
 
 export function isWriteAuthEnabled(token = process.env.MSP_WRITE_TOKEN) {
   return typeof token === "string" && token.trim().length > 0;

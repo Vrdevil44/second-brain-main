@@ -133,6 +133,11 @@ CORS on `/api/msp/*` allows `GET, POST, PATCH, OPTIONS` and headers `Content-Typ
 - When `MSP_WRITE_TOKEN` is **set**, `GET /api/msp/health` reports `writeAuth: "enabled"` (never exposing the token) and both write endpoints require a matching `x-msp-write-token` header (timing-safe SHA-256 compare). Missing or wrong token returns `HTTP 401` `{ "ok": false, "status": 401, "error": "unauthorized_write" }` with zero state or changelog writes.
 - Both write endpoints enforce a `16 KB` HTTP body size cap (`HTTP 413` `payload_too_large`).
 
+### Rate Limiting, Security Headers & Structured Logs
+- **Per-IP write rate limit** (`POST /api/msp/answer`, `PATCH /api/msp/records/:id`): default `30` writes per `60000 ms` per IP (tunable via `MSP_RATE_LIMIT_MAX` and `MSP_RATE_LIMIT_WINDOW_MS`). Exceeding returns `HTTP 429` `{ "ok": false, "status": 429, "error": "rate_limited", "retryAfterSec": N }` with `Retry-After` header and zero state/changelog writes. Read endpoints (`GET /api/msp/*`) are unaffected.
+- **Security headers** on all `/api/msp/*` responses: `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Request-Id: <id>` (preserving local-orb CORS).
+- **Structured access logs:** one JSON line per `/api/msp/*` request (`type`, `requestId`, `method`, `path` without query string, `status`, `ms`) — never logs query params, tokens, headers, or request bodies.
+
 ---
 
 ## 4. Durable Local State, Reset & Corrupt Fallback
