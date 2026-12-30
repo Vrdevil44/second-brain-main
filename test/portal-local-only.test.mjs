@@ -154,3 +154,15 @@ test('growth timeline history is a readable genesis row, not a summary stub', ()
   const builder = readFileSync('scripts/build-msp-demo-portal.mjs', 'utf8');
   assert.match(builder, /genesis: true/);
 });
+
+test('Sync tooltip tells the local truth and search rows are keyboard-pickable', () => {
+  assert.ok(!/Ask the dev house to sync/.test(html), 'no dev-house sync tooltip');
+  assert.match(html, /id="sync-now"[^>]*title="Re-read the local graph and backend summary"/);
+  // Both search surfaces (Ask bar rows + mobile panel rows) share one helper:
+  // role=button, tabbable, Enter/Space picks like a click.
+  assert.match(app, /function keyboardPick\(el, onPick\)/);
+  assert.match(app, /el\.setAttribute\('role', 'button'\);\s*\n\s*el\.tabIndex = 0;/);
+  assert.match(app, /e\.key === 'Enter' \|\| e\.key === ' '/);
+  assert.equal((app.match(/keyboardPick\(/g) || []).length, 4, 'helper + 3 call sites');
+  assert.ok(styles.includes('.onebar-row:focus-visible'), 'focus outline for keyboard rows');
+});

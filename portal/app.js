@@ -801,6 +801,17 @@ function expandQueryVariants(q, groups) {
       .catch(() => { aliasGroups = []; });
   }
 
+  // Search rows are click divs by original design; make them keyboard-pickable
+  // too (Tab to the row, Enter/Space picks it) without changing the look.
+  function keyboardPick(el, onPick) {
+    el.setAttribute('role', 'button');
+    el.tabIndex = 0;
+    el.addEventListener('click', onPick);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(); }
+    });
+  }
+
   // Pick handler for search results: 3D focuses the universe, 2D selects + centres the node.
   function focusSearchResult(id) {
     const U = window.BrainUniverse;
@@ -4625,7 +4636,7 @@ function expandQueryVariants(q, groups) {
         div.innerHTML = '<div class="search-result-main"></div><div class="muted search-result-sub"></div>';
         div.querySelector('div').textContent = m.label || m.id;
         div.querySelector('.muted').textContent = m.id;
-        div.addEventListener('click', () => {
+        keyboardPick(div, () => {
           closePanel();
           focusSearchResult(m.id);
         });
@@ -4648,7 +4659,7 @@ function expandQueryVariants(q, groups) {
           const s2 = document.createElement('span'); s2.textContent = (r.toLabel || r.to).slice(0, 40);
           div.querySelector('div').append(s1, tp, s2);
           div.querySelector('.muted').textContent = r.from + ' → ' + r.to;
-          div.addEventListener('click', () => {
+          keyboardPick(div, () => {
             closePanel();
             focusSearchResult(r.from);
           });
@@ -9543,7 +9554,7 @@ function expandQueryVariants(q, groups) {
     b.className = 'onebar-row-sub';
     b.textContent = sub;
     row.append(a, b);
-    row.addEventListener('click', () => {
+    keyboardPick(row, () => {
       oneBar.clear();
       onPick();
     });
