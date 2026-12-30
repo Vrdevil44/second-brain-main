@@ -2334,3 +2334,17 @@ body::before {
 .live-chip[data-pulse="1"] { box-shadow: 0 0 0 3px rgba(183, 140, 255, 0.35); }
 
 .head-chip { display: inline-block; margin-right: 8px; padding: 3px 8px; font-size: 11px; color: var(--text-2); border: 1px solid var(--border-strong); border-radius: 999px; pointer-events: auto; position: relative; z-index: 2; font-variant-numeric: tabular-nums; }
+
+/* Ask as a side panel (2026-12-30): one running thread on the right, input at its foot */
+.askbar { left: auto; right: 12px; top: 92px; bottom: 12px; transform: none; width: min(380px, calc(100vw - 24px)); justify-content: flex-end; pointer-events: none; }
+.askbar > * { pointer-events: auto; }
+.askbar-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; max-height: none; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; padding: 12px; backdrop-filter: blur(14px); }
+.askbar-hint { display: none; }
+.askbar-turn { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.askbar-turn-q { color: var(--accent-glow); font-size: 13px; margin-bottom: 4px; }
+.askbar-turn-a { color: var(--text-2); font-size: 13px; line-height: 1.45; }
+.askbar-cites a { color: var(--accent-glow); }
+@media (max-width: 760px) { .askbar { top: auto; height: 55vh; } }
+.u-controls { right: 468px; }
+.onebar-toggle { right: 416px; }
+@media (max-width: 760px) { .u-controls { right: 68px; } .onebar-toggle { right: 16px; } }

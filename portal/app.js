@@ -2936,7 +2936,9 @@ function expandQueryVariants(q, groups) {
     // handler below stopImmediatePropagation()s the click) and Enter had none.
     const resultsBox = $('#onebar-results'); if (resultsBox) { resultsBox.replaceChildren(); resultsBox.hidden = true; }
     const panel = $('#askbar-panel'), ans = $('#askbar-answer'), qEl = $('#askbar-question');
-    panel.hidden = false; qEl.hidden = false; qEl.textContent = q; ans.textContent = 'Looking…'; $('#askbar-cites').replaceChildren();
+    // One running thread: the previous question and answer move up into the thread before the new one starts.
+    { const th = $('#askbar-thread'); if (th && !qEl.hidden && qEl.textContent && ans.textContent && ans.textContent !== 'Looking…') { const turn = document.createElement('div'); turn.className = 'askbar-turn'; const tq = document.createElement('div'); tq.className = 'askbar-turn-q'; tq.textContent = qEl.textContent; const ta = document.createElement('div'); ta.className = 'askbar-turn-a'; ta.textContent = ans.textContent; turn.append(tq, ta); th.append(turn); } }
+    panel.hidden = false; qEl.hidden = false; qEl.textContent = q; ans.textContent = 'Looking…'; $('#askbar-cites').replaceChildren(); input.value = '';
     try {
       const r = await mspGet('/api/msp/ask?q=' + encodeURIComponent(q.slice(0, 200)) + '&limit=5');
       ans.textContent = r.answer || 'No match.';
@@ -2947,7 +2949,13 @@ function expandQueryVariants(q, groups) {
         th.textContent = 'Proof: answered by the local ' + (r.mode === 'deterministic-no-llm' ? 'rules engine (no AI model)' : String(r.mode || 'backend')) + ' · checked ' + tot + ' record' + (tot === 1 ? '' : 's') + ' · source ' + String(r.source || 'synthetic') + ' · as of ' + String(r.asOf || 'today');
         th.hidden = false;
       }
-      $('#askbar-cites').replaceChildren(...[...(Array.isArray(r.nodeMatches) ? r.nodeMatches : []), ...(Array.isArray(r.matches) ? r.matches : [])].map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || m.id || ''); return li; }));
+      // Documentation hits: light them in the graph and offer a link to the client's documents.
+      { const docIds = (Array.isArray(r.docMatches) ? r.docMatches : []).map((d) => d.id); const nodeIds = (Array.isArray(r.nodeMatches) ? r.nodeMatches : []).map((m) => m.id || m.nodeId).filter(Boolean);
+        const ids = [...new Set([...docIds, ...nodeIds])].slice(0, 40);
+        if (ids.length && window.BrainUniverse && BrainUniverse.markFresh) { try { BrainUniverse.markFresh(ids); } catch { /* scene not ready */ } }
+        const dm = (Array.isArray(r.docMatches) ? r.docMatches : []).slice(0, 5);
+        if (dm.length) { const box = $('#askbar-cites'); for (const d of dm) { const li = document.createElement('li'); const link = document.createElement('a'); link.href = 'docs.html#org=' + encodeURIComponent(d.orgId); link.textContent = d.title + ' · ' + d.orgName + ' (' + d.kind + ')'; li.append(link); box.append(li); } } }
+      $('#askbar-cites').append(...[...(Array.isArray(r.nodeMatches) ? r.nodeMatches : []), ...(Array.isArray(r.matches) ? r.matches : [])].map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || m.id || ''); return li; }));
     } catch { ans.textContent = 'The local backend is offline. Ask needs it.'; }
   }
   $('#askbar-go').addEventListener('click', (e) => { e.stopImmediatePropagation(); void localAsk(); }, true);
