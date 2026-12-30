@@ -2000,7 +2000,7 @@ function matchScore(text, query) {
     // Pure void background (his call 2026-10-18): NOTHING in the background —
     // no stars, no noise, no movement. Just empty space. The brain is the hero.
     try {
-      S.stage.style.backgroundColor = BG;
+      S.stage.style.backgroundColor = 'transparent'; // nebula layer (nebula.js) shows through; owner asked for an atmosphere 2026-12-30
       S.stage.style.backgroundImage = 'none';
     } catch (e) { /* background is decorative — never break init */ }
 
@@ -3218,6 +3218,8 @@ function matchScore(text, query) {
     getPanelRows,
     markFresh,
     eventPacket: (edge) => fireEventPacket(edge),
+    // Screen position of the core, so the nebula layer can sit behind it.
+    coreScreen: () => { try { if (!S || !S.graph) return null; const c = S.graph.graphData().nodes.find((n) => n.id === 'core'); if (!c) return null; const p = S.graph.graph2ScreenCoords(c.x || 0, c.y || 0, c.z || 0); const r = S.graph.renderer().domElement.getBoundingClientRect(); return { x: r.left + p.x, y: r.top + p.y }; } catch { return null; } },
     pulseNode: (id) => pulseNodeRelations(id, 4),
     // Core patrol: light the node and send packets along its relations and out of the core.
     visit: (id) => { if (!S || !S.graph) return false; markFresh([id]); pulseNodeRelations(id, 3, 400); pulseNodeRelations('core', 1, 400); return true; },

@@ -143,7 +143,7 @@ function expandQueryVariants(q, groups) {
 
     // The local synthetic MSP backend: read-only GETs of /api/msp/*.
     if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && /^\/api\/msp\/(summary|graph|ask|health|records|questions|changelog|export)/.test(u.pathname)) return;
-    if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && (u.pathname === '/api/doc/graph' || u.pathname === '/api/doc/orgs')) return;
+    if (u.origin === new URL(CONFIG.mspBase).origin && m === 'GET' && (u.pathname === '/api/doc/graph' || u.pathname === '/api/doc/orgs' || u.pathname === '/api/msp/questions')) return;
     // Dump ingest: one POST of the note text to the local synthetic backend. Nothing leaves this machine.
     if (u.origin === new URL(CONFIG.mspBase).origin && m === 'POST' && u.pathname === '/api/msp/dump') return;
     throw new Error('Blocked by privacy rule: ' + m + ' ' + u.origin + u.pathname);
@@ -1085,7 +1085,11 @@ function expandQueryVariants(q, groups) {
   function mergeDocWorld(base, doc) {
     const baseNodes = (base.nodes || []).filter((n) => !n.docWorld && n.id !== 'core');
     const baseEdges = (base.edges || []).filter((e) => !(e.docWorld));
-    const nodes = baseNodes.slice(); const edges = baseEdges.slice();
+    // Gravity = confidence: verified and fresh records sit close to the core, stale or unverified ones drift out.
+    const staleMap = (doc && doc.stale) || {};
+    const baseGravity = (n) => { if (!(n.isClientRecord || /^client-/.test(String(n.id)))) return n.gravity; const st = staleMap[n.id]; return st === 'stale' ? 0.35 : st ? 0.25 : Math.max(typeof n.gravity === 'number' ? n.gravity : 0.1, 0.85); };
+    const nodes = baseNodes.map((n) => { const g = baseGravity(n); return g === n.gravity ? n : Object.assign({}, n, { gravity: g }); }); const edges = baseEdges.slice();
+    const verifiedBy = new Map(); for (const n of (doc && doc.nodes) || []) if (n.kind === 'document' && n.orgId) { const v = verifiedBy.get(n.orgId) || [0, 0]; v[1]++; if (/verified|current|fresh/i.test(String(n.status || ''))) v[0]++; verifiedBy.set(n.orgId, v); }
     nodes.push({ id: 'core', name: 'Core intelligence', label: 'Core intelligence: the brain\u2019s own memory. It holds the company and every client, and checks them for stale facts.', domain: 'core', kind: 'core', size: 24, gravity: 1, factCount: 0, docWorld: true });
     // Hierarchy: core -> the MSP company (e.g. Aldercrest) -> its clients. Without a company node, core links to the clients.
     const companies = baseNodes.filter((n) => /^msp-/.test(String(n.id)));
@@ -1095,7 +1099,7 @@ function expandQueryVariants(q, groups) {
     for (const n of baseNodes) if ((n.isClientRecord || /^client-/.test(String(n.id))) && !linked.has(n.id)) { edges.push({ source: 'core', target: n.id, relation: 'REMEMBERS', type: 'REMEMBERS', weight: 0.5, docWorld: true }); linked.add(n.id); }
     for (const n of (doc && doc.nodes) || []) {
       const isOrg = n.kind === 'organization'; const hub = n.kind === 'domain-hub';
-      nodes.push({ id: n.id, name: n.name || n.label || n.id, label: n.label || n.name || n.id, domain: isOrg ? 'client-docs' : (n.domain || 'documents'), kind: n.kind, size: isOrg ? 12 : hub ? 6 : 3.5, gravity: isOrg ? 0.8 : 0.4, factCount: 0, status: n.status, orgId: n.orgId || (isOrg ? n.id : null), docWorld: true });
+      nodes.push({ id: n.id, name: n.name || n.label || n.id, label: n.label || n.name || n.id, domain: isOrg ? 'client-docs' : (n.domain || 'documents'), kind: n.kind, size: isOrg ? 12 : hub ? 6 : 3.5, gravity: isOrg ? 0.45 + 0.5 * (verifiedBy.get(n.id) ? verifiedBy.get(n.id)[0] / Math.max(1, verifiedBy.get(n.id)[1]) : 0) : (/verified|current|fresh/i.test(String(n.status || '')) ? 0.8 : 0.3), factCount: 0, status: n.status, orgId: n.orgId || (isOrg ? n.id : null), docWorld: true });
       if (isOrg) edges.push({ source: companies.length ? companies[0].id : 'core', target: n.id, relation: companies.length ? 'SERVED_BY' : 'REMEMBERS', type: companies.length ? 'SERVED_BY' : 'REMEMBERS', weight: 1, docWorld: true });
     }
     for (const e of (doc && doc.edges) || []) edges.push({ source: e.source, target: e.target, relation: e.relation, type: e.relation || 'PART_OF', weight: 1, docWorld: true });
@@ -1116,7 +1120,8 @@ function expandQueryVariants(q, groups) {
       const r = await guardedFetch(CONFIG.mspBase + '/api/doc/graph', { cache: 'no-store' }); if (!r.ok) return false;
       const doc = await r.json();
       try { const ro = await guardedFetch(CONFIG.mspBase + '/api/doc/orgs', { cache: 'no-store' }); if (ro.ok) doc.orgs = (await ro.json()).organizations || []; } catch { /* shared links need orgs; skip if unavailable */ }
-      const sig = JSON.stringify([doc.counts, (doc.nodes || []).map((n) => n.id + (n.status || '')), (doc.edges || []).length, (doc.orgs || []).length]);
+      try { const rq = await guardedFetch(CONFIG.mspBase + '/api/msp/questions', { cache: 'no-store' }); if (rq.ok) doc.stale = Object.fromEntries(((await rq.json()).questions || []).map((x) => [x.clientId, x.status])); } catch { /* freshness unavailable */ }
+      const sig = JSON.stringify([doc.counts, doc.stale, (doc.nodes || []).map((n) => n.id + (n.status || '')), (doc.edges || []).length, (doc.orgs || []).length]);
       if (sig === docWorldSig) return false;
       docWorldSig = sig; graphData = mergeDocWorld(graphData, doc);
       if (Array.isArray(kindSlots)) for (const [k, hex] of DOC_KINDS) if (!kindSlots.some((x) => x.kind === k)) { kindSlots.push({ kind: k, hex }); if (kindHex) kindHex.set(k, hex); }
