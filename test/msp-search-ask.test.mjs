@@ -295,6 +295,25 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     assert.doesNotMatch(relations.answer, /Matched \d+ synthetic MSP record/, q);
   }
 
+  // "changelog" by name takes the same path as "what changed recently?".
+  for (const q of ['changelog', 'show me the changelog']) {
+    const log = ask(q);
+    assert.equal(log.aggregate.exclusive, true, q);
+    assert.match(log.answer, /No changes recorded yet: the changelog is empty/, q);
+    assert.doesNotMatch(log.answer, /No synthetic MSP records matched/, q);
+  }
+
+  // Relation questions scoped to one client name the relation target
+  // directly, from the graph edges.
+  assert.match(ask('who manages CL-001?').answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\./);
+  assert.match(ask('who is the tech lead for CL-002?').answer,
+    /^CL-002 · Alder Manufacturing tech lead is Yuki Tanabe\./);
+  assert.match(ask('where is CL-001 located?').answer,
+    /^CL-001 · Rossi Fabrication is located in Seattle, WA\./);
+  assert.match(ask('what stack does CL-002 run?').answer,
+    /^CL-002 · Alder Manufacturing runs stack Decision Record DR-ARCH-02/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

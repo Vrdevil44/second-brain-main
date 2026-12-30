@@ -1594,7 +1594,7 @@ const AGGREGATE_VOCAB = new Set([
   "verified", "unverified", "recent", "recently", "waiting", "flagged",
   "action", "actions", "next", "first", "manages", "managed", "manager",
   "managers", "most", "fewest", "least", "busiest", "per", "each",
-  "changed", "changes", "change", "update", "updates", "should", "i",
+  "changed", "changes", "change", "update", "updates", "changelog", "should", "i",
   "information", "hello", "hi", "hey", "help", "can", "you", "capabilities",
   "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
   "great", "nice", "cool", "types", "type", "kinds", "kind"
@@ -1638,8 +1638,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["list", "all"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
     !meaningful.some((t) => ["questions", "question", "manages", "managed", "manager", "managers", "missing", "fresh", "stale"].includes(t));
-  // "what changed recently?" is about the changelog, not the newest record.
-  const wantsChanges = meaningful.some((t) => ["changed", "changes", "change", "update", "updates"].includes(t));
+  // "what changed recently?" / "show me the changelog" is about the
+  // changelog, not the newest record.
+  const wantsChanges = meaningful.some((t) => ["changed", "changes", "change", "update", "updates", "changelog"].includes(t));
   // Greeting / help asks ("hello", "help", "what can you do?") want the
   // capability list, not a stray node whose facts contain "can".
   const SMALLTALK = ["hello", "hi", "hey", "help", "capabilities", "can", "you",
@@ -1868,6 +1869,33 @@ export function askSyntheticRecords({
     return `${n.label} (${n.domain || n.kind || "node"}):${factPart}${relPart}`;
   }).join(" ");
 
+  // A relation question scoped to one client ("who manages CL-001?",
+  // "tech lead for CL-002?", "where is CL-001 located?") wants the named
+  // relation target itself, not only the generic matched-record line.
+  let directRelation = "";
+  if (explicitId && matches.length === 1) {
+    const qTokens = search.q.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+    const has = (...words) => words.some((w) => qTokens.includes(w));
+    const intents = [
+      { type: "MANAGED_BY", when: has("manages", "manager", "managed"), phrase: "is managed by" },
+      { type: "TECH_LEAD", when: has("tech", "lead", "tech-lead"), phrase: "tech lead is" },
+      { type: "LOCATED_IN", when: has("located", "location", "where"), phrase: "is located in" },
+      { type: "RUNS_STACK", when: has("stack", "runs", "run"), phrase: "runs stack" },
+      { type: "IN_INDUSTRY", when: has("industry"), phrase: "is in industry" },
+      { type: "SERVED_BY", when: has("served", "serves", "provider"), phrase: "is served by" }
+    ];
+    const intent = intents.find((i) => i.when);
+    if (intent) {
+      const labelById = new Map((graph?.nodes || []).map((n) => [n.id, String(n.label || n.id)]));
+      const edge = (graph?.edges || []).find(
+        (e) => e?.type === intent.type && e?.source === matches[0].clientId
+      );
+      if (edge) {
+        directRelation = `${matches[0].label} ${intent.phrase} ${labelById.get(edge.target) || edge.target}. `;
+      }
+    }
+  }
+
   const aggregate = buildAggregateAnswer(
     graph,
     getSyntheticSummary({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }),
@@ -1892,7 +1920,7 @@ export function askSyntheticRecords({
       const notePart = m.notes ? ` note: ${m.notes}` : "";
       return `${m.label} [${m.state}, ${agePart}, ${qPart}; matched: ${m.matchedFields.join(", ")}]${notePart}.`;
     });
-    answer = `${aggregate ? aggregate.text + " " : ""}${nodeAnswer ? nodeAnswer + " " : ""}${header} ${details.join(" ")}`;
+    answer = `${directRelation}${aggregate ? aggregate.text + " " : ""}${nodeAnswer ? nodeAnswer + " " : ""}${header} ${details.join(" ")}`;
   }
 
   return {
