@@ -47,8 +47,10 @@ curl.exe -s "http://127.0.0.1:3000/api/msp/questions?windowDays=30&asOf=2026-12-
 curl.exe -s "http://127.0.0.1:3000/api/msp/summary?windowDays=30&asOf=2026-12-29"
 curl.exe -s "http://127.0.0.1:3000/api/msp/graph?windowDays=30&asOf=2026-12-29"
 
-# 5) Changelog (newest first) + privacy guard: expect HTTP 200 (total=1, newest=client-cl-001) and HTTP 404 for knowledge-base.json
+# 5) Changelog (newest first) + records list + health + privacy guard:
 curl.exe -s "http://127.0.0.1:3000/api/msp/changelog?limit=1"
+curl.exe -s "http://127.0.0.1:3000/api/msp/records?state=stale&limit=2&offset=0&windowDays=30&asOf=2026-12-29"
+curl.exe -s "http://127.0.0.1:3000/api/msp/health"
 curl.exe -s -o NUL -w "knowledge-base.json -> HTTP %{http_code}`n" "http://127.0.0.1:3000/api/knowledge-base.json"
 ```
 

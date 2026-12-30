@@ -11,7 +11,10 @@ import {
   MAX_PATCH_NOTES_LEN,
   getSyntheticRecord,
   patchSyntheticRecord,
-  readChangelog
+  readChangelog,
+  listSyntheticRecords,
+  getSyntheticHealth,
+  getSyntheticSummary
 } from '../backend/msp-self-healing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -197,4 +200,86 @@ test('HTTP GET/PATCH/OPTIONS /api/msp/records/:id end-to-end with local-orb CORS
   assert.equal(pRes.status, 200);
   const pJson = await pRes.json();
   assert.equal(pJson.record.state, 'fresh');
+
+  // Verify GET /api/msp/records list & GET /api/msp/health over HTTP
+  const listRes = await fetch(`${baseUrl}/api/msp/records?state=fresh&limit=5&offset=0&windowDays=30&asOf=2026-12-29`, {
+    headers: { Origin: 'http://127.0.0.1:4173' }
+  });
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.matched, 1);
+  assert.equal(listJson.records[0].clientId, 'client-cl-003');
+
+  const badList = await fetch(`${baseUrl}/api/msp/records?state=bogus`);
+  assert.equal(badList.status, 400);
+
+  const healthRes = await fetch(`${baseUrl}/api/msp/health`);
+  assert.equal(healthRes.status, 200);
+  const healthRaw = await healthRes.text();
+  const healthJson = JSON.parse(healthRaw);
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.datasetRecordCount, 10);
+  assert.equal(healthJson.stateStatus, 'persisted');
+  assert.equal(typeof healthJson.uptimeSeconds, 'number');
+  // Never expose filesystem paths or secrets in health payload
+  assert.doesNotMatch(healthRaw, /C:\\|\\Users\\|\/root\/|\.brain/i);
+});
+
+test('GET /api/msp/records supports state filters, q search, oldest-first default, pagination, bad-param 400s, and reconciles with summary', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-list-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const changelogFile = path.join(tmp, 'changelog.jsonl');
+  const graph = loadSyntheticGraph();
+
+  // Patch CL-001 to fresh so we have both fresh (1) and stale (9)
+  patchSyntheticRecord({
+    graph, stateFile, changelogFile, clientId: 'client-cl-001',
+    patch: { lastVerified: '2026-12-29', complianceReviewed: true },
+    windowDays: 30, asOf: '2026-12-29'
+  });
+
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  const all = listSyntheticRecords({ graph, stateFile, changelogFile, windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(all.status, 200);
+  assert.equal(all.total, summary.totalRecords);
+  assert.equal(all.counts.fresh, summary.fresh);
+  assert.equal(all.counts.stale, summary.stale);
+  assert.equal(all.counts.missingInfo, summary.missingInfo);
+  assert.equal(all.counts.openQuestions, summary.openQuestions);
+  // Oldest-first default: stale (age 35) comes before fresh (age 0)
+  assert.equal(all.records[0].state, 'stale');
+  assert.equal(all.records[all.records.length - 1].clientId, 'client-cl-001');
+
+  // Filter by state
+  const onlyFresh = listSyntheticRecords({ graph, stateFile, changelogFile, state: 'fresh', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(onlyFresh.matched, 1);
+  assert.equal(onlyFresh.records[0].clientId, 'client-cl-001');
+
+  const onlyMissing = listSyntheticRecords({ graph, stateFile, changelogFile, state: 'missing-info', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(onlyMissing.matched, summary.missingInfo);
+
+  // Text search q
+  const searchRossi = listSyntheticRecords({ graph, stateFile, changelogFile, q: 'Rossi', windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(searchRossi.matched, 2);
+
+  // Pagination limit + offset
+  const page2 = listSyntheticRecords({ graph, stateFile, changelogFile, state: 'stale', limit: 2, offset: 2, windowDays: 30, asOf: '2026-12-29' });
+  assert.equal(page2.matched, 9);
+  assert.equal(page2.count, 2);
+  assert.equal(page2.offset, 2);
+
+  // Strict 400 validation on bad params
+  assert.equal(listSyntheticRecords({ graph, stateFile, state: 'unknown' }).status, 400);
+  assert.equal(listSyntheticRecords({ graph, stateFile, sort: 'random' }).status, 400);
+  assert.equal(listSyntheticRecords({ graph, stateFile, limit: 0 }).status, 400);
+  assert.equal(listSyntheticRecords({ graph, stateFile, limit: 999 }).status, 400);
+  assert.equal(listSyntheticRecords({ graph, stateFile, offset: -1 }).status, 400);
+  assert.equal(listSyntheticRecords({ graph, stateFile, q: 'a'.repeat(201) }).status, 400);
+
+  // Health helper: seed-only when file absent
+  const hSeed = getSyntheticHealth({ graph, stateFile: path.join(tmp, 'does-not-exist.json'), version: '1.0.0', commit: 'abc1234' });
+  assert.equal(hSeed.ok, true);
+  assert.equal(hSeed.stateStatus, 'seed-only');
+  assert.equal(hSeed.datasetRecordCount, 10);
 });

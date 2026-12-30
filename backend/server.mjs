@@ -26,11 +26,18 @@ function loadOpsGraph() {
 }
 import { verifyPassword, issueToken, verifyToken, issueDeviceToken, issueWindowToken, verifyDeviceToken, validateAskBody, validateAuthBody } from "./portal-auth.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
-import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord } from "./msp-self-healing.mjs";
+import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth } from "./msp-self-healing.mjs";
 
 const SYNTHETIC_PORTAL_DIR = process.env.BRAIN_SYNTHETIC_DIR || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../portal");
 const SYNTHETIC_STATE_FILE = process.env.BRAIN_SYNTHETIC_STATE_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-state.json");
 const SYNTHETIC_CHANGELOG_FILE = process.env.BRAIN_SYNTHETIC_CHANGELOG_FILE || nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../.brain/synthetic-msp-changelog.jsonl");
+const APP_VERSION = (() => {
+  try { return JSON.parse(fs.readFileSync(nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8")).version || null; } catch (e) { return null; }
+})();
+let APP_COMMIT = null;
+execFile("git", ["rev-parse", "--short", "HEAD"], { cwd: nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), ".."), timeout: 2000 }, (err, out) => {
+  if (!err && out) APP_COMMIT = String(out).trim() || null;
+});
 // Explicit synthetic allowlist — NEVER loads or serves portal/knowledge-base.json or private setup docs.
 const SYNTHETIC_ALLOWED = new Set([
   "portal/graph.json",
@@ -1262,7 +1269,7 @@ const server = http.createServer((req, res) => {
     || path === "/api/graph-history.jsonl" || path === "/graph-history.jsonl"
     || path === "/api/graph-delta" || path === "/graph-delta" || path === "/api/graph" || path === "/graph"
     || path === "/api/facts" || path === "/facts" || path === "/api/census" || path === "/census"
-    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path.startsWith("/api/msp/records/")
+    || path === "/api/msp/staleness" || path === "/api/msp/questions" || path === "/api/msp/answer" || path === "/api/msp/changelog" || path === "/api/msp/summary" || path === "/api/msp/graph" || path === "/api/msp/records" || path === "/api/msp/health" || path.startsWith("/api/msp/records/")
     || path === "/api/dev-progress" || path === "/dev-progress"
     || path === "/api/graph-history" || path === "/graph-history";
   if (liveRoute && !requireAuth(req, path === "/api/stream" || path === "/stream")) return denyUnauthorized(req, res);
@@ -1439,6 +1446,45 @@ const server = http.createServer((req, res) => {
         asOf: sp.has("asOf") ? sp.get("asOf") : undefined
       });
       res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    });
+  } else if (path === "/api/msp/records") {
+    if (req.method !== "GET") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
+    showMaster("portal/graph.json").then((buf) => {
+      if (!buf) {
+        res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+      }
+      const sp = new URL(req.url, "http://x").searchParams;
+      const out = listSyntheticRecords({
+        graph: JSON.parse(buf.toString("utf8")),
+        stateFile: SYNTHETIC_STATE_FILE,
+        changelogFile: SYNTHETIC_CHANGELOG_FILE,
+        state: sp.has("state") ? sp.get("state") : undefined,
+        q: sp.has("q") ? sp.get("q") : undefined,
+        sort: sp.has("sort") ? sp.get("sort") : undefined,
+        limit: sp.has("limit") ? sp.get("limit") : undefined,
+        offset: sp.has("offset") ? sp.get("offset") : undefined,
+        windowDays: sp.has("windowDays") ? sp.get("windowDays") : undefined,
+        asOf: sp.has("asOf") ? sp.get("asOf") : undefined
+      });
+      res.writeHead(out.status || 200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+      res.end(JSON.stringify(out));
+    });
+  } else if (path === "/api/msp/health") {
+    if (req.method !== "GET") { res.writeHead(405, Object.assign({ "Content-Type": "application/json", "Allow": "GET" }, corsH)); return res.end(JSON.stringify({ ok: false, status: 405, error: "method_not_allowed" })); }
+    showMaster("portal/graph.json").then((buf) => {
+      if (!buf) {
+        res.writeHead(503, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
+        return res.end(JSON.stringify({ ok: false, status: 503, error: "synthetic graph unavailable" }));
+      }
+      const out = getSyntheticHealth({
+        graph: JSON.parse(buf.toString("utf8")),
+        stateFile: SYNTHETIC_STATE_FILE,
+        version: APP_VERSION,
+        commit: APP_COMMIT
+      });
+      res.writeHead(200, Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsH));
       res.end(JSON.stringify(out));
     });
   } else if (path.startsWith("/api/msp/records/")) {

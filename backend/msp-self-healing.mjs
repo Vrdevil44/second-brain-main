@@ -649,3 +649,158 @@ export function patchSyntheticRecord({
     logEntry
   };
 }
+
+const ALLOWED_RECORD_STATES = new Set(["fresh", "stale", "missing-info"]);
+const ALLOWED_RECORD_SORTS = new Set(["oldest", "newest", "id"]);
+
+export function listSyntheticRecords({
+  graph,
+  stateFile,
+  changelogFile,
+  state: stateFilter,
+  q,
+  sort = "oldest",
+  limit = 50,
+  offset = 0,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  let normState = null;
+  if (stateFilter !== undefined && stateFilter !== null && stateFilter !== "") {
+    const s = String(stateFilter).trim().toLowerCase();
+    if (!ALLOWED_RECORD_STATES.has(s)) {
+      return { ok: false, status: 400, error: "invalid_state", allowedValues: Array.from(ALLOWED_RECORD_STATES) };
+    }
+    normState = s;
+  }
+
+  let normSort = "oldest";
+  if (sort !== undefined && sort !== null && sort !== "") {
+    const s = String(sort).trim().toLowerCase();
+    if (!ALLOWED_RECORD_SORTS.has(s)) {
+      return { ok: false, status: 400, error: "invalid_sort", allowedValues: Array.from(ALLOWED_RECORD_SORTS) };
+    }
+    normSort = s;
+  }
+
+  let normLimit = 50;
+  if (limit !== undefined && limit !== null && limit !== "") {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > 200) {
+      return { ok: false, status: 400, error: "limit must be an integer between 1 and 200" };
+    }
+    normLimit = n;
+  }
+
+  let normOffset = 0;
+  if (offset !== undefined && offset !== null && offset !== "") {
+    const n = Number(offset);
+    if (!Number.isInteger(n) || n < 0) {
+      return { ok: false, status: 400, error: "offset must be a non-negative integer" };
+    }
+    normOffset = n;
+  }
+
+  let normQ = "";
+  if (q !== undefined && q !== null && q !== "") {
+    const s = String(q).trim();
+    if (s.length > 200) {
+      return { ok: false, status: 400, error: "q must be at most 200 characters" };
+    }
+    normQ = s.toLowerCase();
+  }
+
+  const st = loadSyntheticState({ graph, stateFile });
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
+
+  let items = st.records.map((rec) => {
+    const ev = evaluateRecordStaleness(rec, { windowDays: w, asOf: d });
+    return formatRecordDetail(rec, ev, w);
+  });
+
+  if (normState) {
+    items = items.filter((r) => {
+      if (normState === "missing-info") return r.hasMissingInfo;
+      return r.state === normState;
+    });
+  }
+
+  if (normQ) {
+    items = items.filter((r) => {
+      const hay = [r.clientId, r.label, r.notes || "", r.openQuestion || "", ...(r.reasons || [])]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(normQ);
+    });
+  }
+
+  items.sort((a, b) => {
+    if (normSort === "id") return a.clientId.localeCompare(b.clientId);
+    const aAge = a.ageDays === null ? Number.MAX_SAFE_INTEGER : a.ageDays;
+    const bAge = b.ageDays === null ? Number.MAX_SAFE_INTEGER : b.ageDays;
+    if (normSort === "newest") {
+      if (aAge !== bAge) return aAge - bAge;
+      return a.clientId.localeCompare(b.clientId);
+    }
+    // oldest first (default)
+    if (bAge !== aAge) return bAge - aAge;
+    return a.clientId.localeCompare(b.clientId);
+  });
+
+  const matched = items.length;
+  const page = items.slice(normOffset, normOffset + normLimit);
+
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    windowDays: w,
+    asOf: d,
+    total: summary.totalRecords,
+    matched,
+    count: page.length,
+    limit: normLimit,
+    offset: normOffset,
+    sort: normSort,
+    counts: {
+      fresh: summary.fresh,
+      stale: summary.stale,
+      missingInfo: summary.missingInfo,
+      openQuestions: summary.openQuestions
+    },
+    records: page
+  };
+}
+
+export function getSyntheticHealth({
+  graph,
+  stateFile,
+  version = null,
+  commit = null,
+  uptimeSeconds = Math.floor(process.uptime())
+}) {
+  let stateStatus = "seed-only";
+  if (stateFile && fs.existsSync(stateFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      stateStatus = parsed && Array.isArray(parsed.records) ? "persisted" : "corrupt-fallback";
+    } catch (e) {
+      stateStatus = "corrupt-fallback";
+    }
+  }
+  const datasetRecordCount = extractSyntheticClients(graph).length;
+  return {
+    ok: true,
+    status: 200,
+    source: "synthetic-msp-copy",
+    version,
+    commit,
+    datasetRecordCount,
+    stateStatus,
+    uptimeSeconds: Math.max(0, Math.floor(Number(uptimeSeconds) || 0))
+  };
+}
