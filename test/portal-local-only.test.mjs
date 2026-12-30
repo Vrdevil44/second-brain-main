@@ -87,12 +87,13 @@ test('original portal first impression: Domains/Relations open, graph frames ear
   assert.ok(u.includes("collapsibleSection('Domains', dRows)"), 'Domains open by default');
   assert.ok(u.includes("collapsibleSection('Relations', tRows)"), 'Relations open by default');
   assert.match(u, /collapsibleSection\('Movement', \[[\s\S]*?\], true\)/);
-  // Early fit frames the graph shortly after load instead of waiting for
-  // the 15s engine-stop settle, and never after the user grabs the scene.
-  assert.match(u, /S\.earlyFitTimer = setTimeout\(\(\) => \{/);
-  assert.match(u, /if \(!S \|\| !S\.graph \|\| !S\.fitOnStop \|\| S\.userMovedCamera\) return;/);
+  // Early fits re-frame in steps while the layout spreads (one fit frames
+  // the tight knot and the camera ends up inside the core node), and never
+  // after the user grabs the scene.
+  assert.match(u, /S\.earlyFitTimers = \[2500, 5000, 9000\]\.map\(\(ms\) => setTimeout/);
+  assert.match(u, /if \(!S \|\| !S\.graph \|\| S\.userMovedCamera\) return;/);
   assert.match(u, /S\.userMovedCamera = true; stopRotation\(\)/);
-  assert.match(u, /if \(s\.earlyFitTimer\) clearTimeout\(s\.earlyFitTimer\)/);
+  assert.match(u, /if \(s\.earlyFitTimers\) s\.earlyFitTimers\.forEach\(clearTimeout\)/);
 });
 
 test('File this and attachment filing save locally, never ask for a token', () => {

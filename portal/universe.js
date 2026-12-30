@@ -2041,17 +2041,22 @@ function matchScore(text, query) {
 
     const fxNewEdges = formationSnapshot(graphData);
     applyData();
-    // Early framing (2026-12-29 screenshot check): the settle fit only runs
+    // Early framing (2026-12-29 screenshot checks): the settle fit only runs
     // onEngineStop, up to the 15s cooldown later, so the brain opened as a
-    // small knot in a black void. Frame it once shortly after load so it
-    // fills the view like the original portal, then let the settle fit
-    // re-frame when the layout stops. Never yank the camera after the
-    // user has grabbed the scene, and keep the touch rule (no auto-fit).
-    S.earlyFitTimer = setTimeout(() => {
-      if (!S || !S.graph || !S.fitOnStop || S.userMovedCamera) return;
+    // small knot in a black void. But one fit at 1.4s frames the still-tight
+    // knot, and as the layout expands the camera ends up inside the core
+    // node (giant grey sphere filling the screen at ~4s). So re-frame in
+    // steps while the layout spreads, with roomier padding, then let the
+    // settle fit finish. Never yank the camera after the user has grabbed
+    // the scene, and keep the touch rule (no auto-fit).
+    // NOTE: no fitOnStop guard here — the engine can stop early on the
+    // seeded layout and clear fitOnStop, after which the forces contract
+    // the graph and it sits small until the next fit (t4 screenshot).
+    S.earlyFitTimers = [2500, 5000, 9000].map((ms) => setTimeout(() => {
+      if (!S || !S.graph || S.userMovedCamera) return;
       const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-      if (!isTouch) S.graph.zoomToFit(800, 40);
-    }, 1400);
+      if (!isTouch) S.graph.zoomToFit(1000, 40);
+    }, ms));
     // One view, always alive (his call 2026-10-13): the ambient systems start
     // with the scene. No mode to enter.
     startLiving();
@@ -2096,7 +2101,7 @@ function matchScore(text, query) {
     const s = S;
     S = null;
     if (s.clickTimer) clearTimeout(s.clickTimer);
-    if (s.earlyFitTimer) clearTimeout(s.earlyFitTimer);
+    if (s.earlyFitTimers) s.earlyFitTimers.forEach(clearTimeout);
     window.removeEventListener('resize', s.onResize);
     document.removeEventListener('keydown', s.onKey);
     document.removeEventListener('keyup', s.onKeyUp);
@@ -2188,6 +2193,8 @@ function matchScore(text, query) {
     mat.opacity = opacity;
     mat.blending = BLEND_ADDITIVE;
     mat.depthWrite = false;
+    mat.side = 0; // FrontSide only: a double-sided additive sphere doubles
+    // its own wash and greys the whole graph (2026-12-29 screenshot check)
     const m = new glowTpl.Mesh(glowTpl.geo, mat);
     m.raycast = function () {};
     return m;
@@ -2831,7 +2838,10 @@ function matchScore(text, query) {
             const cc = coreNode();
             if (cc) ring.position.set(cc.x, cc.y, cc.z);
             ring.scale.setScalar(20 + t * 280);
-            ring.material.opacity = O * (1 - t);
+            // Solid additive sphere: at full O it washes the whole compact
+            // synthetic graph grey (2026-12-29 screenshot vs old portal).
+            // Keep the ripple a whisper — his call: subtle, not heavy.
+            ring.material.opacity = O * 0.10 * (1 - t);
             return raw < 1;
           },
           dispose(s2) { (s2 || sc).remove(ring); ring.material.dispose(); },
