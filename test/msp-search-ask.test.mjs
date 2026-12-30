@@ -396,6 +396,32 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     /Most relations: tie between CL-004 .* \(8 each\)\. Relations per client:/);
   assert.match(ask('how many facts per client?').answer, /Facts per client: CL-004/);
 
+  // Connection-ranking asks rank clients (and, for node asks, graph
+  // nodes) by edge count, ties stated honestly; the stacks ask lists
+  // the supported stacks instead of token-search matches.
+  const mostConnections = ask('which client has the most connections?');
+  assert.match(mostConnections.answer, /Most connections: tie between/);
+  assert.match(mostConnections.answer, /CL-004/);
+  assert.match(mostConnections.answer, /CL-009/);
+  assert.match(mostConnections.answer, /8 each/);
+  assert.match(mostConnections.answer, /Connections per client:/);
+  assert.ok(Array.isArray(mostConnections.aggregate.clientSizeRanking));
+  assert.equal(mostConnections.aggregate.clientSizeRanking[0].count, 8);
+  assert.equal(mostConnections.aggregate.clientSizeRanking[1].count, 8);
+  assert.match(ask('sabse zyada connections kis client ke hain?').answer,
+    /Most connections/);
+  assert.match(ask('which client has the fewest connections?').answer,
+    /Fewest connections:.*\(6 each\)/);
+  const mostNodeConnections = ask('which node has the most connections?');
+  assert.match(mostNodeConnections.answer,
+    /Most connections: Aldercrest Technology Group \(27\)/);
+  assert.match(mostNodeConnections.aggregate.nodeConnectionRanking[0].label,
+    /Aldercrest/);
+  assert.equal(mostNodeConnections.aggregate.nodeConnectionRanking[0].count, 27);
+  const supportedStacks = ask('what stacks do we support?');
+  assert.match(supportedStacks.answer, /Stacks \(\d+\):/);
+  assert.doesNotMatch(supportedStacks.answer, /Matched \d+ synthetic/);
+
   // Verification asks list the re-verification queue itself, oldest
   // first, without the generic attention list or a no-match.
   for (const q of ['which records need verification?', 'what needs verification?']) {

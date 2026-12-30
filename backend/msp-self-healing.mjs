@@ -1607,7 +1607,9 @@ const AGGREGATE_VOCAB = new Set([
   "archetype", "standards", "standard", "compliance", "frameworks",
   "framework", "users", "user", "devices", "device", "biggest",
   "largest", "smallest", "common", "popular", "sites", "site",
-  "average", "mean", "median", "across", "combined", "altogether", "sum"
+  "average", "mean", "median", "across", "combined", "altogether", "sum",
+  "connections", "connection", "connected", "linked", "links", "related",
+  "relationships", "relationship", "we", "support", "supported", "supports"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1811,15 +1813,34 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "change", "update", "updates"].includes(t));
   // "which client has the most facts/relations?" and "facts per client"
   // want clients ranked by size; token search trailed stray nodes.
+  // "connections" is how the portal labels a node's edges, so "which
+  // client has the most connections?" (and the Hinglish "sabse zyada
+  // connections kis client ke hain?") ranks by the same edge count as
+  // "most relations" instead of falling into token noise.
+  const CONNECTION_WORDS = ["connections", "connection", "connected",
+    "linked", "links", "related", "relationships", "relationship"];
   const clientSizeMetric = meaningful.some((t) => ["facts", "fact"].includes(t))
     ? "facts"
-    : meaningful.some((t) => ["relations", "relation"].includes(t)) ? "relations" : null;
+    : meaningful.some((t) => ["relations", "relation", ...CONNECTION_WORDS].includes(t)) ? "relations" : null;
+  const clientSizeLabel = clientSizeMetric === "relations" &&
+    meaningful.some((t) => CONNECTION_WORDS.includes(t)) ? "connections" : clientSizeMetric;
   const wantsClientSizeRanking =
     clientSizeMetric !== null &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least", "per", "each"].includes(t)) &&
     !meaningful.some((t) => ["manager", "managers", "manages", "managed",
       "tech", "lead", "leads"].includes(t));
+  // "which node / thing / person has the most connections?" ranks graph
+  // nodes by degree (edges touching them); token search named people
+  // whose facts contain "connections" instead of the hub itself.
+  const wantsNodeConnectionRanking =
+    meaningful.some((t) => CONNECTION_WORDS.includes(t)) &&
+    meaningful.some((t) => ["most", "fewest", "least", "per", "each"].includes(t)) &&
+    meaningful.some((t) => ["node", "nodes", "thing", "things", "person",
+      "people"].includes(t)) &&
+    !meaningful.some((t) => ["clients", "client", "records", "record",
+      "manager", "managers", "manages", "managed", "tech", "lead",
+      "leads"].includes(t));
   let relationTypes = null;
   if (wantsRelationTypes) {
     const byType = new Map();
@@ -1912,11 +1933,47 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       : clientSizeRanking[0].count;
     const leaders = clientSizeRanking.filter((r) => r.count === edgeCount).map((r) => r.label);
     const headline = wantsFewest
-      ? `Fewest ${clientSizeMetric}: ${leaders.join(" and ")} (${edgeCount} each).`
+      ? `Fewest ${clientSizeLabel}: ${leaders.join(" and ")} (${edgeCount} each).`
       : leaders.length > 1
-        ? `Most ${clientSizeMetric}: tie between ${leaders.join(" and ")} (${edgeCount} each).`
-        : `Most ${clientSizeMetric}: ${leaders[0]} (${edgeCount}).`;
-    parts.push(`${headline} ${clientSizeMetric[0].toUpperCase()}${clientSizeMetric.slice(1)} per client: ${clientSizeRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+        ? `Most ${clientSizeLabel}: tie between ${leaders.join(" and ")} (${edgeCount} each).`
+        : `Most ${clientSizeLabel}: ${leaders[0]} (${edgeCount}).`;
+    parts.push(`${headline} ${clientSizeLabel[0].toUpperCase()}${clientSizeLabel.slice(1)} per client: ${clientSizeRanking.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+  }
+  let nodeConnectionRanking = null;
+  if (wantsNodeConnectionRanking) {
+    const degree = new Map();
+    for (const e of edges) {
+      if (!e?.source || !e?.target) continue;
+      degree.set(e.source, (degree.get(e.source) || 0) + 1);
+      degree.set(e.target, (degree.get(e.target) || 0) + 1);
+    }
+    const peopleOnly = meaningful.some((t) => ["person", "people"].includes(t));
+    nodeConnectionRanking = nodes
+      .filter((n) => n?.id && (!peopleOnly || n.domain === "people"))
+      .map((n) => ({
+        id: n.id,
+        label: String(n.label || n.id),
+        domain: n.domain || null,
+        count: degree.get(n.id) || 0
+      }))
+      .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label));
+    if (nodeConnectionRanking.length) {
+      const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
+      const edgeCount = wantsFewest
+        ? nodeConnectionRanking[nodeConnectionRanking.length - 1].count
+        : nodeConnectionRanking[0].count;
+      const leaders = nodeConnectionRanking
+        .filter((r) => r.count === edgeCount).map((r) => r.label);
+      const headline = wantsFewest
+        ? `Fewest connections: ${leaders.join(" and ")} (${edgeCount} each).`
+        : leaders.length > 1
+          ? `Most connections: tie between ${leaders.join(" and ")} (${edgeCount} each).`
+          : `Most connections: ${leaders[0]} (${edgeCount}).`;
+      const noun = peopleOnly ? "person" : "node";
+      parts.push(`${headline} Connections per ${noun}: ${nodeConnectionRanking.slice(0, 10).map((r) => `${r.label} ${r.count}`).join("; ")}.`);
+    } else {
+      parts.push("No nodes in the graph yet, so nothing has connections.");
+    }
   }
   // Edge-group asks ("list locations", "which industry has most
   // clients?", "which stack is most common?", "list standards",
@@ -2039,7 +2096,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -2167,6 +2224,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     relationTypes,
     techLeadRanking,
     clientSizeRanking,
+    nodeConnectionRanking,
     edgeGroupRankings,
     clientFootprintRanking
   };
