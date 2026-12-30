@@ -195,6 +195,20 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(people.answer, /People \(9\): Lucia Fernandez/);
   assert.match(people.answer, /Chris Petrakis/);
 
+  // Attention / open-question / oldest asks answer from the flagged queue,
+  // oldest first, without spurious token-search matches trailing behind.
+  const attention = ask('what needs attention?');
+  assert.equal(attention.aggregate.exclusive, true);
+  assert.match(attention.answer, /Needs attention \(10 flagged, oldest first\): CL-001/);
+  assert.doesNotMatch(attention.answer, /Matched \d+ synthetic MSP record/);
+
+  const questions = ask('list open questions');
+  assert.match(questions.answer, /Open questions \(10, oldest first\): CL-001 .* on lastVerified/);
+
+  const oldest = ask('which record is oldest?');
+  assert.match(oldest.answer, /Oldest record: CL-001 .*35d since 2026-11-24/);
+  assert.doesNotMatch(oldest.answer, /Decision Record/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);

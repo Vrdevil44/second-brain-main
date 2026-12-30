@@ -1589,11 +1589,14 @@ const AGGREGATE_VOCAB = new Set([
   "relation", "domains", "domain", "people", "person", "places", "place",
   "topics", "topic", "projects", "project", "patterns", "pattern",
   "library", "systems", "system", "stale", "fresh", "missing", "info",
-  "open", "questions", "question"
+  "open", "questions", "question", "needs", "need", "attention", "oldest",
+  "newest", "overdue", "urgent", "priority", "pending", "unanswered",
+  "verified", "unverified", "recent", "recently", "waiting", "flagged",
+  "action", "actions", "next", "first"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
-function buildAggregateAnswer(graph, summary, cleanQ) {
+function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const tokens = cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
   const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
   if (!meaningful.length || !meaningful.every((t) => AGGREGATE_VOCAB.has(t))) return null;
@@ -1617,7 +1620,43 @@ function buildAggregateAnswer(graph, summary, cleanQ) {
     const labels = nodes.filter((n) => n?.domain === domain).map((n) => String(n.label || n.id));
     if (labels.length) parts.push(`${domain[0].toUpperCase()}${domain.slice(1)} (${labels.length}): ${labels.slice(0, 15).join(", ")}.`);
   }
+  // Attention / oldest / open-question asks are about the flagged queue,
+  // oldest first (unverified first). Exclusive: the token search matches
+  // for words like "attention" are noise, not records the user named.
+  const wantsAttention = meaningful.some((t) =>
+    ["attention", "overdue", "urgent", "priority", "pending", "unanswered",
+     "waiting", "flagged", "action", "actions", "next"].includes(t));
+  const wantsQuestions = meaningful.includes("questions") || meaningful.includes("question");
+  const wantsOldest = meaningful.includes("oldest");
+  const wantsNewest = meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently");
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest;
+  if (exclusive && evaluatedRecords.length) {
+    const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
+    const oldestFirst = [...evaluatedRecords].sort((a, b) =>
+      (ageOf(b) - ageOf(a)) || String(a.clientId).localeCompare(String(b.clientId)));
+    const describe = (r) => `${r.label} (${r.ageDays === null ? "unverified" : `${r.ageDays}d since ${r.lastVerified}`}${r.reasons?.length ? `, ${r.reasons.join(", ")}` : ""})`;
+    if (wantsOldest) {
+      parts.push(`Oldest record: ${describe(oldestFirst[0])}. Next oldest: ${oldestFirst.slice(1, 4).map(describe).join("; ")}.`);
+    }
+    if (wantsNewest) {
+      const newestFirst = [...oldestFirst].reverse();
+      parts.push(`Newest record: ${describe(newestFirst[0])}. Next newest: ${newestFirst.slice(1, 4).map(describe).join("; ")}.`);
+    }
+    if (wantsAttention) {
+      const flagged = oldestFirst.filter((r) => r.flagged);
+      parts.push(flagged.length
+        ? `Needs attention (${flagged.length} flagged, oldest first): ${flagged.slice(0, 10).map(describe).join("; ")}.`
+        : "Nothing needs attention: no records are flagged.");
+    }
+    if (wantsQuestions) {
+      const flagged = oldestFirst.filter((r) => r.flagged);
+      parts.push(flagged.length
+        ? `Open questions (${flagged.length}, oldest first): ${flagged.slice(0, 10).map((r) => `${r.label} on ${primaryFieldForReasons(r.reasons || [])}`).join("; ")}.`
+        : "No open questions: every record is fresh and complete.");
+    }
+  }
   return {
+    exclusive,
     text: parts.join(" "),
     totalRecords: summary.totalRecords,
     fresh: summary.fresh,
@@ -1681,11 +1720,14 @@ export function askSyntheticRecords({
   const aggregate = buildAggregateAnswer(
     graph,
     getSyntheticSummary({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }),
-    search.q
+    search.q,
+    runStalenessCheck({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }).records
   );
 
   let answer;
-  if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
+  if (aggregate?.exclusive) {
+    answer = aggregate.text;
+  } else if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
     answer = aggregate.text;
   } else if (matches.length === 0 && nodeMatches.length === 0) {
     answer = `No synthetic MSP records matched "${search.q}", and no graph node matched either. Try a client name, client ID (e.g. CL-001), a person or place in the graph, stack archetype (ARCH-08), region, or compliance framework.`;
