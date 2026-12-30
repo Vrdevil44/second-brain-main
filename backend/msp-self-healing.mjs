@@ -1995,6 +1995,62 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   };
 }
 
+// Person-scoped client asks ("show Lucia's clients", "clients managed by
+// Lucia Fernandez", "which clients does Lucia manage?", "clients where
+// Yuki Tanabe is tech lead") want that person's clients by role, from the
+// MANAGED_BY / TECH_LEAD edges. Token search answered with the systems
+// node and every record the word "clients" matched. A bare person
+// question ("who is Lucia Fernandez?") has no client intent and never
+// takes this path.
+function buildPersonClientsAnswer(graph, cleanQ) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const tokens = cleanQ.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  const wantsManaged = has("manages", "manage", "managed", "manager");
+  const wantsTechLead = has("tech", "lead", "leads", "tech-lead");
+  if (!has("clients", "client") && !wantsManaged && !wantsTechLead) return null;
+  const people = nodes.filter((n) => n?.domain === "people");
+  const namePartCount = new Map();
+  for (const p of people) {
+    for (const part of String(p.label || "").toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)) {
+      namePartCount.set(part, (namePartCount.get(part) || 0) + 1);
+    }
+  }
+  const person = people.find((p) => {
+    const parts = String(p.label || "").toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+    return parts.length > 0 && parts.some((part) => tokens.includes(part) && namePartCount.get(part) === 1);
+  });
+  if (!person) return null;
+  const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+  const clientsFor = (type) => edges
+    .filter((e) => e?.type === type && e?.target === person.id)
+    .map((e) => labelById.get(e.source) || String(e.source))
+    .sort();
+  const managed = clientsFor("MANAGED_BY");
+  const techLead = clientsFor("TECH_LEAD");
+  const label = String(person.label || person.id);
+  const parts = [];
+  if (wantsManaged || !wantsTechLead) {
+    if (managed.length) {
+      parts.push(`${label} manages ${managed.length} client${managed.length === 1 ? "" : "s"}: ${managed.join("; ")}.`);
+    } else if (wantsManaged) {
+      parts.push(`${label} manages no clients.`);
+    }
+  }
+  if (wantsTechLead || !wantsManaged) {
+    if (techLead.length) {
+      parts.push(`${label} is tech lead for ${techLead.length} client${techLead.length === 1 ? "" : "s"}: ${techLead.join("; ")}.`);
+    } else if (wantsTechLead) {
+      parts.push(`${label} is not tech lead for any client.`);
+    }
+  }
+  if (!parts.length) {
+    parts.push(`${label} is not recorded as manager or tech lead for any client.`);
+  }
+  return { personId: person.id, text: parts.join(" ") };
+}
+
 export function askSyntheticRecords({
   graph,
   stateFile,
@@ -2086,8 +2142,15 @@ export function askSyntheticRecords({
     runStalenessCheck({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }).records
   );
 
+  const personClients = explicitId ? null : buildPersonClientsAnswer(graph, search.q);
+  if (personClients) {
+    nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
+  }
+
   let answer;
-  if (aggregate?.exclusive) {
+  if (personClients) {
+    answer = personClients.text;
+  } else if (aggregate?.exclusive) {
     answer = aggregate.text;
   } else if (aggregate && matches.length === 0 && nodeMatches.length === 0) {
     answer = aggregate.text;

@@ -422,6 +422,27 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.match(clientSummary.answer, /CL-010 \u00b7 Johansson Property Management\./);
   assert.doesNotMatch(clientSummary.answer, /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
 
+  // Person-scoped client-list asks answer from that person's
+  // MANAGED_BY / TECH_LEAD edges directly, not token noise. Lucia
+  // manages 4 and is tech lead for none, so the possessive form lists
+  // only the manages segment; Yuki is tech lead for 4.
+  const luciaManaged =
+    /^Lucia Fernandez manages 4 clients: CL-001 · Rossi Fabrication; CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/;
+  for (const q of ["show Lucia's clients", 'clients managed by Lucia Fernandez',
+    'which clients does Lucia manage?', 'how many clients does Lucia manage?']) {
+    const scoped = ask(q);
+    assert.equal(scoped.aggregate, null, q);
+    assert.match(scoped.answer, luciaManaged, q);
+    assert.doesNotMatch(scoped.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched|tech lead/i, q);
+  }
+  const yukiLead = ask('clients where Yuki Tanabe is tech lead');
+  assert.equal(yukiLead.aggregate, null);
+  assert.match(yukiLead.answer,
+    /^Yuki Tanabe is tech lead for 4 clients: CL-001 · Rossi Fabrication; CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic; CL-008 · Juniper Machining\.$/);
+  assert.doesNotMatch(yukiLead.answer,
+    /Matched \d+ synthetic MSP record|No synthetic MSP records matched/);
+
   // Named-entity questions never take the aggregate path.
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
