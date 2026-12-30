@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Minimal zero-dependency local HTTP server for the Second Brain 3D portal.
-// Usage: node scripts/serve-portal.mjs [--port 4173]
+// Minimal zero-dependency local HTTP static server for Second Brain UIs.
+// Usage: node scripts/serve-portal.mjs [--port 4173] [--dir portal]
 import { createServer } from 'node:http';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORTAL = path.join(ROOT, 'portal');
+const dirArgIdx = process.argv.indexOf('--dir');
+const SERVE_DIR = dirArgIdx !== -1 ? path.resolve(ROOT, process.argv[dirArgIdx + 1]) : path.join(ROOT, 'portal');
 const portArgIdx = process.argv.indexOf('--port');
 const PORT = Number(portArgIdx !== -1 ? process.argv[portArgIdx + 1] : process.env.PORT || 4173);
 
@@ -28,8 +29,8 @@ const MIME = {
 const server = createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
   const rel = urlPath === '/' ? 'index.html' : decodeURIComponent(urlPath.replace(/^\/+/, ''));
-  const target = path.resolve(PORTAL, rel);
-  if (!target.startsWith(PORTAL)) {
+  const target = path.resolve(SERVE_DIR, rel);
+  if (!target.startsWith(SERVE_DIR)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;

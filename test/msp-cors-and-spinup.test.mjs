@@ -93,12 +93,21 @@ test('CORS on /api/msp/* allows local orb origins only and blocks foreign origin
   }
 });
 
-test('one-command spin-up (scripts/dev-all.mjs --check --reset) starts both servers, verifies health & 404 privacy guard, and exits cleanly', async (t) => {
+async function assertPortFree(port) {
+  await new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(port, '127.0.0.1', () => srv.close(() => resolve()));
+  });
+}
+
+test('one-command spin-up (scripts/dev-all.mjs --check --reset) serves new Orb + Backend + Legacy Portal, checks 404 privacy guard, and frees all ports', async (t) => {
   const tmp = mkdtempSync(path.join(tmpdir(), 'msp-devall-'));
   t.after(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
 
   const backendPort = await getFreePort();
-  const portalPort = await getFreePort();
+  const orbPort = await getFreePort();
+  const legacyPortalPort = await getFreePort();
 
   const res = spawnSync(
     process.execPath,
@@ -110,7 +119,8 @@ test('one-command spin-up (scripts/dev-all.mjs --check --reset) starts both serv
       env: {
         ...process.env,
         BACKEND_PORT: String(backendPort),
-        PORTAL_PORT: String(portalPort),
+        ORB_PORT: String(orbPort),
+        LEGACY_PORTAL_PORT: String(legacyPortalPort),
         BRAIN_SYNTHETIC_STATE_FILE: path.join(tmp, 'state.json'),
         BRAIN_SYNTHETIC_CHANGELOG_FILE: path.join(tmp, 'changelog.jsonl')
       }
@@ -119,6 +129,36 @@ test('one-command spin-up (scripts/dev-all.mjs --check --reset) starts both serv
 
   assert.equal(res.status, 0, `dev-all --check failed: ${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /Second Brain local demo READY:/);
-  assert.match(res.stdout, /HTTP 200/);
+  assert.match(res.stdout, /Orb \(new\):.*HTTP 200, Living Brain/);
+  assert.match(res.stdout, /Backend API:.*HTTP 200/);
+  assert.match(res.stdout, /Portal \(legacy\):.*HTTP 200/);
   assert.match(res.stdout, /\/api\/knowledge-base\.json -> HTTP 404/);
+
+  // Verify clean shutdown freed all three ports
+  await assertPortFree(backendPort);
+  await assertPortFree(orbPort);
+  await assertPortFree(legacyPortalPort);
+});
+
+test('dev-all.mjs fails fast with clear build instruction when ui/orb/dist is missing', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-missing-orb-'));
+  t.after(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
+
+  const res = spawnSync(
+    process.execPath,
+    [path.join(ROOT, 'scripts', 'dev-all.mjs'), '--check'],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      timeout: 5000,
+      env: {
+        ...process.env,
+        ORB_DIST_DIR: path.join(tmp, 'nonexistent-dist')
+      }
+    }
+  );
+
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /Living Brain orb build missing/i);
+  assert.match(res.stderr, /cd ui\/orb && npm install && npm run build/);
 });

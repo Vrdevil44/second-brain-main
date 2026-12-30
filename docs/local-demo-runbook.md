@@ -11,16 +11,20 @@ Run everything locally on loopback (`127.0.0.1`) using **synthetic MSP data only
 Requires **Node.js 24+** from `c:\Users\vrdik\Desktop\Max\second-brain-main`:
 
 ```powershell
-# Start BOTH backend (127.0.0.1:3000) and 3D portal (127.0.0.1:4173) with startup health check:
+# Start Living Brain Orb (4173) + Backend API (3000) + Legacy Portal (4174) with health checks:
 npm.cmd run dev:all
 
-# Or reset synthetic working copy first and start both:
+# Or reset synthetic working copy first and start all three:
 npm.cmd run dev:reset
 ```
 
-*(Or run individually in two terminals: `npm.cmd run dev:backend` and `npm.cmd run dev`.)*
+*(If `ui/orb/dist` has not been built yet, `dev:all` exits cleanly with the build command: `cd ui/orb && npm install && npm run build`.)*
 
-Open **`http://127.0.0.1:4173`** in your browser for the 3D knowledge-graph portal. Press **`Ctrl+C`** to stop both servers cleanly.
+- **Living Brain Orb (new):** **`http://127.0.0.1:4173`**
+- **Synthetic MSP Backend API:** **`http://127.0.0.1:3000`**
+- **Legacy 3D Portal:** **`http://127.0.0.1:4174`**
+
+Press **`Ctrl+C`** to stop all three servers cleanly and free all ports.
 
 ---
 
