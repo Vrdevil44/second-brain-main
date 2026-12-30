@@ -1887,6 +1887,30 @@ const HINGLISH_TOKENS = new Map([
   ["athhattarva", "78th"], ["athhattarvi", "78th"],
   ["unyasiva", "79th"], ["unyasivi", "79th"],
   ["assiva", "80th"], ["assivi", "80th"],
+  // Hinglish ordinals 81..100, same digit-token mapping; without
+  // these "ikyasiva city" fell into a generic match while the
+  // English eighty-first answered honest-none.
+  ["ikyasiva", "81st"], ["ikyasivi", "81st"],
+  ["bayasiva", "82nd"], ["bayasivi", "82nd"],
+  ["tirasiva", "83rd"], ["tirasivi", "83rd"],
+  ["chaurasiva", "84th"], ["chaurasivi", "84th"],
+  ["pachasiva", "85th"], ["pachasivi", "85th"],
+  ["chhiyasiva", "86th"], ["chhiyasivi", "86th"],
+  ["satasiva", "87th"], ["satasivi", "87th"],
+  ["athasiva", "88th"], ["athasivi", "88th"],
+  ["nawasiva", "89th"], ["nawasivi", "89th"],
+  ["navveva", "90th"], ["navvevi", "90th"],
+  ["nabbeva", "90th"], ["nabbevi", "90th"],
+  ["ikyanveva", "91st"], ["ikyanvevi", "91st"],
+  ["banveva", "92nd"], ["banvevi", "92nd"],
+  ["tiranveva", "93rd"], ["tiranvevi", "93rd"],
+  ["chauranveva", "94th"], ["chauranvevi", "94th"],
+  ["pachanveva", "95th"], ["pachanvevi", "95th"],
+  ["chhiyanveva", "96th"], ["chhiyanvevi", "96th"],
+  ["satanveva", "97th"], ["satanvevi", "97th"],
+  ["athanveva", "98th"], ["athanvevi", "98th"],
+  ["ninyanveva", "99th"], ["ninyanvevi", "99th"],
+  ["sauva", "100th"], ["sauvi", "100th"],
   // Call-queue Hinglish ("dusre number par kisko call karun?",
   // "aakhri number par kisko call karun?", "pehle number par
   // kisko call karun?"): kisko/karun/aakhri fell out of the
@@ -2870,9 +2894,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
-  const wantsSharedManager = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
+  // "share of total devices" is a footprint share, not clients
+  // sharing a holder; without this the shared-manager list
+  // prefixed the share ranking answer.
+  const wantsFootprintShare = meaningful.includes("share") &&
+    meaningful.some((t) => ["total", "devices", "device", "users",
+      "user", "percentage", "percent", "proportion"].includes(t));
+  const wantsSharedManager = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && !wantsFootprintShare && wantsSharedRole &&
     meaningful.some((t) => ["manager", "managers"].includes(t));
-  const wantsSharedTechLead = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && wantsSharedRole &&
+  const wantsSharedTechLead = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && !wantsFootprintShare && wantsSharedRole &&
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t));
   // Record-age asks ("average age of records?", "median record age")
@@ -3130,7 +3160,27 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const WORKLOAD_ORDINALS = ordinalLookup();
       const workloadOrdWord = meaningful.find((t) => WORKLOAD_ORDINALS[t]);
       const workloadOrd = workloadOrdWord ? WORKLOAD_ORDINALS[workloadOrdWord] : null;
-      if (workloadOrd && !wantsOverallPersonClients) {
+      // Reverse workload ("second last manager by workload",
+      // bare "last manager by workload", Hinglish "dusra aakhri
+      // manager workload mein") counts distinct client-count
+      // levels up from the bottom; before, the bare ordinal
+      // ranked from the top and "last" named the most-clients
+      // tie instead of the lightest workload.
+      const workloadReverse = reverseOrdinal(["manager", "managers"]);
+      if (workloadReverse && !wantsOverallPersonClients) {
+        const levels = [...new Set(managerRanking.map((r) => r.count))]
+          .sort((a, b) => a - b);
+        const label = reverseOrdinalLabel(workloadReverse);
+        if (workloadReverse <= levels.length) {
+          const level = levels[workloadReverse - 1];
+          const picks = managerRanking.filter((r) => r.count === level);
+          const bottomNames = managerRanking
+            .filter((r) => r.count === levels[0]).map((r) => r.manager);
+          headline = `${label} manager by workload: ${picks.map((r) => r.manager).join(" and ")} (${level} client${level === 1 ? "" : "s"}${picks.length > 1 ? " each" : ""}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}).`;
+        } else {
+          headline = `${label} manager by workload: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
+        }
+      } else if (workloadOrd && !wantsOverallPersonClients) {
         const ordered = wantsFewest ? [...managerRanking].reverse() : managerRanking;
         const levels = [...new Set(ordered.map((r) => r.count))];
         const word = workloadOrdWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
@@ -3206,7 +3256,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const TL_WORKLOAD_ORDINALS = ordinalLookup();
       const tlOrdWord = meaningful.find((t) => TL_WORKLOAD_ORDINALS[t]);
       const tlOrd = tlOrdWord ? TL_WORKLOAD_ORDINALS[tlOrdWord] : null;
-      if (tlOrd && !wantsOverallPersonClients) {
+      // Reverse tech-lead workload, same bottom-up rule as the
+      // manager workload branch above.
+      const tlReverse = reverseOrdinal(["tech"]);
+      if (tlReverse && !wantsOverallPersonClients) {
+        const levels = [...new Set(techLeadRanking.map((r) => r.count))]
+          .sort((a, b) => a - b);
+        const label = reverseOrdinalLabel(tlReverse);
+        if (tlReverse <= levels.length) {
+          const level = levels[tlReverse - 1];
+          const picks = techLeadRanking.filter((r) => r.count === level);
+          const bottomNames = techLeadRanking
+            .filter((r) => r.count === levels[0]).map((r) => r.lead);
+          headline = `${label} tech lead by workload: ${picks.map((r) => r.lead).join(" and ")} (${level} client${level === 1 ? "" : "s"}${picks.length > 1 ? " each" : ""}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `;
+        } else {
+          headline = `${label} tech lead by workload: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+        }
+      } else if (tlOrd && !wantsOverallPersonClients) {
         const ordered = wantsFewest ? [...techLeadRanking].reverse() : techLeadRanking;
         const levels = [...new Set(ordered.map((r) => r.count))];
         const word = tlOrdWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
@@ -4415,7 +4481,38 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           const roleOrdinal = roleOrdinalWord
             ? ROLE_ORDINALS[roleOrdinalWord] : null;
           let roleHeadline = `${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}).`;
-          if (roleOrdinal) {
+          // Reverse role footprint / share ("second last manager
+          // by share of total devices", bare "last manager by
+          // devices") counts distinct levels up from the bottom;
+          // before, the bare ordinal ranked from the top, so
+          // second-last named the second-largest holder. Share
+          // asks also carry the percentage of the total.
+          const roleReverse = reverseOrdinal(
+            group.noun === "manager" ? ["manager", "managers"] : ["tech"]);
+          if (roleReverse) {
+            const valueOf = (h) => wantsFootprintAverage ? h.average : h.sum;
+            const levels = [...new Set(holders.map(valueOf))]
+              .sort((a, b) => a - b);
+            const label = reverseOrdinalLabel(roleReverse);
+            const shareNote = meaningful.some((t) => ["share",
+              "percentage", "percent", "proportion"].includes(t)) &&
+              !wantsFootprintAverage && total > 0;
+            if (roleReverse <= levels.length) {
+              const level = levels[roleReverse - 1];
+              const picks = holders.filter((h) => valueOf(h) === level);
+              const bottomHolders = holders
+                .filter((h) => valueOf(h) === levels[0])
+                .map((h) => h.holder);
+              const figure = picks.length > 1
+                ? `${level} ${footprintMetric} each`
+                : wantsFootprintAverage
+                  ? `${level} ${footprintMetric} average per client (${picks[0].sum} total across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"})`
+                  : `${level} ${footprintMetric} across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"}${shareNote ? `, ${(Math.round((level / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric}` : ""}`;
+              roleHeadline = `${label} ${group.noun} by ${shareNote ? `share of total ${footprintMetric}` : footprintMetric}: ${picks.map((h) => h.holder).join(" and ")} (${figure}; bottom level ${levels[0]} held by ${bottomHolders.join(" and ")}).`;
+            } else {
+              roleHeadline = `${label} ${group.noun} by ${shareNote ? `share of total ${footprintMetric}` : footprintMetric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
+            }
+          } else if (roleOrdinal) {
             const valueOf = (h) => wantsFootprintAverage ? h.average : h.sum;
             const levels = [...new Set(ordered.map(valueOf))];
             const word = roleOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>

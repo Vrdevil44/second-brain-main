@@ -6494,3 +6494,56 @@ test('72) ask reverse ratio ordinal + Hinglish 61..80', (t) => {
   assert.match(ask('who is the second manager by workload?').answer,
     /Second distinct level by clients per manager: Kevin Nakamura and Tom Becker/);
 });
+
+test('73) ask reverse workload/share ordinal + Hinglish 81..100', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-reverse-workload-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, ikyasiva (81st) fell into a generic match, reverse
+  // workload ranked from the top ("second last manager by
+  // workload" named the 1-client level, "last" named the
+  // most-clients tie), and reverse manager share named the
+  // second-largest holder with a shared-manager list prefixed.
+  // Expected levels derived read-only from graph.json by the QA
+  // seat: manager workload levels 4 (Harpreet/Lucia) and 1
+  // (Kevin/Tom); tech lead 4/3/1; manager devices ascending
+  // Harpreet 128 (14.8%), Lucia 187 (21.7%), Tom 272, Kevin 276
+  // of 863 total; cities 396/338/86/36/7.
+  assert.match(ask('ikyasiva city devices mein kaun hai?').answer,
+    /Eighty-first distinct level by total devices per location: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('sauva city devices mein kaun hai?').answer,
+    /Hundredth distinct level by total devices per location: none, there are only 5 distinct levels/);
+  assert.match(ask('who is the second last manager by workload?').answer,
+    /Second last manager by workload: Harpreet Gill and Lucia Fernandez \(4 clients each; bottom level 1 held by Kevin Nakamura and Tom Becker\)\./);
+  assert.match(ask('who is the last manager by workload?').answer,
+    /Last manager by workload: Kevin Nakamura and Tom Becker \(1 client each/);
+  assert.match(ask('dusra aakhri manager workload mein kaun hai?').answer,
+    /Second last manager by workload: Harpreet Gill and Lucia Fernandez/);
+  assert.match(ask('who is the third last manager by workload?').answer,
+    /Third last manager by workload: none, there are only 2 distinct levels \(1, 4\)\./);
+  assert.match(ask('who is the second last tech lead by workload?').answer,
+    /Second last tech lead by workload: Emily Sorensen \(3 clients; bottom level 1 held by Aisha Bello and Chris Petrakis and Marcus Whitfield\)\./);
+  assert.match(ask('who is the last tech lead by workload?').answer,
+    /Last tech lead by workload: Aisha Bello and Chris Petrakis and Marcus Whitfield \(1 client each/);
+  assert.match(ask('who is the second last manager by share of total devices?').answer,
+    /Second last manager by share of total devices: Lucia Fernandez \(187 devices across 4 clients, 21\.7% of all devices; bottom level 128 held by Harpreet Gill\)\./);
+  assert.doesNotMatch(ask('who is the second last manager by share of total devices?').answer,
+    /Clients sharing a manager/);
+  assert.match(ask('who is the last manager by share of total devices?').answer,
+    /Last manager by share of total devices: Harpreet Gill \(128 devices across 4 clients, 14\.8% of all devices/);
+  assert.match(ask('who is the second last tech lead by share of total devices?').answer,
+    /Second last tech lead by share of total devices: Aisha Bello \(58 devices across 1 client, 6\.7% of all devices; bottom level 4 held by Chris Petrakis\)\./);
+  // Guards: top ordinal, shared-manager and average-reverse
+  // answers unchanged.
+  assert.match(ask('who is the second manager by workload?').answer,
+    /Second distinct level by clients per manager: Kevin Nakamura and Tom Becker/);
+  assert.match(ask('who is the second manager by share of total devices?').answer,
+    /Second distinct level by devices per manager: Tom Becker/);
+  assert.match(ask('which clients share the same manager?').answer,
+    /Clients sharing a manager: Harpreet Gill \(4\)/);
+  assert.match(ask('who is the second last city by average devices?').answer,
+    /Second last location by average devices per client: Seattle, WA/);
+});
