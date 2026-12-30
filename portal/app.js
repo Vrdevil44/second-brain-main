@@ -9651,7 +9651,7 @@ function expandQueryVariants(q, groups) {
       el.dataset.mode = 'fallback';
     }
   }
-  refreshNeedsYou(); setInterval(refreshNeedsYou, 30000);
+  window.__refreshNeedsYou = refreshNeedsYou; refreshNeedsYou(); setInterval(refreshNeedsYou, 30000);
   loadGraph();
   loadAliases();
   loadUpdatesLog();

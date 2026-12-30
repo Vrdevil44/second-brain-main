@@ -2326,3 +2326,10 @@ body::before {
 .needs-you[data-mode="fallback"] { border-color: rgba(255, 181, 71, 0.5); color: #ffcf85; }
 .needs-you { pointer-events: auto; position: relative; z-index: 2; }
 .needs-you:hover { background: var(--surface-2); }
+
+/* Live link chip */
+.live-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 11px; letter-spacing: .04em; border: 1px solid var(--border-strong); color: var(--text-2); margin-right: 6px; }
+.live-chip[data-state="live"] { color: #9ff3ea; border-color: rgba(63, 224, 207, 0.5); }
+.live-chip[data-state="retry"] { color: #ffcf85; border-color: rgba(255, 181, 71, 0.55); }
+.live-chip[data-state="off"] { color: #ff9a9a; border-color: rgba(255, 107, 107, 0.6); }
+.live-chip[data-pulse="1"] { box-shadow: 0 0 0 3px rgba(183, 140, 255, 0.35); }
