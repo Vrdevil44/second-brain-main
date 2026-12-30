@@ -1188,3 +1188,121 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
     state: null
   });
 });
+
+test('6) ask person + exclusion lists the person\'s remaining clients exclusive, beating sibling/compare', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-person-excl-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Verified from portal/graph.json edges: Lucia Fernandez MANAGED_BY
+  // set is CL-001, CL-003, CL-005, CL-006; Yuki Tanabe TECH_LEAD set
+  // is CL-001, CL-002, CL-006, CL-008; Rossi names both CL-001 and
+  // CL-003. The excluded client(s) must not come back as the answer
+  // (explicit-ID scoping) or as a two-ID compare, in English or
+  // Hinglish (alawa -> besides, chhod -> except, bina -> without).
+  const luciaMinus001 =
+    /^Lucia Fernandez manages 3 other clients besides CL-001 · Rossi Fabrication: CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/;
+  const luciaMinusRossi =
+    /^Lucia Fernandez manages 2 other clients besides CL-001 · Rossi Fabrication and CL-003 · Rossi Foundation: CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/;
+  for (const [q, personClients, answer] of [
+    ["show Lucia's clients except CL-001",
+      { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+      luciaMinus001],
+    ['list clients managed by Lucia without CL-001',
+      { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+      luciaMinus001],
+    ["show Lucia's clients excluding CL-001 and CL-003",
+      { personId: 'person-lucia-fernandez', excludedIds: ['CL-001', 'CL-003'],
+        clientIds: ['CL-005', 'CL-006'], state: null },
+      luciaMinusRossi],
+    ['Lucia ke aur clients kaun se hain CL-001 ke alawa?',
+      { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+      luciaMinus001],
+    ['Lucia ke clients dikhao CL-001 chhod ke',
+      { personId: 'person-lucia-fernandez', excludedIds: ['CL-001'],
+        clientIds: ['CL-003', 'CL-005', 'CL-006'], state: null },
+      luciaMinus001],
+    // Named exclusion: "Rossi" resolves to both Rossi clients,
+    // deduped in excludedIds, neither listed as remaining.
+    ['who else does Lucia manage besides Rossi?',
+      { personId: 'person-lucia-fernandez', excludedIds: ['CL-001', 'CL-003'],
+        clientIds: ['CL-005', 'CL-006'], state: null },
+      luciaMinusRossi],
+    // Tech-lead role: Yuki leads CL-001/002/006/008, so besides
+    // CL-001 the remaining three answer, no manages segment.
+    ['clients where Yuki Tanabe is tech lead besides CL-001',
+      { personId: 'person-yuki-tanabe', excludedIds: ['CL-001'],
+        clientIds: ['CL-002', 'CL-006', 'CL-008'], state: null },
+      /^Yuki Tanabe is tech lead for 3 other clients besides CL-001 · Rossi Fabrication: CL-002 · Alder Manufacturing; CL-006 · Westbrook Wellness Clinic; CL-008 · Juniper Machining\.$/]
+  ]) {
+    const excl = ask(q);
+    assert.equal(excl.aggregate, null, q);
+    assert.equal(excl.matchedCount, 0, q);
+    assert.deepEqual(excl.matches, [], q);
+    assert.equal(excl.compare, null, q);
+    assert.equal(excl.siblingClients, null, q);
+    assert.equal(excl.clientRelation, null, q);
+    assert.equal(excl.connections, null, q);
+    assert.equal(excl.targetFilter, null, q);
+    assert.equal(excl.termFilter, null, q);
+    assert.deepEqual(excl.personClients, personClients, q);
+    assert.match(excl.answer, answer, q);
+    assert.doesNotMatch(excl.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched|Comparing/, q);
+  }
+
+  // Guards unchanged: the plain person list carries no exclusion,
+  // the named-client relation answer keeps both Rossi clients, the
+  // sibling ask keeps its anchor path, and a real two-ID compare
+  // still compares.
+  const luciaPlain = ask("show Lucia's clients");
+  assert.equal(luciaPlain.aggregate, null);
+  assert.equal(luciaPlain.matchedCount, 0);
+  assert.deepEqual(luciaPlain.personClients, {
+    personId: 'person-lucia-fernandez',
+    excludedIds: [],
+    clientIds: ['CL-001', 'CL-003', 'CL-005', 'CL-006'],
+    state: null
+  });
+  assert.match(luciaPlain.answer,
+    /^Lucia Fernandez manages 4 clients: CL-001 · Rossi Fabrication; CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+  assert.doesNotMatch(luciaPlain.answer, /other|besides/i);
+
+  const rossiManager = ask('who manages Rossi?');
+  assert.equal(rossiManager.aggregate, null);
+  assert.equal(rossiManager.matchedCount, 2);
+  assert.equal(rossiManager.personClients, null);
+  assert.deepEqual(rossiManager.clientRelation,
+    { clientIds: ['CL-001', 'CL-003'], types: ['MANAGED_BY'] });
+  assert.match(rossiManager.answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\. CL-003 · Rossi Foundation is managed by Lucia Fernandez\.$/);
+  assert.doesNotMatch(rossiManager.answer, /CL-005|CL-006/);
+
+  const siblingGuard = ask('clients sharing a manager with CL-001');
+  assert.equal(siblingGuard.aggregate, null);
+  assert.equal(siblingGuard.matchedCount, 0);
+  assert.equal(siblingGuard.personClients, null);
+  assert.deepEqual(siblingGuard.siblingClients, {
+    anchorIds: ['CL-001'],
+    types: ['MANAGED_BY'],
+    clientIds: ['CL-003', 'CL-005', 'CL-006'],
+    state: null
+  });
+  assert.match(siblingGuard.answer,
+    /^Clients sharing a manager with CL-001 · Rossi Fabrication \(Lucia Fernandez\) \(3\): CL-003 · Rossi Foundation; CL-005 · MacLeod & Lindgren Engineering; CL-006 · Westbrook Wellness Clinic\.$/);
+
+  const compareGuard = ask('compare CL-001 vs CL-002');
+  assert.equal(compareGuard.matchedCount, 2);
+  assert.equal(compareGuard.personClients, null);
+  assert.equal(compareGuard.siblingClients, null);
+  assert.deepEqual(compareGuard.compare, { clientIds: ['CL-001', 'CL-002'] });
+  assert.match(compareGuard.answer, /^Comparing CL-001 vs CL-002:/);
+  assert.match(compareGuard.answer, /CL-001 · Rossi Fabrication/);
+  assert.match(compareGuard.answer, /CL-002 · Alder Manufacturing/);
+  assert.doesNotMatch(compareGuard.answer, /CL-00[3-9]|CL-010/);
+});

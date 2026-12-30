@@ -1648,6 +1648,8 @@ const HINGLISH_TOKENS = new Map([
   ["chhoti", "smallest"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   ["pratishat", "percentage"],
+  ["alawa", "besides"], ["chhod", "except"], ["chhodkar", "except"],
+  ["bina", "without"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
@@ -2339,7 +2341,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
 // clients are stale?", "Lucia ke kaun se clients stale hain?") filters
 // that person's clients by evaluated state; before this the qualifier
 // was ignored and the full list came back as if it were the answer.
-function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = []) {
+// Person + exclusion asks ("who else does Lucia manage besides
+// CL-001?", "show Lucia's clients except CL-001", "excluding CL-001
+// and CL-003", Hinglish "CL-001 ke alawa" / "CL-001 chhod ke") want
+// the person's client list MINUS the named client(s). Before this the
+// explicit ID scoped the answer to the excluded client itself (or a
+// two-ID compare), so the one client asked to leave out was the only
+// one named. Excluded clients resolve by explicit ID or by name (a
+// shared name excludes every match, Rossi = CL-001 + CL-003).
+function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const tokens = normalizeAskTokens(cleanQ);
@@ -2347,6 +2357,11 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = []) {
   const wantsManaged = has("manages", "manage", "managed", "manager");
   const wantsTechLead = has("tech", "lead", "leads", "tech-lead");
   if (!has("clients", "client") && !wantsManaged && !wantsTechLead) return null;
+  const exclusion = has("besides", "except", "excluding", "exclude",
+    "excluded", "without") || (has("other") && has("than"));
+  // An explicit client ID normally scopes the answer to that record;
+  // only the exclusion form lets a person list carry IDs.
+  if (explicitIds.length && !exclusion) return null;
   const people = nodes.filter((n) => n?.domain === "people");
   const namePartCount = new Map();
   for (const p of people) {
@@ -2364,9 +2379,34 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = []) {
     .filter((e) => e?.type === type && e?.target === person.id)
     .map((e) => ({ id: e.source, label: labelById.get(e.source) || String(e.source) }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  const managed = clientsFor("MANAGED_BY");
-  const techLead = clientsFor("TECH_LEAD");
+  let managed = clientsFor("MANAGED_BY");
+  let techLead = clientsFor("TECH_LEAD");
   const label = String(person.label || person.id);
+  let excluded = [];
+  if (exclusion) {
+    const generic = new Set([
+      "management", "engineering", "clinic", "hotel", "foundation",
+      "manufacturing", "property", "medical", "wellness", "chartered",
+      "accountants", "machining", "group"
+    ]);
+    excluded = nodes
+      .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+      .filter((n) => explicitIds.some((id) =>
+        String(n.label || "").toUpperCase().startsWith(id))
+        || String(n.label || "").toLowerCase()
+          .split(/[^a-z0-9-]+/).filter(Boolean)
+          .some((t) => t.length >= 4 && !generic.has(t)
+            && !/^cl-\d+$/.test(t) && tokens.includes(t)))
+      .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    if (!excluded.length) return null;
+    const excludedIds = new Set(excluded.map((c) => c.id));
+    managed = managed.filter((c) => !excludedIds.has(c.id));
+    techLead = techLead.filter((c) => !excludedIds.has(c.id));
+  }
+  const besidesPart = excluded.length
+    ? ` besides ${excluded.map((c) => c.label).join(" and ")}`
+    : "";
   const state = has("stale") ? "stale"
     : has("fresh") ? "fresh"
     : has("missing", "incomplete") ? "missing-info"
@@ -2386,31 +2426,44 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = []) {
     });
   };
   const describe = (clients, verb) => {
-    const total = `${clients.length} client${clients.length === 1 ? "" : "s"}`;
+    const total = `${clients.length} ${excluded.length ? "other " : ""}client${clients.length === 1 ? "" : "s"}${besidesPart}`;
     if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.`;
     const filtered = inState(clients);
     if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}.`;
     return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}: ${filtered.map((c) => c.label).join("; ")}.`;
   };
   const parts = [];
+  const shownIds = new Set();
   if (wantsManaged || !wantsTechLead) {
     if (managed.length) {
       parts.push(describe(managed, "manages"));
+      for (const c of managed) shownIds.add(String(c.label).split(" ")[0]);
     } else if (wantsManaged) {
-      parts.push(`${label} manages no clients.`);
+      parts.push(excluded.length
+        ? `${label} manages no other clients${besidesPart}.`
+        : `${label} manages no clients.`);
     }
   }
   if (wantsTechLead || !wantsManaged) {
     if (techLead.length) {
       parts.push(describe(techLead, "is tech lead for"));
+      for (const c of techLead) shownIds.add(String(c.label).split(" ")[0]);
     } else if (wantsTechLead) {
-      parts.push(`${label} is not tech lead for any client.`);
+      parts.push(excluded.length
+        ? `${label} is not tech lead for any other client${besidesPart}.`
+        : `${label} is not tech lead for any client.`);
     }
   }
   if (!parts.length) {
     parts.push(`${label} is not recorded as manager or tech lead for any client.`);
   }
-  return { personId: person.id, state, text: parts.join(" ") };
+  return {
+    personId: person.id,
+    state,
+    excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
+    clientIds: [...shownIds].sort(),
+    text: parts.join(" ")
+  };
 }
 
 // Named edge-target client filters ("which clients are in Seattle?",
@@ -2740,16 +2793,21 @@ export function askSyntheticRecords({
   const evaluatedRecords = runStalenessCheck({
     graph, stateFile, windowDays: search.windowDays, asOf: search.asOf
   }).records;
-  const siblingClients = compare ? null
+  // Person + exclusion ("show Lucia's clients except CL-001",
+  // "excluding CL-001 and CL-003") is more specific than both the
+  // sibling reading of "besides" and the two-ID compare: the IDs name
+  // what to leave out, not what to show.
+  const personClients = buildPersonClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
+  if (personClients) {
+    if (personClients.excludedIds.length) compare = null;
+    matches = [];
+    nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
+  }
+  const siblingClients = (compare || personClients) ? null
     : buildSiblingClientsAnswer(graph, search.q, evaluatedRecords, explicitId);
   if (siblingClients) {
     matches = [];
     nodeMatches = nodeMatches.filter((n) => siblingClients.nodeIds.includes(n.id));
-  }
-  const personClients = (explicitId || siblingClients) ? null : buildPersonClientsAnswer(graph, search.q, evaluatedRecords);
-  if (personClients) {
-    matches = [];
-    nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
   }
   // A relation question scoped to a client ("who manages CL-001?",
   // "where is Rossi located?", "Rossi ka manager kaun hai?", "what
@@ -3051,6 +3109,14 @@ export function askSyntheticRecords({
         types: siblingClients.types,
         clientIds: siblingClients.clientIds,
         state: siblingClients.state
+      }
+      : null,
+    personClients: personClients
+      ? {
+        personId: personClients.personId,
+        excludedIds: personClients.excludedIds,
+        clientIds: personClients.clientIds,
+        state: personClients.state
       }
       : null,
     matches,
