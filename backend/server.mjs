@@ -2106,5 +2106,20 @@ try { fetchMaster().catch(() => {}); } catch (e) {}
 try { refreshGraph().catch(() => {}); } catch (e) {}
 
 const PORT = Number(process.env.PORT || 3000);
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    log("FATAL port " + PORT + " already in use on 127.0.0.1");
+  } else {
+    log("FATAL server error: " + (err && err.message ? err.message : String(err)));
+  }
+  process.exit(1);
+});
+function gracefulExit(sig) {
+  log("backend received " + sig + ", shutting down");
+  try { server.close(() => process.exit(0)); } catch (e) { process.exit(0); }
+  setTimeout(() => process.exit(0), 1000).unref();
+}
+process.on("SIGTERM", () => gracefulExit("SIGTERM"));
+process.on("SIGINT", () => gracefulExit("SIGINT"));
 server.listen(PORT, "127.0.0.1", () => log("backend listening on 127.0.0.1:" + PORT));
 log("backend starting");
