@@ -106,9 +106,20 @@ export const PATCH_ALLOWED_FIELDS = Object.freeze([
   "migrationPlanConfirmed",
   "status"
 ]);
+export const CREATE_ALLOWED_FIELDS = Object.freeze([
+  "name",
+  "domain",
+  "relations",
+  "notes",
+  "status",
+  "lastVerified"
+]);
+const ALLOWED_DOMAINS = new Set(["projects", "people", "topics", "places", "patterns", "library", "systems"]);
 export const SNAPSHOT_RECORD_ALLOWED_FIELDS = Object.freeze([
   "clientId",
   "label",
+  "domain",
+  "relations",
   "status",
   "lastVerified",
   "factCount",
@@ -356,9 +367,10 @@ export function buildSyntheticOrbGraph({
 
   const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const staticIds = new Set(rawNodes.map((n) => n && n.id).filter(Boolean));
+  const state = loadSyntheticState({ graph, stateFile });
 
-  const nodes = rawNodes
-    .map((n) => {
+  const mappedNodes = rawNodes.map((n) => {
       const ev = evalById.get(n.id);
       if (!ev) {
         return {
@@ -377,7 +389,7 @@ export function buildSyntheticOrbGraph({
         ev.reasons.includes("missing_verified_date") ||
         ev.reasons.includes("missing_compliance_confirmation") ||
         ev.reasons.includes("legacy_arch08_migration_unconfirmed");
-      const state = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
+      const stateVal = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
       return {
         id: n.id,
         label: n.label,
@@ -387,7 +399,7 @@ export function buildSyntheticOrbGraph({
         gravity: n.gravity,
         factCount: n.factCount || 0,
         isClientRecord: true,
-        state,
+        state: stateVal,
         hasMissingInfo,
         ageDays: ev.ageDays,
         lastVerified: ev.lastVerified,
@@ -395,10 +407,45 @@ export function buildSyntheticOrbGraph({
         openQuestionField: ev.flagged ? primaryFieldForReasons(ev.reasons) : null,
         openQuestionId: ev.flagged ? `Q-${ev.clientId}` : null
       };
-    })
-    .sort((a, b) => a.id.localeCompare(b.id));
+    });
 
-  const edges = rawEdges
+  // Include newly created synthetic records from local working state so graph reconciles 1:1 with summary
+  const extraEdges = [];
+  for (const rec of state.records) {
+    if (staticIds.has(rec.clientId)) continue;
+    const ev = evalById.get(rec.clientId);
+    if (!ev) continue;
+    const isStale = ev.flagged && (ev.ageDays === null || ev.ageDays > w);
+    const hasMissingInfo =
+      ev.reasons.includes("missing_verified_date") ||
+      ev.reasons.includes("missing_compliance_confirmation") ||
+      ev.reasons.includes("legacy_arch08_migration_unconfirmed");
+    const stateVal = !ev.flagged ? "fresh" : isStale ? "stale" : "missing-info";
+    mappedNodes.push({
+      id: rec.clientId,
+      label: rec.label,
+      domain: rec.domain || "projects",
+      kind: "project",
+      size: 10,
+      gravity: 0.62,
+      factCount: rec.factCount || 0,
+      isClientRecord: true,
+      state: stateVal,
+      hasMissingInfo,
+      ageDays: ev.ageDays,
+      lastVerified: ev.lastVerified,
+      reasons: ev.reasons,
+      openQuestionField: ev.flagged ? primaryFieldForReasons(ev.reasons) : null,
+      openQuestionId: ev.flagged ? `Q-${ev.clientId}` : null
+    });
+    if (staticIds.has("msp-aldercrest")) {
+      extraEdges.push({ source: rec.clientId, target: "msp-aldercrest", type: "SERVED_BY", weight: 1.5 });
+    }
+  }
+
+  const nodes = mappedNodes.sort((a, b) => a.id.localeCompare(b.id));
+
+  const edges = [...rawEdges, ...extraEdges]
     .map((e) => ({
       source: e.source,
       target: e.target,
@@ -595,6 +642,8 @@ function formatRecordDetail(rec, ev, windowDays) {
   return {
     clientId: rec.clientId,
     label: rec.label,
+    domain: rec.domain || "projects",
+    relations: Array.isArray(rec.relations) ? rec.relations : [],
     status: rec.status || "active",
     state,
     flagged: ev.flagged,
@@ -1194,8 +1243,8 @@ export function searchSyntheticRecords({
     const detail = formatRecordDetail(rec, ev, w);
     const gNode = nodesById.get(rec.clientId);
     const labelText = `${rec.clientId} ${rec.label}`.toLowerCase();
-    const domainText = `${gNode?.domain || "projects"} ${rec.status || ""}`.toLowerCase();
-    const relText = (relTextByClient.get(rec.clientId) || "").toLowerCase();
+    const domainText = `${rec.domain || gNode?.domain || "projects"} ${rec.status || ""}`.toLowerCase();
+    const relText = `${relTextByClient.get(rec.clientId) || ""} ${(Array.isArray(rec.relations) ? rec.relations.join(" ") : "")}`.toLowerCase();
     const factText = (Array.isArray(gNode?.facts) ? gNode.facts.map((f) => f.text || "").join(" ") : "").toLowerCase();
     const notesText = String(rec.notes || "").toLowerCase();
     const staleText = `${detail.state} ${(detail.reasons || []).join(" ")} ${detail.openQuestion || ""}`.toLowerCase();
@@ -1326,5 +1375,183 @@ export function askSyntheticRecords({
     openQuestions,
     matches,
     answer
+  };
+}
+
+export function createSyntheticRecord({
+  graph,
+  stateFile,
+  changelogFile,
+  body,
+  windowDays = DEFAULT_WINDOW_DAYS,
+  asOf = todayUtcDate()
+}) {
+  const checked = validateWindowAndAsOf({ windowDays, asOf });
+  if (!checked.ok) return checked;
+  const { windowDays: w, asOf: d } = checked;
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, status: 400, error: "body must be a JSON object" };
+  }
+
+  const keys = Object.keys(body);
+  const unknown = keys.filter((k) => !CREATE_ALLOWED_FIELDS.includes(k));
+  if (unknown.length > 0) {
+    return { ok: false, status: 400, error: "unknown_field", fields: unknown, allowedFields: CREATE_ALLOWED_FIELDS };
+  }
+
+  if (typeof body.name !== "string") {
+    return { ok: false, status: 400, error: "invalid_type", field: "name", expected: "string" };
+  }
+  const cleanName = body.name.trim();
+  if (!cleanName) {
+    return { ok: false, status: 400, error: "empty_name", field: "name" };
+  }
+  if (cleanName.length > 120) {
+    return { ok: false, status: 400, error: "name_too_long", field: "name", maxLength: 120 };
+  }
+  const namePriv = scanPrivacy(cleanName);
+  if (!namePriv.clean) {
+    return { ok: false, status: 422, error: "privacy_refused", field: "name", patterns: namePriv.patterns };
+  }
+
+  let domain = "projects";
+  if (body.domain !== undefined) {
+    if (typeof body.domain !== "string") {
+      return { ok: false, status: 400, error: "invalid_type", field: "domain", expected: "string" };
+    }
+    const dom = body.domain.trim().toLowerCase();
+    if (!ALLOWED_DOMAINS.has(dom)) {
+      return { ok: false, status: 400, error: "invalid_value", field: "domain", allowedValues: Array.from(ALLOWED_DOMAINS) };
+    }
+    domain = dom;
+  }
+
+  let relations = [];
+  if (body.relations !== undefined) {
+    if (!Array.isArray(body.relations) || body.relations.length > 10) {
+      return { ok: false, status: 400, error: "invalid_relations", field: "relations", expected: "array of up to 10 strings" };
+    }
+    for (let i = 0; i < body.relations.length; i++) {
+      const rel = body.relations[i];
+      if (typeof rel !== "string" || !rel.trim() || rel.trim().length > 120) {
+        return { ok: false, status: 400, error: "invalid_relation_item", field: "relations", index: i };
+      }
+      const rPriv = scanPrivacy(rel);
+      if (!rPriv.clean) {
+        return { ok: false, status: 422, error: "privacy_refused", field: "relations", index: i, patterns: rPriv.patterns };
+      }
+      relations.push(rel.trim());
+    }
+  }
+
+  let notes = null;
+  if (body.notes !== undefined) {
+    if (typeof body.notes !== "string") {
+      return { ok: false, status: 400, error: "invalid_type", field: "notes", expected: "string" };
+    }
+    const trimmed = body.notes.trim();
+    if (!trimmed) {
+      return { ok: false, status: 400, error: "empty_value", field: "notes" };
+    }
+    if (trimmed.length > MAX_PATCH_NOTES_LEN) {
+      return { ok: false, status: 400, error: "oversized_notes", field: "notes", maxLength: MAX_PATCH_NOTES_LEN, actualLength: trimmed.length };
+    }
+    const nPriv = scanPrivacy(trimmed);
+    if (!nPriv.clean) {
+      return { ok: false, status: 422, error: "privacy_refused", field: "notes", patterns: nPriv.patterns };
+    }
+    notes = trimmed;
+  }
+
+  let status = "active";
+  if (body.status !== undefined) {
+    if (typeof body.status !== "string") {
+      return { ok: false, status: 400, error: "invalid_type", field: "status", expected: "string" };
+    }
+    const s = body.status.trim().toLowerCase();
+    if (!ALLOWED_STATUS_VALUES.has(s)) {
+      return { ok: false, status: 400, error: "invalid_value", field: "status", allowedValues: Array.from(ALLOWED_STATUS_VALUES) };
+    }
+    status = s;
+  }
+
+  let lastVerified = d;
+  if (body.lastVerified !== undefined) {
+    if (typeof body.lastVerified !== "string") {
+      return { ok: false, status: 400, error: "invalid_type", field: "lastVerified", expected: "YYYY-MM-DD" };
+    }
+    const lv = body.lastVerified.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lv) || Number.isNaN(Date.parse(lv + "T00:00:00Z"))) {
+      return { ok: false, status: 400, error: "invalid_date", field: "lastVerified", expected: "YYYY-MM-DD" };
+    }
+    lastVerified = lv;
+  }
+
+  const state = loadSyntheticState({ graph, stateFile });
+  const nameLower = cleanName.toLowerCase();
+  const dup = state.records.find((r) => String(r.label || "").trim().toLowerCase() === nameLower);
+  if (dup) {
+    return { ok: false, status: 409, error: "duplicate_record_name", existingId: dup.clientId };
+  }
+
+  // Deterministic slug id with collision suffix (-2, -3, ...)
+  const rawSlug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "record";
+  const baseId = `client-${rawSlug}`;
+  const existingIds = new Set(state.records.map((r) => r.clientId.toLowerCase()));
+  let clientId = baseId;
+  let suffix = 2;
+  while (existingIds.has(clientId.toLowerCase())) {
+    clientId = `${baseId}-${suffix++}`;
+  }
+
+  const at = new Date().toISOString();
+  const newRec = {
+    clientId,
+    label: cleanName,
+    domain,
+    relations,
+    status,
+    lastVerified,
+    factCount: notes ? 1 : 0,
+    hasCompliance: false,
+    hasOperationalNote: Boolean(notes),
+    isLegacyStack: relations.some((r) => /\bARCH-08\b/i.test(r)),
+    complianceReviewed: true,
+    ...(notes ? { notes } : {}),
+    updates: [{ at, asOf: d, action: "create" }]
+  };
+
+  state.records.push(newRec);
+  if (stateFile) {
+    writeJsonAtomic(stateFile, state);
+  }
+
+  const ev = evaluateRecordStaleness(newRec, { windowDays: w, asOf: d });
+  const detail = formatRecordDetail(newRec, ev, w);
+  const logEntry = {
+    at,
+    source: "synthetic-msp-copy",
+    action: "create",
+    clientId,
+    label: cleanName,
+    domain,
+    after: { status: ev.status, flagged: ev.flagged, ageDays: ev.ageDays, reasons: ev.reasons }
+  };
+
+  if (changelogFile) {
+    fs.mkdirSync(path.dirname(changelogFile), { recursive: true });
+    fs.appendFileSync(changelogFile, JSON.stringify(logEntry) + "\n", "utf8");
+  }
+
+  const summary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays: w, asOf: d });
+  return {
+    ok: true,
+    status: 201,
+    source: "synthetic-msp-copy",
+    clientId,
+    record: detail,
+    summary,
+    logEntry
   };
 }
