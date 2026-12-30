@@ -39,15 +39,17 @@
   /* ---------- data ---------- */
   let D = null; let rangeDays = 21; let beat = null; let lastEvt = Date.now(); let streamState = 'connecting';
   async function load() {
-    const [m, g, graph, pr, q, cl, out, h, feed] = await Promise.all([api('/api/kb/metrics'), api('/api/kb/growth?days=' + rangeDays), api('/api/doc/graph'), api('/api/kb/processes'), api('/api/msp/questions'), api('/api/msp/changelog'), api('/api/outward/status').catch(() => null), api('/api/msp/health'), api('/api/kb/feed?limit=200')]);
-    D = { m, g, graph, pr, q, cl, out, h, feed };
+    const [m, g, graph, pr, q, cl, out, h, feed, v2, orgs] = await Promise.all([api('/api/kb/metrics'), api('/api/kb/growth?days=' + rangeDays), api('/api/doc/graph'), api('/api/kb/processes'), api('/api/msp/questions'), api('/api/msp/changelog'), api('/api/outward/status').catch(() => null), api('/api/msp/health'), api('/api/kb/feed?limit=200'), api('/api/v2/counts').catch(() => null), api('/api/doc/orgs').catch(() => null)]);
+    let drafts = []; let docTotals = { verified: 0, draft: 0, stale: 0, reviewed: 0 };
+    if (orgs && orgs.organizations) { const lists = await Promise.all(orgs.organizations.map((o) => api('/api/doc/orgs/' + encodeURIComponent(o.orgId) + '/documents').then((r) => (r.documents || []).map((d) => Object.assign({ orgName: o.name }, d))).catch(() => []))); const all = lists.flat(); all.forEach((d) => { docTotals[d.status] = (docTotals[d.status] || 0) + 1; }); drafts = all.filter((d) => d.status !== 'verified' && d.status !== 'stale').sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || ''))); docTotals.all = all.length; }
+    D = { m, g, graph, pr, q, cl, out, h, feed, v2, drafts, docTotals };
   }
   const series = (streams) => { const beats = (D.g.beats || []); let n = 0; const s = beats.map((b) => { if (!streams || streams.includes(b.stream)) n += 1; return n; }); return s.length ? s : [0]; };
   const spark = (vals) => { const W = 120, H = 34, mx = Math.max(1, ...vals), mn = Math.min(...vals); const pts = vals.map((v, i) => [vals.length > 1 ? (i / (vals.length - 1)) * W : W, H - 3 - ((v - mn) / Math.max(1, mx - mn)) * (H - 6)]); const d = pts.map((p) => p.join(',')).join(' L'); return sv('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', 'aria-hidden': 'true' }, sv('path', { class: 'sa', d: 'M0,' + H + ' L' + d + ' L' + W + ',' + H + ' Z' }), sv('path', { class: 'sp', d: 'M' + d })); };
-  const tiles = () => { const m = D.m, d = m.documentation, s = m.msp; const rel = D.graph.edgeCount; return [
-    ['Entities', m.totals.entities, 'clients, documents, records', series(), 'c1'], ['Documents', d.documents, d.verifiedDocs + ' verified · ' + d.draftDocs + ' draft', series(['doc-core']), 'c2'], ['Things on the graph', D.graph.nodeCount, 'nodes on the loaded graph', series(['doc-core', 'msp']), 'c3'],
-    ['Relations', rel, 'edges on the loaded graph', series(['doc-core']), 'c4'], ['In the inbox now', s.openQuestions + m.activity.dumpsIngested, s.openQuestions + ' questions · ' + m.activity.dumpsIngested + ' dumps', series(['dump', 'msp']), 'c5'],
-    ['Revisions kept', d.revisions, 'every change keeps a version', series(['doc-core']), 'c6'], ['Hands procedures', m.screenHands.procedures, m.screenHands.auditEntries + ' audit entries', series(['screen-hands']), 'c7'], ['Freshness', m.totals.freshnessPct + '%', s.fresh + ' fresh · ' + s.stale + ' stale of ' + s.total, series(['msp']), 'c8']]; };
+  // D1: every headline number comes from the one counter, /api/v2/counts. Falls back to the loaded graph only if it is missing.
+  const tiles = () => { const m = D.m, d = D.docTotals, s = m.msp, v = D.v2; const things = v ? v.things : D.graph.nodeCount, rel = v ? v.relations : D.graph.edgeCount; const facts = v ? v.facts : null; const asks = v ? v.openAsks : s.openQuestions; return [
+    ['Things', things, v ? 'one counter · /api/v2/counts' : 'loaded graph (counter offline)', series(['doc-core', 'msp']), 'c1'], ['Relations', rel, 'edges between things', series(['doc-core']), 'c4'], ['Facts', facts == null ? '–' : facts, 'recorded statements', series(['doc-core', 'msp']), 'c2'], ['Open asks', asks, s.openQuestions + ' client questions', series(['dump', 'msp']), 'c5'],
+    ['Documents', d.all != null ? d.all : m.documentation.documents, (d.verified || 0) + ' verified · ' + (d.draft || 0) + ' draft', series(['doc-core']), 'c3'], ['Freshness', m.totals.freshnessPct, s.fresh + ' fresh · ' + s.stale + ' stale of ' + s.total, series(['msp']), 'c8', '%']]; };
 
   /* ---------- chrome ---------- */
   const modeEl = document.getElementById('dx-mode');
@@ -55,45 +57,43 @@
   setInterval(chip, 1000);
   document.getElementById('kb-docs').addEventListener('click', (e) => { const on = document.body.classList.toggle('show-docs'); e.currentTarget.setAttribute('aria-pressed', String(on)); e.currentTarget.textContent = on ? 'Hide docs' : 'Show docs'; });
 
-  /* ---------- skeleton ---------- */
+  /* ---------- skeleton: a bento of 10 cards, everything above the fold ---------- */
   const R = {}; // refs
-  function skeleton() {
-    R.tiles = el('div', { class: 'kb-tiles' });
-    const rangeBtns = [['3 weeks', 21], ['3 months', 90], ['All', 3650]].map(([t, d]) => el('button', { type: 'button', class: 'kb-chip' + (rangeDays === d ? ' on' : ''), 'data-d': d, text: t, onclick: () => { rangeDays = d; main.querySelectorAll('.kb-range .kb-chip').forEach((b) => b.classList.toggle('on', Number(b.dataset.d) === d)); refresh(); } }));
-    const nav = el('nav', { class: 'kb-nav', 'aria-label': 'Sections' }, SECTIONS.map(([id, label, c]) => el('button', { type: 'button', class: 'kb-chip ' + c, 'data-s': id, onclick: () => { const t = document.getElementById('kb-sec-' + id); if (t) { if (t.tagName === 'DETAILS') t.open = true; t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } }, el('i', { class: 'kb-dot' }), label)));
-    R.sec = {};
-    const opened = store.get('sb.kb.open', {});
-    const card = (id, title, sub, docsNote, acc = true) => { const body = el('div', { class: 'kb-body' }); const note = el('p', { class: 'kb-docs-note', text: docsNote }); R.sec[id] = body;
-      if (!acc) return el('section', { class: 'kb-card', id: 'kb-sec-' + id }, el('h2', { text: title }), el('div', { class: 'kb-sub', text: sub }), note, body);
-      const d = el('details', { class: 'kb-card', id: 'kb-sec-' + id }, el('summary', {}, title), el('div', { class: 'kb-sub', text: sub }), note, body); d.open = true; d.addEventListener('toggle', () => { const o = store.get('sb.kb.open', {}); o[id] = d.open; store.set('sb.kb.open', o); }); return d; };
-    const d = (id) => SECTIONS.find((s) => s[0] === id)[1];
-    main.replaceChildren(
-      el('div', { class: 'kb-h' }, el('i', { class: 'kb-dot' }), 'How the brain works, right now'), R.tiles,
-      el('div', { class: 'kb-range' }, 'History range', rangeBtns), nav,
-      card('circuit', d('circuit'), 'The structure: where data enters, is checked, is filed and is quoted back. Click any component.', 'Rounded ends are where data enters or leaves. The diamond is a decision. A moving dash is a real event travelling its path, and a lit outline means that stage just changed.', false),
-      card('flowview', 'Data Flow, Live', 'The traffic on that circuit: five stages in a row.', 'A lit ring means the stage count really changed or an event touched it just now. When nothing happens this strip is quiet.', false),
-      card('flow', d('flow'), 'Every note takes the journey a letter takes through a good post office: received, checked, filed, shelved, then quoted back to you.', 'Step through the journey one stage at a time. The matching stage lights up on the board.'),
-      card('feed', d('feed'), 'The 20 latest events, newest first, live.', 'Each row is one real write: who did it (the stream), when, and what changed.'),
-      card('loop', d('loop'), 'Between answers the brain does housekeeping rounds.', 'The highlighted phase is the one the loop is in right now.'),
-      card('lifecycle', d('lifecycle'), 'Follow one fact on its whole journey. Every stage has a real count.', 'Each card says what comes in, what the stage does and what leaves, with the live count at the bottom.'),
-      card('facts', d('facts'), 'The whole library, counted once.', 'Totals, relation kinds, documents by state and where relations come from.'),
-      card('growth', d('growth'), 'How the brain grew over the chosen history range.', 'Cumulative events over time. With one day of data it shows what that day is made of.'),
-      card('findings', d('findings'), 'What the brain is still chewing on, or waiting to be told. Answer questions here.', 'Answering a question marks the record fresh and writes to the changelog. Use synthetic text only.'),
-      card('changes', d('changes'), 'Stored facts are never deleted. They retire like old editions to the back room.', 'The latest writes and what each action was.'),
-      card('system', d('system'), 'Under the floorboards: engine room gauges read from the machines, nothing estimated.', 'Backend health, the processes that run it, and an editable map of how the parts connect.'),
-      card('activity', d('activity'), 'Where the writes are coming from.', 'Counts of events by stream and by action over the log window.'),
-      card('window', d('window'), 'One guarded window to the public web. Facts may come in, personal context never goes out.', 'Only procedures and vulnerabilities may be checked, and never passwords, secrets, emails, names or client data.'),
-      card('log', d('log'), 'The ship\u2019s log, newest first, written only when something actually happened.', 'Keeps loading as you scroll.'),
-      card('build', d('build'), 'The workshop board: what is built, what is on the bench, what is still on the drawing board.', 'Phases with their status.'),
-      card('standing', d('standing'), 'How fresh and how complete the brain is overall.', 'Freshness of client records and how many documents a person has verified.'));
-    main.querySelectorAll('.kb-card').forEach((c, i) => c.style.setProperty('--i', String(i)));
-    // current-section highlight
-    const secEls = SECTIONS.map(([id]) => document.getElementById('kb-sec-' + id));
-    const onScroll = () => { let cur = SECTIONS[0][0]; for (const [i, e] of secEls.entries()) if (e && e.getBoundingClientRect().top < 170) cur = SECTIONS[i][0]; nav.querySelectorAll('.kb-chip').forEach((b) => b.classList.toggle('cur', b.dataset.s === cur)); };
-    window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
-    buildBoard(); buildFlowStrip();
-    walk(0); buildLoop();
+  let tileRefs = null;
+  function tabCard(id, cls, title, sub, tabs, extra) {
+    const panes = {}; const btns = [];
+    const head = el('div', { class: 'kb-tabs', role: 'tablist', 'aria-label': title }, ...tabs.map(([k, label], i) => { const b = el('button', { type: 'button', role: 'tab', class: 'kb-tab' + (i === 0 ? ' on' : ''), 'data-k': k, 'aria-selected': String(i === 0), text: label }); btns.push(b); return b; }));
+    const body = el('div', { class: 'kb-panes' });
+    for (const [k] of tabs) { const p = el('div', { class: 'kb-pane' + (k === tabs[0][0] ? ' on' : ''), role: 'tabpanel', 'data-k': k }); panes[k] = p; R.sec[k] = p; body.append(p); }
+    const pick = (k) => { btns.forEach((b) => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }); Object.entries(panes).forEach(([kk, p]) => p.classList.toggle('on', kk === k)); store.set('sb.kb.tab.' + id, k); };
+    btns.forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
+    head.addEventListener('keydown', (e) => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const i = btns.findIndex((b) => b.classList.contains('on')); const n = btns[(i + (e.key === 'ArrowRight' ? 1 : btns.length - 1)) % btns.length]; n.focus(); pick(n.dataset.k); });
+    const saved = store.get('sb.kb.tab.' + id, null); if (saved && panes[saved]) pick(saved);
+    return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null, head), sub ? el('div', { class: 'kb-sub', text: sub }) : null, body);
   }
+  function card(id, cls, title, sub, extra) { const body = el('div', { class: 'kb-body' }); R.sec[id] = body; return el('section', { class: 'kb-card ' + cls, id: 'kb-sec-' + id }, el('div', { class: 'kb-ch' }, el('h2', { text: title }), extra || null), sub ? el('div', { class: 'kb-sub', text: sub }) : null, body); }
+  function skeleton() {
+    R.sec = {}; R.tiles = el('div', { class: 'kb-tiles' });
+    const rangeBtns = el('div', { class: 'kb-range' }, ...[['3w', 21], ['3m', 90], ['All', 3650]].map(([t, d]) => el('button', { type: 'button', class: 'kb-chip' + (rangeDays === d ? ' on' : ''), 'data-d': d, text: t, 'aria-label': 'Growth range ' + t, onclick: () => { rangeDays = d; main.querySelectorAll('.kb-range .kb-chip').forEach((b) => b.classList.toggle('on', Number(b.dataset.d) === d)); refresh(); } })));
+    R.src = el('div', { class: 'kb-src', 'aria-live': 'polite' });
+    main.replaceChildren(
+      el('div', { class: 'kb-hero' }, el('div', { class: 'kb-h' }, el('i', { class: 'kb-dot' }), 'How the brain works, right now'), R.src), R.tiles,
+      card('circuit', 'k-circuit', 'The system, live', 'Where data enters, is checked, filed and quoted back. Click a stage.'),
+      card('verify', 'k-verify', 'Verification', 'A person confirms each document. Verified documents count here.'),
+      tabCard('act', 'k-act', 'Activity', null, [['feed', 'Live feed'], ['changes', 'Changes'], ['log', 'Log'], ['activity', 'Streams']]),
+      card('growth', 'k-growth', 'Growth', 'Cumulative events over the range.', rangeBtns),
+      card('findings', 'k-find', 'Open questions', 'Answer to refresh a record. Synthetic text only.'),
+      tabCard('life', 'k-life', 'Lifecycle', null, [['lifecycle', 'Journey of a fact'], ['flow', 'Walkthrough'], ['loop', 'Think loop']]),
+      card('facts', 'k-facts', 'Library mix', 'Counted once, from the one counter.'),
+      tabCard('sys', 'k-sys', 'Machine room', null, [['system', 'Health'], ['procmap', 'Process map'], ['build', 'Build'], ['window', 'Outward window'], ['standing', 'Standing']]));
+    R.sec.changes.classList.add('kb-scroll-y'); R.sec.log.classList.add('kb-scroll-y');
+    main.querySelectorAll('.kb-card').forEach((c, i) => c.style.setProperty('--i', String(i)));
+    spotlight(); buildBoard(); walk(0); buildLoop();
+  }
+  function spotlight() { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; main.addEventListener('pointermove', (e) => { const c = e.target.closest && e.target.closest('.kb-card, .kb-tile'); if (!c) return; const r = c.getBoundingClientRect(); c.style.setProperty('--mx', (e.clientX - r.left) + 'px'); c.style.setProperty('--my', (e.clientY - r.top) + 'px'); }, { passive: true }); }
+  const toastEl = el('div', { class: 'kb-toast', role: 'status', 'aria-live': 'polite' }); document.body.append(toastEl); let toastT = null;
+  function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('on'), 4200); }
+  const countUp = (node, to) => { const from = Number(node.dataset.v || 0); node.dataset.v = String(to); if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { node.textContent = nf.format(to); return; } const t0 = performance.now(), dur = 900; const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); node.textContent = nf.format(Math.round(from + (to - from) * e)); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); };
 
   /* ---------- circuit board ---------- */
   const COMP = { capture: ['pill', 20, 70, 170, 90], gate: ['diamond', 290, 115], consolidation: ['rect', 380, 70, 170, 90], graph: ['rect', 600, 70, 170, 90], ask: ['pill', 820, 70, 150, 90], outward: ['rect', 20, 255, 170, 90], rejected: ['rect', 225, 255, 130, 90], loop: ['rect', 380, 255, 170, 90], index: ['rect', 600, 255, 170, 90], worker: ['rect', 820, 255, 150, 90] };
@@ -104,6 +104,7 @@
     svg.append(sv('rect', { class: 'lane', x: 10, y: 8, width: 980, height: 34, rx: 6 }), sv('rect', { class: 'lane', x: 10, y: 205, width: 980, height: 34, rx: 6 }));
     for (const [x, y, t] of [[20, 30, 'INGEST'], [215, 30, 'VALIDATION'], [380, 30, 'STORAGE'], [820, 30, 'RETRIEVAL'], [20, 227, 'OUTWARD'], [380, 227, 'MIND']]) svg.append(sv('text', { class: 'lane-t', x, y, text: t }));
     for (const [a, b, d, label] of EDGES) { const p = sv('path', { class: 'ed', d }); edgeEls.push([a, b, p]); svg.append(p); if (label) { const m = d.match(/M(\d+),(\d+) L(\d+),(\d+)/); const x = (Number(m[1]) + Number(m[3])) / 2, y = (Number(m[2]) + Number(m[4])) / 2; svg.append(sv('text', { class: 'ed-l', x: m[1] === m[3] ? x + 8 : x, y: m[1] === m[3] ? y : y - 8, 'text-anchor': m[1] === m[3] ? 'start' : 'middle', text: label })); } }
+    EDGES.forEach(([, , d], i) => { svg.append(sv('circle', { class: 'pt', r: 2.6 }, sv('animateMotion', { dur: (2.6 + (i % 4) * 0.55) + 's', repeatCount: 'indefinite', path: d, begin: (i * 0.37) + 's' }))); });
     for (const [id, c] of Object.entries(COMP)) {
       const g = sv('g', { class: 'cmp', tabindex: '0', role: 'button', 'aria-label': STAGES[id].t, 'data-id': id });
       let cx, cy; if (c[0] === 'diamond') { cx = c[1]; cy = c[2]; g.append(sv('path', { d: 'M' + cx + ',' + (cy - 55) + ' L' + (cx + 55) + ',' + cy + ' L' + cx + ',' + (cy + 55) + ' L' + (cx - 55) + ',' + cy + ' Z' })); }
@@ -112,10 +113,10 @@
       g.addEventListener('click', () => openDrawer(id)); g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDrawer(id); } });
       svg.append(g);
     }
-    R.sec.circuit.replaceChildren(el('div', { class: 'kb-scroll' }, svg), el('div', { class: 'kb-legend', text: 'Rounded ends: where data enters or leaves. Diamond: a decision. A moving dash is one real event on its path. Counters change only when their source changes. Click a component for its stage detail. When nothing happens this board is quiet.' }));
+    R.sec.circuit.replaceChildren(el('div', { class: 'kb-scroll' }, svg), el('div', { class: 'kb-legend', text: 'Faint dots are ambient flow. A bright moving dash is a real event on its path. A lit outline means that stage just changed.' }));
   }
   function counts() { const m = D.m, d = m.documentation, s = m.msp, o = D.out; const pr = D.pr.processes || []; return {
-    capture: (s.openQuestions + m.activity.dumpsIngested) + ' waiting', gate: d.draftDocs + ' drafts', consolidation: d.revisions + ' revisions', graph: D.graph.nodeCount + ' things', ask: 'side panel', outward: o ? (o.recentChecksCount ? o.recentChecksCount + ' checks' : 'idle, advisory') : 'unknown',
+    capture: (s.openQuestions + m.activity.dumpsIngested) + ' waiting', gate: d.draftDocs + ' drafts', consolidation: d.revisions + ' revisions', graph: (D.v2 ? D.v2.things : D.graph.nodeCount) + ' things', ask: 'side panel', outward: o ? (o.recentChecksCount ? o.recentChecksCount + ' checks' : 'idle, advisory') : 'unknown',
     rejected: (s.stale + s.missingInfo) + ' to fix', loop: beat != null ? 'beat ' + beat : 'awake', index: d.documents + ' docs', worker: (pr.find((p) => p.id === 'watchdog') || {}).recentRestarts + ' restarts' }; }
   const lastCounts = {};
   function paintBoard() { const c = counts(); const changed = []; for (const [id, t] of Object.entries(c)) { setText(cmpVals[id], t); if (lastCounts[id] != null && lastCounts[id] !== t) changed.push(id); lastCounts[id] = t; } if (changed.length) hot(changed); paintStrip(c); }
@@ -126,7 +127,7 @@
   /* ---------- flow strip ---------- */
   const stripEls = {}; const STRIP = ['capture', 'gate', 'consolidation', 'graph', 'ask'];
   function buildFlowStrip() { const row = el('div', { class: 'kb-strip' }); STRIP.forEach((id, i) => { const b = el('b', { text: STAGES[id].t }); const s = el('span', { text: '…' }); const btn = el('button', { type: 'button', class: 'kb-stage', onclick: () => openDrawer(id) }, el('div', { class: 'c' }, el('i')), b, s); stripEls[id] = { btn, s }; row.append(btn); if (i < STRIP.length - 1) row.append(el('div', { class: 'kb-arrow' })); }); R.sec.flowview.replaceChildren(row, el('div', { class: 'kb-legend', text: 'The circuit above is the structure; this strip is the traffic on it. A lit ring means that stage count really changed or an event just touched it. Click a stage for its detail.' })); }
-  function paintStrip(c) { for (const id of STRIP) setText(stripEls[id].s, c[id]); }
+  function paintStrip(c) { for (const id of STRIP) if (stripEls[id]) setText(stripEls[id].s, c[id]); }
 
   /* ---------- drawer ---------- */
   const drawer = document.getElementById('kb-drawer'); let drawerId = null;
@@ -160,22 +161,26 @@
     paintLoop();
     const life = [['Arrive', 'A note, dump or proposal lands in the inbox.', 'Timestamped and queued, untouched.', 'A waiting item.', (s.openQuestions + m.activity.dumpsIngested) + ' waiting'], ['Validate', 'The queued item with its source.', 'The gate checks specificity, source and private data.', 'Accepted, or sent back with a reason.', d.draftDocs + ' drafts awaiting review'], ['Merge or supersede', 'Accepted items.', 'Resolves the client, files the record, keeps a revision.', 'Records placed inside their client.', d.revisions + ' revisions kept'], ['Graph placement', 'Filed records and their relations.', 'One node per thing with every record inside it.', 'Nodes the portal draws and Ask cites.', D.graph.nodeCount + ' things on the graph'], ['Indexing', 'Document text.', 'Makes documents findable for Ask.', 'Searchable records.', d.documents + ' documents indexed'], ['Retrieval', 'A question from a person.', 'Finds matches in documents, records and notes.', 'An answer that cites what it used.', 'Ask answers on demand'], ['Enhancement', 'Records that are stale or incomplete.', 'The loop turns gaps into questions.', 'Sharper records.', s.openQuestions + ' open questions'], ['Restructure', 'A newer version of the same record.', 'The old version is superseded, never deleted.', 'One current record with history kept.', d.revisions - d.documents + ' superseded and kept']];
     R.sec.lifecycle.replaceChildren(el('div', { class: 'kb-cards8' }, life.map(([t, i, dd, o, n]) => el('div', {}, el('h3', { text: t }), el('p', {}, el('em', { text: 'IN' }), i), el('p', {}, el('em', { text: 'DOES' }), dd), el('p', {}, el('em', { text: 'OUT' }), o), el('strong', { text: n })))));
-    const kinds = {}; for (const e of D.graph.edges || []) kinds[e.relation] = (kinds[e.relation] || 0) + 1; const stale = d.staleDocs, ver = d.verifiedDocs, dra = d.draftDocs - stale; const tot = Math.max(1, ver + dra + stale);
-    const C = 2 * Math.PI * 30; const arcs = []; let off = 0; for (const [v, col] of [[ver, '#3ddc97'], [dra, '#9a86ff'], [stale, '#9aa0b4']]) { const len = (v / tot) * C; arcs.push(sv('circle', { cx: 40, cy: 40, r: 30, fill: 'none', stroke: col, 'stroke-width': 10, 'stroke-dasharray': len + ' ' + (C - len), 'stroke-dashoffset': -off, transform: 'rotate(-90 40 40)' })); off += len; }
-    const contains = kinds.CONTAINS_DOC || 0; const relTot = Math.max(1, D.graph.edgeCount);
-    R.sec.facts.replaceChildren(line(el('span', { text: 'Documents ' }), el('strong', { text: nf.format(d.documents) }), el('span', { class: 'dx-muted', text: ' · vault pointers ' + d.passwords + ' · configurations ' + d.configurations + ' · clients ' + d.organizations })), el('div', { class: 'kb-phases' }, Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, v]) => el('span', { class: 'kb-chip', text: k.replace(/_/g, ' ') + ' ' + v }))),
-      el('div', { class: 'kb-two' }, el('div', {}, el('h3', { text: 'Documents by state' }), el('div', { class: 'kb-line' }, sv('svg', { class: 'kb-donut', width: 90, height: 90, viewBox: '0 0 80 80' }, ...arcs, sv('text', { x: 40, y: 45, text: nf.format(d.documents) })), el('div', {}, el('div', { text: 'Verified ' + ver }), el('div', { text: 'Draft ' + dra }), el('div', { text: 'Stale ' + stale })))), el('div', {}, el('h3', { text: 'Relations by origin' }), bar((contains / relTot) * 100), el('div', { class: 'dx-muted', text: 'Containment ' + contains + ' · other typed ' + (relTot - contains) + ' · untyped 0' }))));
+    const dt = D.docTotals; const ver = dt.verified || 0, rev = dt.reviewed || 0, sta = dt.stale || 0, dra = dt.draft || 0; const tot = Math.max(1, ver + rev + sta + dra);
+    const C = 2 * Math.PI * 34; const arcs = []; let off = 0; for (const [v, col] of [[ver, '#3ddc97'], [rev, '#45d6e6'], [dra, '#9a86ff'], [sta, '#ffb84d']]) { const len = (v / tot) * C; const c = sv('circle', { class: 'arc', cx: 46, cy: 46, r: 34, fill: 'none', stroke: col, 'stroke-width': 11, 'stroke-dasharray': len + ' ' + (C - len), 'stroke-dashoffset': -off, transform: 'rotate(-90 46 46)' }); arcs.push(c); off += len; }
+    const bt = D.v2 ? D.v2.byType : {}; const rows = Object.entries(bt).sort((a, b) => b[1] - a[1]).slice(0, 8); const mxT = Math.max(1, ...rows.map((r) => r[1]));
+    R.sec.facts.replaceChildren(el('div', { class: 'kb-donutrow' }, sv('svg', { class: 'kb-donut', width: 104, height: 104, viewBox: '0 0 92 92', role: 'img', 'aria-label': 'Documents by state' }, sv('circle', { cx: 46, cy: 46, r: 34, fill: 'none', stroke: 'rgba(255,255,255,.06)', 'stroke-width': 11 }), ...arcs, sv('text', { x: 46, y: 52, text: nf.format(dt.all != null ? dt.all : d.documents) })), el('div', { class: 'kb-keys' }, ...[['Verified', ver, '#3ddc97'], ['Reviewed', rev, '#45d6e6'], ['Draft', dra, '#9a86ff'], ['Stale', sta, '#ffb84d']].map(([t, v, c]) => el('div', {}, el('i', { class: 'sw', 'data-c': c }), t + ' ', el('strong', { text: v })))), el('div', { class: 'dx-muted kb-tiny', text: 'vault pointers ' + d.passwords + ' · configs ' + d.configurations + ' · clients ' + d.organizations })),
+      rows.length ? el('div', { class: 'kb-types' }, ...rows.map(([k, v]) => el('div', { class: 'kb-act' }, el('span', { text: k }), bar((v / mxT) * 100), el('strong', { text: nf.format(v) })))) : el('p', { class: 'dx-muted', text: 'Type breakdown needs /api/v2/counts.' }));
+    // verification (D10)
+    const vp = ver / tot * 100; const dr = D.drafts.slice(0, 5);
+    R.sec.verify.replaceChildren(el('div', { class: 'kb-verhead' }, el('div', { class: 'kb-bigpct' }, el('b', { text: Math.round(vp) + '%' }), el('span', { text: ver + ' of ' + (dt.all || d.documents) + ' verified' })), bar(vp)),
+      el('div', { class: 'kb-vlist' }, dr.length ? dr.map((x) => el('div', { class: 'kb-vrow' }, el('div', {}, el('strong', { text: x.title }), el('div', { class: 'dx-muted kb-tiny', text: x.orgName + ' · ' + x.domain + ' · ' + x.status })), el('button', { type: 'button', class: 'dx-btn kb-vbtn', text: 'Verify', 'aria-label': 'Verify ' + x.title, onclick: async (e) => { e.currentTarget.disabled = true; try { await api('/api/doc/documents/' + encodeURIComponent(x.docId), { method: 'PATCH', body: { status: 'verified', reason: 'Reviewed in Knowledge Base' } }); toast('Verified "' + x.title + '". Verified documents: ' + (ver + 1) + ' of ' + (dt.all || d.documents) + '.'); await refresh(); } catch (er) { e.currentTarget.disabled = false; toast('Could not verify: ' + er.message); } } }))) : [el('p', { class: 'dx-muted', text: 'Nothing waiting for review.' })]));
     // growth
     R.sec.growth.replaceChildren(chart(D.g.points || [], D.g.totalEvents), el('div', { class: 'dx-muted', text: nf.format(D.g.totalEvents || 0) + ' events in range (client updates, dumps, document revisions). Source: backend event log.' }));
     // findings
     const qs = D.q.questions || [];
-    R.sec.findings.replaceChildren(line(el('strong', { text: D.q.questionCount + ' open questions' }), el('span', { class: 'dx-muted', text: ' · ' + s.stale + ' stale · ' + s.missingInfo + ' missing information' })), ...qs.map((x) => { const inp = el('input', { type: 'text', placeholder: 'Your answer (synthetic data only)' }); return el('div', { class: 'kb-card' }, el('strong', { text: x.label }), ' ', pill(x.status === 'stale' ? 'stale' : 'missing', x.status), el('p', { text: x.question }), el('div', { class: 'kb-edit' }, inp, el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Answer', onclick: async () => { if (!inp.value.trim()) return; try { await api('/api/msp/answer', { method: 'POST', body: { questionId: x.questionId, clientId: x.clientId, field: x.field, answer: inp.value.trim() } }); await refresh(); } catch (e) { inp.value = ''; inp.placeholder = 'Could not save: ' + e.message; } } }))); }), qs.length ? null : el('p', { class: 'dx-muted', text: 'Nothing is waiting for an answer.' }));
+    R.sec.findings.replaceChildren(line(el('strong', { text: D.q.questionCount + ' open questions' }), el('span', { class: 'dx-muted', text: ' · ' + s.stale + ' stale · ' + s.missingInfo + ' missing information' })), ...qs.map((x) => { const inp = el('input', { type: 'text', placeholder: 'Your answer (synthetic data only)' }); return el('div', { class: 'kb-q' }, el('strong', { text: x.label }), ' ', pill(x.status === 'stale' ? 'stale' : 'missing', x.status), el('p', { text: x.question }), el('div', { class: 'kb-edit' }, inp, el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Answer', onclick: async () => { if (!inp.value.trim()) return; try { await api('/api/msp/answer', { method: 'POST', body: { questionId: x.questionId, clientId: x.clientId, field: x.field, answer: inp.value.trim() } }); await refresh(); } catch (e) { inp.value = ''; inp.placeholder = 'Could not save: ' + e.message; } } }))); }), qs.length ? null : el('p', { class: 'dx-muted', text: 'Nothing is waiting for an answer.' }));
     // changes
     const cl = D.cl.entries || []; const byA = {}; cl.forEach((c) => { byA[c.action] = (byA[c.action] || 0) + 1; });
     R.sec.changes.replaceChildren(line(el('span', { text: 'Latest changelog entries: ' + D.cl.total }), ...Object.entries(byA).map(([k, v]) => el('span', { class: 'kb-chip', text: k + ' ' + v }))), line(el('span', { text: 'Revisions kept ' + d.revisions + ' · retired versions stay readable.' })), el('div', { class: 'kb-feedl' }, cl.slice(0, 12).map((c) => el('div', {}, el('span', { class: 'ty', text: c.action }), el('time', { text: ago(c.at) }), el('span', { text: [c.dumpId, c.clientId, (c.linkedClients || []).join(', ')].filter(Boolean).join(' · ') })))));
     // system
     const sysBox = R.sec.system; const pr = D.pr.processes || [];
-    if (!sysBox.dataset.mounted) { sysBox.dataset.mounted = '1'; sysBox.replaceChildren(el('div', { id: 'kb-sysinfo' }), el('div', { id: 'kb-procmap' })); mountProc(); }
+    if (!sysBox.dataset.mounted) { sysBox.dataset.mounted = '1'; sysBox.replaceChildren(el('div', { id: 'kb-sysinfo' })); mountProc(); }
     document.getElementById('kb-sysinfo').replaceChildren(line(el('span', { text: 'Backend commit ' + (D.h.commit || 'unknown') + ' · up ' + Math.round(D.h.uptimeSeconds / 60) + ' min · writes ' + D.h.writeAuth + ' · ' + D.h.datasetRecordCount + ' records · state ' + D.h.stateStatus })), el('table', { class: 'dx-table' }, el('thead', {}, el('tr', {}, ...['Process', 'Status', 'Detail'].map((t) => el('th', { text: t })))), el('tbody', {}, pr.map((p) => el('tr', {}, el('td', { text: p.label }), el('td', {}, pill(/running|active/.test(p.status) ? 'fresh' : 'stale', p.status)), el('td', { class: 'dx-muted', text: p.sseClients != null ? p.sseClients + ' live clients' : p.recentRestarts != null ? p.recentRestarts + ' restarts' : '' }))))));
     // activity
     const bs = {}, ba = {}; E.forEach((e) => { bs[e.stream] = (bs[e.stream] || 0) + 1; ba[e.action.replace(/_v\d+$/, '')] = (ba[e.action.replace(/_v\d+$/, '')] || 0) + 1; }); const mx = Math.max(1, ...Object.values(bs));
@@ -203,7 +208,7 @@
   /* log with infinite scroll */
   function mountLog() {
     R.sec.log.dataset.mounted = '1'; let shown = 0; const box = el('div', { class: 'kb-feedl' }); const sentinel = el('div', { class: 'dx-muted', text: '' }); box.append(sentinel);
-    const more = () => { const E = D.feed.entries || []; const next = E.slice(shown, shown + 40); next.forEach((e) => box.insertBefore(el('div', {}, el('time', { text: new Date(e.at).toLocaleString() }), el('span', { class: 'ty ty-' + tyc(e.stream), text: e.stream }), el('span', { text: e.summary || e.action })), sentinel)); shown += next.length; sentinel.textContent = shown >= E.length ? 'End of log · ' + nf.format(D.feed.total) + ' entries' : 'Scroll for more · ' + shown + ' of ' + nf.format(D.feed.total); };
+    const more = () => { const E = D.feed.entries || []; const next = E.slice(shown, shown + 40); next.forEach((e) => box.insertBefore(el('div', {}, el('time', { text: new Date(e.at).toLocaleTimeString() }), el('span', { class: 'ty ty-' + tyc(e.stream), text: e.stream }), el('span', { text: e.summary || e.action })), sentinel)); shown += next.length; sentinel.textContent = shown >= E.length ? 'End of log · ' + nf.format(D.feed.total) + ' entries' : 'Scroll for more · ' + shown + ' of ' + nf.format(D.feed.total); };
     new IntersectionObserver((en) => { if (en.some((x) => x.isIntersecting)) more(); }, { root: box, rootMargin: '100px' }).observe(sentinel); R.sec.log.append(box); more();
   }
 
@@ -230,14 +235,20 @@
   }
 
 
-  function mountProc() { const host = document.getElementById('kb-procmap'); const remount = async () => { try { host.replaceChildren(await renderProcess(remount)); } catch { /* offline handled elsewhere */ } }; remount(); }
+  function mountProc() { const host = R.sec.procmap; const remount = async () => { try { host.replaceChildren(await renderProcess(remount)); } catch { /* offline handled elsewhere */ } }; remount(); }
 
   /* ---------- live ---------- */
   let timer = null;
   async function refresh() { try { await load(); } catch (e) { streamState = 'down'; chip(); if (!D) main.replaceChildren(el('div', { class: 'dx-note err', text: e.offline ? 'The backend is not answering. Start it with npm run dev:all. Nothing is shown from a stored copy.' : 'Error: ' + e.message })); return; }
     if (!R.tiles || !R.tiles.isConnected) skeleton();
-    R.tiles.replaceChildren(...tiles().map(([label, val, note, s, c]) => el('div', { class: 'kb-tile kb-' + c }, el('small', { text: label }), el('b', { text: typeof val === 'number' ? nf.format(val) : val }), el('div', { class: 'note', text: note }), spark(s))));
+    paintTiles();
     paintBoard(); paintSections(); if (drawerId) openDrawer(drawerId); lastEvt = Date.now(); chip(); }
+  function paintTiles() {
+    const T = tiles();
+    if (!tileRefs || tileRefs.length !== T.length) { tileRefs = T.map(([label, , , , c]) => { const b = el('b', { 'aria-live': 'off' }); const u = el('span', { class: 'u' }); const note = el('div', { class: 'note' }); const sp = el('div', { class: 'sp-host' }); const n = el('div', { class: 'kb-tile kb-' + c }, el('small', { text: label }), el('div', { class: 'big' }, b, u), note, sp); R.tiles.append(n); n.style.setProperty('--i', String(R.tiles.children.length)); return { b, u, note, sp }; }); }
+    T.forEach(([, val, note, s, , unit], i) => { const r = tileRefs[i]; if (typeof val === 'number') countUp(r.b, val); else r.b.textContent = val; r.u.textContent = unit || ''; setText(r.note, note); r.sp.replaceChildren(spark(s)); });
+    const v = D.v2; R.src.textContent = v ? 'Single counter: /api/v2/counts · as of ' + new Date(v.as_of).toLocaleString() + ' · seq ' + v.last_seq : 'Counter /api/v2/counts not reachable: showing the loaded graph';
+  }
   function stream() {
     let es; try { es = new EventSource(BASE + '/api/stream'); } catch { streamState = 'down'; return; }
     es.onopen = () => { streamState = 'open'; chip(); };
