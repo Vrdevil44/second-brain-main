@@ -5648,3 +5648,48 @@ test('53) ask compliance devices share denominator, partial-name queue position,
   assert.doesNotMatch(ask('who is Rossi Fabrication?').answer,
     /flagged call queue/);
 });
+
+test('54) ask fresh-scoped call queue honesty, missing-info compliance share note, two-word partial queue answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-natural-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Fresh-scoped call asks: 0 fresh clients, so nobody fresh
+  // holds a queue position. Before, the stale queue head/tail
+  // (CL-001 / CL-010) answered as the fresh pick.
+  for (const q of ['who should I call first among fresh clients?',
+    'which fresh client is first in the call queue?',
+    'fresh client ko pehle call karun?']) {
+    const a = ask(q).answer;
+    assert.match(a,
+      /Call first among fresh clients: nobody, there are 0 fresh clients \(10 flagged in the call queue, all stale or incomplete\), so no fresh client holds a queue position\./);
+    assert.doesNotMatch(a, /Call first: CL-001/);
+  }
+  assert.match(ask('which fresh client should I call last?').answer,
+    /Call last among fresh clients: nobody, there are 0 fresh clients/);
+
+  // Missing-info compliance share: QA-derived pool 7, only
+  // CL-009 under a framework (BC PIPA + Cyber, 1/7 = 14.3%
+  // each), 6 of 7 with none, so slices sum to 28.6% and the
+  // headline must say why, like the users/devices forms do.
+  assert.match(ask('what share of missing-info clients sit under each compliance framework?').answer,
+    /Share of missing info clients by compliance framework: BC PIPA privacy 14\.3% \(1 of 7\); Cyber insurance security requirements 14\.3% \(1 of 7\); Provincial health privacy law 0\.0% \(0 of 7\); PCI DSS card payments 0\.0% \(0 of 7\); PIPEDA privacy 0\.0% \(0 of 7\) \(6 of 7 missing info clients have no compliance framework recorded, and 1 client sits under 2 compliance frameworks between them, so shares are of all 7 missing info clients and need not sum to 100%\)\./);
+  assert.match(ask('har compliance framework ke paas missing-info clients ka kitna share hai?').answer,
+    /6 of 7 missing info clients have no compliance framework recorded/);
+
+  // Two-word partial queue position already answered direct;
+  // lock it, plus the single-word Clinic ambiguity (CL-006
+  // 6th + CL-007 7th).
+  assert.match(ask('Medical Clinic queue mein kis number par hai?').answer,
+    /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue \(6 ahead, 3 behind/);
+  assert.match(ask('Clinic queue mein kis number par hai?').answer,
+    /"clinic" matches 2 clients, so there is no single queue position: CL-006 · Westbrook Wellness Clinic is 6th of 10; CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue\./);
+
+  // Guards: unscoped and stale-scoped call forms unchanged.
+  assert.match(ask('who should I call first?').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('who should I call last?').answer,
+    /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
+});

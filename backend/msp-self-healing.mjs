@@ -2130,6 +2130,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         clientInStateGroup(state, recordById.get(id)));
       return { name, total: ids.length, count: inState.length,
         share: ids.length ? inState.length / ids.length : 0,
+        ids: inState,
         clients: inState.map((id) => labelById.get(id) || id).sort() };
     });
     const byShare = wantsPercentage;
@@ -2155,9 +2156,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const poolShareOf = (r) => poolTotal > 0
         ? `${(Math.round((r.count / poolTotal) * 1000) / 10).toFixed(1)}%`
         : "undefined";
+      // Multi-assignment kinds (compliance) leave pool clients
+      // with no group, or under two groups, so the slices need
+      // not sum to 100%; say so, like the footprint and
+      // open-questions share headlines already do. Before, the
+      // missing-info compliance share summed to 28.6% with no
+      // explanation (6 of 7 clients have no framework, 1 sits
+      // under 2).
+      const poolAssignedIds = new Set(rows.flatMap((r) => r.ids));
+      const poolAssignments = rows.reduce((sum, r) => sum + r.count, 0);
+      const poolUnassigned = poolTotal - poolAssignedIds.size;
+      const poolShareNote = poolTotal > 0 &&
+          (poolUnassigned > 0 ||
+            poolAssignments !== poolAssignedIds.size)
+        ? ` (${poolUnassigned} of ${poolTotal} ${stateLabel} clients have no ${stateGroupAsk.noun} recorded${poolAssignments !== poolAssignedIds.size ? `, and ${poolAssignedIds.size} client${poolAssignedIds.size === 1 ? "" : "s"} sit${poolAssignedIds.size === 1 ? "s" : ""} under ${poolAssignments} ${stateGroupAsk.plural} between them` : ""}, so shares are of all ${poolTotal} ${stateLabel} clients and need not sum to 100%)`
+        : "";
       const poolShareHeadline = wantsPoolShare
         ? poolTotal > 0
-          ? `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${poolShareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}.`
+          ? `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${poolShareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}${poolShareNote}.`
           : `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: no ${stateLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${stateGroupAsk.noun}.`
         : null;
       // Ordinal form: that rank in the group counts, ties at the
@@ -4106,7 +4122,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         : ["", "first", "second", "third",
           "fourth", "fifth"][callQueuePosition] || "first";
       const pick = flagged[callQueuePosition - 1];
-      if (!flagged.length) {
+      // Fresh-scoped call asks ("who should I call first among
+      // fresh clients?", Hinglish "fresh client ko pehle call
+      // karun?") must not silently name the stale queue head:
+      // fresh clients hold no flagged-queue position. Before,
+      // CL-001 (stale) answered as the fresh call-first pick.
+      const freshScopedCall = meaningful.includes("fresh") &&
+        !meaningful.includes("stale");
+      if (freshScopedCall) {
+        const freshRecords = oldestFirst.filter((r) => !r.flagged);
+        parts.push(freshRecords.length
+          ? `Call ${positionWord} among fresh clients: nobody in the flagged queue, fresh clients are not flagged (${freshRecords.length} fresh: ${freshRecords.map((r) => r.label).join("; ")}; ${flagged.length} flagged in the call queue), so no fresh client holds a queue position.`
+          : `Call ${positionWord} among fresh clients: nobody, there are 0 fresh clients (${flagged.length} flagged in the call queue, all stale or incomplete), so no fresh client holds a queue position.`);
+      } else if (!flagged.length) {
         parts.push("Call first: nobody, no record is flagged, so there is no stale-documentation queue.");
       } else if (!pick) {
         parts.push(`Call ${positionWord}: nobody, the flagged queue has only ${flagged.length} record${flagged.length === 1 ? "" : "s"}, so there is no ${positionWord} in queue.`);
