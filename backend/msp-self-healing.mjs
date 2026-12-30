@@ -1612,7 +1612,12 @@ const AGGREGATE_VOCAB = new Set([
   "relationships", "relationship", "we", "support", "supported", "supports",
   "with", "share", "shared", "sharing", "same", "age", "aged", "days",
   "day", "grouped", "group", "groups", "together",
-  "percentage", "percent", "proportion", "manage", "remaining", "tech-led"
+  "percentage", "percent", "proportion", "manage", "remaining", "tech-led",
+  // Connectors between two state qualifiers ("stale but not missing
+  // info", "fresh or stale", "neither fresh nor stale"): without
+  // these the double-state ask fell out of the aggregate vocabulary
+  // into token noise and the second qualifier never applied.
+  "and", "or", "but", "both", "either", "neither", "nor"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1663,7 +1668,8 @@ const HINGLISH_TOKENS = new Map([
   ["hai", null], ["hain", null], ["tha", null], ["thi", null],
   ["the", null], ["sa", null], ["se", null], ["par", null],
   ["ke", null], ["ka", null], ["ki", null], ["ko", null],
-  ["mein", null], ["aur", null], ["ya", null], ["bhi", null],
+  ["mein", null], ["aur", null], ["ya", "or"], ["bhi", null],
+  ["jo", null], ["lekin", "but"], ["magar", "but"],
   ["toh", null], ["karo", null], ["kar", null], ["dena", null],
   ["de", null], ["wala", null], ["wale", null], ["wali", null],
   ["paas", null], ["aaj", null], ["abhi", null]
@@ -1706,7 +1712,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // the re-verification queue itself (stale or never verified, oldest
   // first); token search answered no-match. Exclusive, and it replaces
   // the generic attention list "needs" would otherwise also print.
-  const wantsVerification = meaningful.some((t) => ["verification", "verify"].includes(t));
+  // Two state qualifiers combine ("stale but not missing info",
+  // "fresh or stale"): qualifierState joins them with & (AND/but)
+  // or | (OR). A same-dimension positive pair joined by AND
+  // ("fresh and stale", "complete and incomplete") keeps the
+  // per-state lists below instead of an empty intersection.
+  const aggregateStates = qualifierState(meaningful);
+  const aggregateStateParts = aggregateStates
+    ? aggregateStates.split(/[&|]/) : [];
+  const combinedStates = aggregateStateParts.length > 1
+    && !(aggregateStates.includes("&")
+      && aggregateStateParts.every((s) => ["fresh", "stale"].includes(s)
+        || ["missing-info", "complete"].includes(s))
+      && new Set(aggregateStateParts.map((s) =>
+        ["fresh", "stale"].includes(s) ? "freshness" : "completeness")).size === 1);
+  const wantsVerification = !combinedStates
+    && meaningful.some((t) => ["verification", "verify"].includes(t));
   const wantsAttention = !wantsVerification && meaningful.some((t) =>
     ["attention", "overdue", "urgent", "priority", "pending", "unanswered",
      "waiting", "flagged", "action", "actions", "next"].includes(t));
@@ -1741,7 +1762,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsPercentage =
     meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
   const wantsStatusList =
-    !wantsPercentage &&
+    !wantsPercentage && !combinedStates &&
     meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "missing", "questions", "question", "oldest", "newest", "attention",
@@ -1757,7 +1778,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which clients are missing information?" wants the missing-info queue
   // itself; token search matched stale-noise records instead.
   const wantsMissingList =
-    !wantsPercentage &&
+    !wantsPercentage && !combinedStates &&
     meaningful.includes("missing") &&
     !meaningful.some((t) => ["questions", "question"].includes(t));
   const wantsNewest = !wantsChanges &&
@@ -1853,8 +1874,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which records are complete / incomplete?" wants records split by
   // missing-info reasons; "which clients are unverified?" wants the
   // never-verified queue. Token search matched fact words or nothing.
-  const wantsCompleteList = !wantsPercentage && meaningful.some((t) => ["complete", "incomplete"].includes(t));
-  const wantsUnverifiedList = !wantsPercentage && meaningful.includes("unverified");
+  const wantsCompleteList = !wantsPercentage && !combinedStates && meaningful.some((t) => ["complete", "incomplete"].includes(t));
+  const wantsUnverifiedList = !wantsPercentage && !combinedStates && meaningful.includes("unverified");
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
   // a stray systems node never named them. Coverage asks ("no tech
@@ -2162,7 +2183,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats || wantsPercentage;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats || wantsPercentage || combinedStates;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -2177,22 +2198,28 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const pct = total ? Math.round((count / total) * 1000) / 10 : 0;
         return `${label}: ${Number.isInteger(pct) ? pct : pct.toFixed(1)}% (${count} of ${total} records)`;
       };
-      const asked = [];
-      if (meaningful.includes("stale")) asked.push(share("Stale", summary.stale));
-      if (meaningful.includes("fresh")) asked.push(share("Fresh", summary.fresh));
-      if (meaningful.includes("missing") || meaningful.includes("incomplete")) {
-        asked.push(share("Missing-info", summary.missingInfo));
+      // A named state qualifier owns the share, negated or combined:
+      // "what percentage are not stale?" is the complement share
+      // (0%), never the named state's 100%; "stale but not missing
+      // info" shares the intersection. No state named keeps the
+      // fresh/stale/missing-info trio.
+      if (aggregateStates) {
+        const label = stateGroupLabel(aggregateStates);
+        const count = evaluatedRecords.filter((r) =>
+          clientInStateGroup(aggregateStates, r)).length;
+        parts.push(`${share(`${label[0].toUpperCase()}${label.slice(1)}`, count)}.`);
+      } else {
+        parts.push(`${share("Fresh", summary.fresh)}; ${share("Stale", summary.stale)}; ${share("Missing-info", summary.missingInfo)}.`);
       }
-      if (meaningful.includes("complete") && !meaningful.includes("incomplete")) {
-        asked.push(share("Complete", total - summary.missingInfo));
-      }
-      if (meaningful.includes("unverified")) {
-        asked.push(share("Unverified",
-          evaluatedRecords.filter((r) => r.ageDays === null).length));
-      }
-      parts.push(asked.length
-        ? `${asked.join("; ")}.`
-        : `${share("Fresh", summary.fresh)}; ${share("Stale", summary.stale)}; ${share("Missing-info", summary.missingInfo)}.`);
+    }
+    if (combinedStates && !wantsPercentage) {
+      const inCombined = oldestFirst.filter((r) =>
+        clientInStateGroup(aggregateStates, r));
+      const label = stateGroupLabel(aggregateStates);
+      const heading = `${label[0].toUpperCase()}${label.slice(1)}`;
+      parts.push(inCombined.length
+        ? `${heading} records (${inCombined.length}, oldest first): ${inCombined.map((r) => r.label).join("; ")}.`
+        : `${heading} records: none.`);
     }
     if (wantsStatusList) {
       // A negated state is its exact complement ("not stale" also
@@ -2422,7 +2449,8 @@ function findUnknownExclusions(nodes, tokens, explicitIds, excluded) {
   // Reading "those" as an unknown client name killed the negation
   // and listed exactly the group asked to leave out.
   const guard = new Set(["clients", "client", "records", "record", "than",
-    "and", "other", "others", "one", "ones", "rest", "remaining",
+    "and", "or", "but", "both", "either", "neither", "nor",
+    "other", "others", "one", "ones", "rest", "remaining",
     "those", "these", "them", "that", "running", "subject",
     "walon", "wale", "wala", "wali", "needing",
     ...EXCLUSION_MARKERS]);
@@ -2493,7 +2521,7 @@ function stateWordNegated(tokens, words) {
   const at = tokens.findIndex((t) => words.includes(t));
   if (at < 0) return false;
   const before = tokens[at - 1];
-  if (["not", "no", "never", "without"].includes(before)) return true;
+  if (["not", "no", "never", "without", "neither", "nor"].includes(before)) return true;
   if (before === "longer" && ["not", "no"].includes(tokens[at - 2])) return true;
   if (tokens[at + 1] === "no") return true;
   if (["info", "information", "ones"].includes(tokens[at + 1])
@@ -2537,6 +2565,14 @@ function detectStateGroup(sideTokens) {
 }
 function clientInStateGroup(state, ev) {
   if (!ev) return false;
+  // Composite qualifier ("stale&not-missing-info", "fresh|stale")
+  // from qualifierState: every part must hold for &, any for |.
+  if (state.includes("&")) {
+    return state.split("&").every((part) => clientInStateGroup(part, ev));
+  }
+  if (state.includes("|")) {
+    return state.split("|").some((part) => clientInStateGroup(part, ev));
+  }
   if (state === "stale") return ev.status === "stale";
   if (state === "not-stale") return ev.status !== "stale";
   if (state === "fresh") return ev.status === "fresh";
@@ -2557,15 +2593,36 @@ function clientInStateGroup(state, ev) {
 // instead of listing the very group asked to leave out.
 function qualifierState(tokens) {
   const has = (...words) => words.some((w) => tokens.includes(w));
+  // Every state qualifier in the question, in the order named,
+  // each with its own negation ("stale but not missing info" =
+  // stale + not-missing-info). Before this only the first
+  // candidate in priority order applied, so the second qualifier
+  // was silently dropped in every path. Two qualifiers join with
+  // & (AND/but, the default) or | when "or" sits between them
+  // with no and/but in the span ("fresh or stale" unions).
+  const found = [];
   if (has("verification") && has("needing", "need", "needs")) {
-    return stateWordNegated(tokens, ["needing", "need", "needs", "verification"])
-      ? "not-needs-verification" : "needs-verification";
+    const at = Math.min(...["needing", "need", "needs", "verification"]
+      .map((w) => tokens.indexOf(w)).filter((i) => i >= 0));
+    found.push({ at, state: stateWordNegated(tokens,
+      ["needing", "need", "needs", "verification"])
+      ? "not-needs-verification" : "needs-verification" });
   }
   for (const [name, words] of STATE_CANDIDATES) {
     if (!has(...words)) continue;
-    return stateWordNegated(tokens, words) ? `not-${name}` : name;
+    const at = Math.min(...words.map((w) => tokens.indexOf(w))
+      .filter((i) => i >= 0));
+    found.push({ at, state: stateWordNegated(tokens, words)
+      ? `not-${name}` : name });
   }
-  return null;
+  if (!found.length) return null;
+  found.sort((a, b) => a.at - b.at);
+  const states = [...new Set(found.map((f) => f.state))];
+  if (states.length === 1) return states[0];
+  const span = tokens.slice(found[0].at, found[found.length - 1].at + 1);
+  const orMode = span.includes("or")
+    && !span.some((t) => ["and", "but"].includes(t));
+  return states.join(orMode ? "|" : "&");
 }
 // Hinglish puts base, qualifier, and excluded group all before the
 // marker ("Metro Vancouver ke clients stale walon ke alawa"): the
@@ -2588,6 +2645,11 @@ function qualifierTokensFor(tokens, cleanQ) {
   return exclusionOutsideTokens(tokens, cleanQ);
 }
 function stateGroupLabel(state) {
+  if (state && (state.includes("&") || state.includes("|"))) {
+    return state.split(state.includes("|") ? "|" : "&")
+      .map((part) => stateGroupLabel(part))
+      .join(state.includes("|") ? " or " : " and ");
+  }
   const labels = {
     "missing-info": "missing info",
     "not-missing-info": "not missing info",
@@ -3354,7 +3416,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const negated = !negIds.size && !clientExclusion && !scopedGroup
     && !stateGroup && !personComplement
     && (hasExclusionIntent(tokens)
-      || (!stateQualifier?.startsWith("not-")
+      || (!/(^|[&|])not-/.test(stateQualifier || "")
         && has("not", "no", "without", "outside")));
   if (negated) clientIds = allClientIds.filter((id) => !clientIds.includes(id));
   const targetCount = clientIds.length;

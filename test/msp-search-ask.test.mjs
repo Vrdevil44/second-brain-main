@@ -2985,3 +2985,138 @@ test('17) ask negated state qualifier lists the exact complement in every qualif
   assert.deepEqual(exceptNotNeeding.rosterExclusion.clientIds, allIds);
   assert.deepEqual(exceptNotNeeding.rosterExclusion.excludedIds, []);
 });
+
+test('18) ask negated percentage and double state qualifiers combine both states', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-double-state-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-29' });
+
+  // Baseline (asOf 2026-12-29, 30d window): all 10 clients stale
+  // (35d since 2026-11-24), 0 fresh, 0 not stale; missing-info
+  // CL-001, CL-002, CL-003, CL-005, CL-008, CL-009, CL-010
+  // (CL-009 via legacy ARCH-08 despite having compliance);
+  // complete CL-004, CL-006, CL-007. Lucia manages CL-001,
+  // CL-003, CL-005, CL-006; Seattle is CL-001 alone. Two state
+  // qualifiers combine: AND/but intersects, OR unions (each
+  // client listed once), and a negated percentage reports the
+  // complement share. Before this, "not stale" percentage
+  // answered Stale 100% and the second qualifier was dropped.
+  const labels = {
+    'CL-001': 'CL-001 · Rossi Fabrication',
+    'CL-002': 'CL-002 · Alder Manufacturing',
+    'CL-003': 'CL-003 · Rossi Foundation',
+    'CL-004': 'CL-004 · Birchfieldline Hotel',
+    'CL-005': 'CL-005 · MacLeod & Lindgren Engineering',
+    'CL-006': 'CL-006 · Westbrook Wellness Clinic',
+    'CL-007': 'CL-007 · Ahmed Medical Clinic',
+    'CL-008': 'CL-008 · Juniper Machining',
+    'CL-009': 'CL-009 · Clearwaterline Chartered Accountants',
+    'CL-010': 'CL-010 · Johansson Property Management'
+  };
+  const allIds = Object.keys(labels);
+  const completeIds = ['CL-004', 'CL-006', 'CL-007'];
+  const incompleteIds = ['CL-001', 'CL-002', 'CL-003', 'CL-005',
+    'CL-008', 'CL-009', 'CL-010'];
+
+  const assertListed = (r, clientIds, q) => {
+    assert.equal(r.ok, true, q);
+    for (const id of clientIds) {
+      assert.ok(r.answer.includes(labels[id]),
+        `${q}: missing ${labels[id]}`);
+    }
+    for (const id of allIds.filter((id) => !clientIds.includes(id))) {
+      assert.ok(!r.answer.includes(labels[id]),
+        `${q}: ${labels[id]} must not be listed`);
+    }
+    if (clientIds.length === 0) assert.match(r.answer, /\bnone\b/i, q);
+    assert.doesNotMatch(r.answer,
+      /Matched \d+ synthetic MSP record|No synthetic MSP records matched/, q);
+  };
+  const assertListedOnce = (r, clientIds, q) => {
+    assertListed(r, clientIds, q);
+    for (const id of clientIds) {
+      assert.equal(r.answer.split(labels[id]).length - 1, 1,
+        `${q}: ${labels[id]} listed more than once (union must dedupe)`);
+    }
+  };
+
+  // Negated percentage: the complement share, English and
+  // Hinglish ("stale nahi"), never the named state's 100%.
+  for (const q of ['what percentage of clients are not stale?',
+    'kitne pratishat clients stale nahi hain?']) {
+    const pct = ask(q);
+    assert.equal(pct.aggregate?.exclusive, true, q);
+    assert.equal(pct.matchedCount, 0, q);
+    assert.match(pct.answer, /not stale: 0% \(0 of 10 records\)/i, q);
+    assert.doesNotMatch(pct.answer, /100%|Matched \d+ synthetic/, q);
+  }
+
+  // Aggregate double qualifiers: AND/but intersects, OR unions.
+  // The last three are discriminating guards -- at this baseline
+  // several headline cases coincide with a single qualifier, so
+  // these pin that both states really combine.
+  for (const c of [
+    { q: 'clients stale but not missing info', clientIds: completeIds,
+      matches: [/stale/i, /not missing info/i] },
+    { q: 'clients stale and complete', clientIds: completeIds,
+      matches: [/stale/i, /complete/i] },
+    { q: 'clients missing info but not stale', clientIds: [],
+      matches: [/missing info/i, /not stale/i] },
+    { q: 'clients stale or missing info', clientIds: allIds, once: true,
+      matches: [/stale/i, /missing info/i] },
+    { q: 'clients fresh or stale', clientIds: allIds, once: true,
+      matches: [/fresh/i, /stale/i] },
+    { q: 'clients stale and missing info', clientIds: incompleteIds,
+      matches: [/stale/i, /missing info/i] },
+    { q: 'clients complete or missing info', clientIds: allIds, once: true,
+      matches: [/complete/i, /missing info/i] },
+    { q: 'clients fresh and complete', clientIds: [],
+      matches: [/fresh/i, /complete/i] },
+    // Hinglish: "aur" is AND, "ya" is OR, "nahi" negates.
+    { q: 'kaun se clients stale hain aur missing info nahi hai?',
+      clientIds: completeIds, matches: [/stale/i, /not missing info/i] },
+    { q: 'kaun se clients stale ya missing info hain?',
+      clientIds: allIds, once: true, matches: [/stale/i, /missing info/i] }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.aggregate.exclusive, true, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    for (const pattern of c.matches) assert.match(r.answer, pattern, c.q);
+    if (c.once) assertListedOnce(r, c.clientIds, c.q);
+    else assertListed(r, c.clientIds, c.q);
+  }
+
+  // Person path: both qualifiers filter inside Lucia's list;
+  // only CL-006 is stale-but-complete among her four.
+  for (const c of [
+    { q: "Lucia's clients stale but not missing info",
+      clientIds: ['CL-006'], matches: [/stale/i, /not missing info/i] },
+    { q: 'Lucia ke kaun se clients stale hain aur missing info nahi hai?',
+      clientIds: ['CL-006'], matches: [/stale/i, /not missing info/i] },
+    { q: "Lucia's clients stale and missing info",
+      clientIds: ['CL-001', 'CL-003', 'CL-005'],
+      matches: [/stale/i, /missing info/i] }
+  ]) {
+    const r = ask(c.q);
+    assert.equal(r.aggregate, null, c.q);
+    assert.equal(r.matchedCount, 0, c.q);
+    assert.deepEqual(r.matches, [], c.q);
+    assert.deepEqual(r.personClients.clientIds, c.clientIds, c.q);
+    for (const pattern of c.matches) assert.match(r.answer, pattern, c.q);
+    assertListed(r, c.clientIds, c.q);
+  }
+
+  // Target path: both qualifiers filter inside Seattle's set;
+  // its only client is missing-info, so an honest 0 of 1.
+  const seattle = ask('clients in Seattle stale but not missing info');
+  assert.equal(seattle.aggregate, null);
+  assert.equal(seattle.matchedCount, 0);
+  assert.deepEqual(seattle.targetFilter.targetIds, ['place-seattle-wa']);
+  assert.deepEqual(seattle.targetFilter.clientIds, []);
+  assert.match(seattle.answer, /Seattle, WA \(0 of 1\)/);
+  assert.match(seattle.answer, /stale/i);
+  assert.match(seattle.answer, /not missing info/i);
+  assertListed(seattle, [], 'clients in Seattle stale but not missing info');
+});
