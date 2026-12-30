@@ -1609,7 +1609,9 @@ const AGGREGATE_VOCAB = new Set([
   "largest", "smallest", "common", "popular", "sites", "site",
   "average", "mean", "median", "across", "combined", "altogether", "sum",
   "connections", "connection", "connected", "linked", "links", "related",
-  "relationships", "relationship", "we", "support", "supported", "supports"
+  "relationships", "relationship", "we", "support", "supported", "supports",
+  "with", "share", "shared", "sharing", "same", "age", "aged", "days",
+  "day", "grouped", "group", "groups", "together"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1643,7 +1645,7 @@ const HINGLISH_TOKENS = new Map([
   ["juda", "connected"], ["jude", "connected"], ["sambandh", "connections"],
   ["bada", "biggest"], ["badi", "biggest"], ["chhota", "smallest"],
   ["chhoti", "smallest"], ["kul", "total"], ["ausat", "average"],
-  ["ausatan", "average"], ["milakar", "combined"],
+  ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
@@ -1745,9 +1747,38 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // Manager-ranking asks ("who manages the most clients?", "clients per
   // manager") rank people by MANAGED_BY edges. Token search cannot answer
   // these: it matched stray fact words and named two random clients.
-  const wantsManagerRanking =
-    meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
-    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts"].includes(t));
+  // "who has the most clients?" names no role: rank both role holders
+  // (managers and tech leads) instead of trailing token matches. A
+  // metric word (connections/facts/users...) keeps its own path.
+  const wantsWhoHasMostClients =
+    meaningful.includes("has") &&
+    meaningful.some((t) => ["most", "fewest", "least"].includes(t)) &&
+    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
+    !meaningful.some((t) => ["manager", "managers", "manages", "managed",
+      "tech", "lead", "leads", "facts", "fact", "relations", "relation",
+      "connections", "connection", "connected", "users", "user",
+      "devices", "device", "biggest", "largest", "smallest"].includes(t));
+  const wantsManagerRanking = wantsWhoHasMostClients ||
+    (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
+    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts"].includes(t)));
+  // Shared-role asks ("which clients share the same manager?", "clients
+  // grouped by tech lead") want holders with 2+ clients grouped; token
+  // search matched one stray record whose facts contain "same".
+  const wantsSharedRole =
+    meaningful.some((t) => ["share", "shared", "sharing", "same",
+      "grouped", "group", "groups", "together"].includes(t));
+  const wantsSharedManager = wantsSharedRole &&
+    meaningful.some((t) => ["manager", "managers"].includes(t));
+  const wantsSharedTechLead = wantsSharedRole &&
+    meaningful.includes("tech") &&
+    meaningful.some((t) => ["lead", "leads"].includes(t));
+  // Record-age asks ("average age of records?", "median record age")
+  // want ageDays statistics; token search led with an industry node.
+  const wantsRecordAgeStats =
+    meaningful.some((t) => ["age", "aged"].includes(t)) &&
+    meaningful.some((t) => ["average", "mean", "median", "records",
+      "record", "clients", "client"].includes(t)) &&
+    !meaningful.some((t) => ["users", "user", "devices", "device"].includes(t));
   // "list managers" / "show managers" want the managers themselves with
   // their clients; token search trailed a stray record match instead.
   const wantsManagerList =
@@ -1807,7 +1838,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsTechLeadList =
     meaningful.includes("tech") &&
     meaningful.some((t) => ["lead", "leads"].includes(t)) &&
-    !roleCoverage.length &&
+    !roleCoverage.length && !wantsSharedTechLead &&
     !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
       "question", "attention", "oldest", "newest", "changed", "changes",
       "change", "update", "updates"].includes(t));
@@ -1856,7 +1887,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       : "No relations in the graph yet.");
   }
   let managerRanking = null;
-  if (wantsManagerRanking || (wantsManagerList && !roleCoverage.length)) {
+  if (wantsManagerRanking || wantsSharedManager || (wantsManagerList && !roleCoverage.length)) {
     const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
     const byManager = new Map();
     for (const e of edges) {
@@ -1868,7 +1899,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     managerRanking = [...byManager.entries()]
       .map(([manager, clients]) => ({ manager, count: clients.length, clients: clients.sort() }))
       .sort((a, b) => (b.count - a.count) || a.manager.localeCompare(b.manager));
-    if (managerRanking.length && wantsManagerList && !roleCoverage.length) {
+    if (managerRanking.length && wantsSharedManager && !wantsManagerRanking) {
+      const shared = managerRanking.filter((r) => r.count > 1);
+      parts.push(shared.length
+        ? `Clients sharing a manager: ${shared.map((r) => `${r.manager} (${r.count}): ${r.clients.join(", ")}`).join("; ")}.`
+        : "No two clients share a manager: every manager holds exactly one client.");
+    } else if (managerRanking.length && wantsManagerList && !roleCoverage.length) {
       parts.push(`Managers (${managerRanking.length}): ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
     } else if (managerRanking.length) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
@@ -1885,7 +1921,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
   }
   let techLeadRanking = null;
-  if (wantsTechLeadList) {
+  if (wantsTechLeadList || wantsSharedTechLead || wantsWhoHasMostClients) {
     const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
     const byLead = new Map();
     for (const e of edges) {
@@ -1897,7 +1933,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     techLeadRanking = [...byLead.entries()]
       .map(([lead, clients]) => ({ lead, count: clients.length, clients: clients.sort() }))
       .sort((a, b) => (b.count - a.count) || a.lead.localeCompare(b.lead));
-    if (techLeadRanking.length) {
+    if (techLeadRanking.length && wantsSharedTechLead && !wantsTechLeadList) {
+      const shared = techLeadRanking.filter((r) => r.count > 1);
+      parts.push(shared.length
+        ? `Clients sharing a tech lead: ${shared.map((r) => `${r.lead} (${r.count}): ${r.clients.join(", ")}`).join("; ")}.`
+        : "No two clients share a tech lead: every tech lead holds exactly one client.");
+    } else if (techLeadRanking.length) {
       const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
       const wantsMost = meaningful.includes("most");
       let headline = "";
@@ -2096,7 +2137,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
     }
   }
-  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking;
+  const exclusive = wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsSharedManager || wantsSharedTechLead || wantsRecordAgeStats;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -2156,6 +2197,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(`Data freshness: newest record last verified ${newest.lastVerified} (${newest.ageDays}d ago, ${newest.label}); oldest verified ${oldest.lastVerified} (${oldest.ageDays}d ago, ${oldest.label}). ${summary.fresh} fresh, ${summary.stale} stale of ${summary.totalRecords} records.`);
       } else {
         parts.push("No record has a verified date yet, so data age cannot be measured.");
+      }
+    }
+    if (wantsRecordAgeStats) {
+      const ages = evaluatedRecords
+        .map((r) => r.ageDays)
+        .filter((a) => a !== null && a !== undefined)
+        .sort((a, b) => a - b);
+      if (ages.length) {
+        const totalAge = ages.reduce((sum, a) => sum + a, 0);
+        const averageAge = Math.round((totalAge / ages.length) * 10) / 10;
+        const mid = Math.floor(ages.length / 2);
+        const medianAge = ages.length % 2
+          ? ages[mid]
+          : (ages[mid - 1] + ages[mid]) / 2;
+        const unverifiedCount = evaluatedRecords.length - ages.length;
+        parts.push(`Record age: average ${averageAge} days, median ${medianAge} days, youngest ${ages[0]} days, oldest ${ages[ages.length - 1]} days across ${ages.length} dated record${ages.length === 1 ? "" : "s"}${unverifiedCount ? ` (${unverifiedCount} unverified, no age)` : ""}.`);
+      } else {
+        parts.push("No record has a verified date yet, so record age cannot be measured.");
       }
     }
     if (wantsQuestions) {

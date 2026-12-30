@@ -905,4 +905,50 @@ test('5) ask answers aggregate questions from summary counts, not a no-match', (
   assert.equal(ask('who manages Rossi?').aggregate, null);
   assert.equal(ask('Who is Lucia Fernandez?').aggregate, null);
   assert.equal(ask('Rossi').aggregate, null);
+
+  // "with" must not knock a coverage ask off the aggregate path:
+  // "list clients with no tech lead" answered with the systems node
+  // card while "which clients have no tech lead" answered direct.
+  const noTechLeadWith = ask('list clients with no tech lead');
+  assert.equal(noTechLeadWith.aggregate.exclusive, true);
+  assert.equal(noTechLeadWith.matchedCount, 0);
+  assert.match(noTechLeadWith.answer, /Every client has a tech lead \(10 of 10\)/);
+  assert.doesNotMatch(noTechLeadWith.answer, /Aldercrest Technology Group \(systems\)/);
+
+  // Shared-role asks group clients by holder with 2+ clients.
+  const sharedManager = ask('which clients share the same manager?');
+  assert.equal(sharedManager.aggregate.exclusive, true);
+  assert.equal(sharedManager.matchedCount, 0);
+  assert.match(sharedManager.answer, /Clients sharing a manager:/);
+  assert.match(sharedManager.answer, /Harpreet Gill \(4\)/);
+  assert.match(sharedManager.answer, /Lucia Fernandez \(4\)/);
+  assert.doesNotMatch(sharedManager.answer, /Kevin Nakamura \(1\)|Matched \d+ synthetic/);
+
+  const sharedTechLead = ask('which clients share the same tech lead?');
+  assert.equal(sharedTechLead.aggregate.exclusive, true);
+  assert.equal(sharedTechLead.matchedCount, 0);
+  assert.match(sharedTechLead.answer, /Clients sharing a tech lead:/);
+  assert.match(sharedTechLead.answer, /Yuki Tanabe \(4\)/);
+  assert.match(sharedTechLead.answer, /Emily Sorensen \(3\)/);
+  assert.doesNotMatch(sharedTechLead.answer, /Matched \d+ synthetic/);
+
+  // Record-age statistics answer direct from ageDays.
+  for (const q of ['what is the average age of records?', 'median record age', 'records ki ausat umar kya hai?']) {
+    const age = ask(q);
+    assert.equal(age.aggregate?.exclusive, true, q);
+    assert.equal(age.matchedCount, 0, q);
+    assert.match(age.answer, /Record age: average [\d.]+ days, median [\d.]+ days/, q);
+    assert.doesNotMatch(age.answer, /Matched \d+ synthetic|Real estate and property management \(topics\)/, q);
+  }
+
+  // "who has the most clients?" names no role: both role rankings
+  // answer, no token-search trail.
+  const whoMost = ask('who has the most clients?');
+  assert.equal(whoMost.aggregate.exclusive, true);
+  assert.equal(whoMost.matchedCount, 0);
+  assert.match(whoMost.answer, /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.match(whoMost.answer, /Clients per manager:/);
+  assert.match(whoMost.answer, /Most clients: Yuki Tanabe \(4\)/);
+  assert.match(whoMost.answer, /Tech leads \(5\)/);
+  assert.doesNotMatch(whoMost.answer, /Matched \d+ synthetic/);
 });
