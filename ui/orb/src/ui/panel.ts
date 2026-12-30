@@ -40,7 +40,7 @@ const CSS = `.lb-panel{position:absolute;z-index:3;right:16px;top:64px;width:min
 .lb-panel .go{background:#18213a;border-color:#6ea8ff;color:#fff}.lb-panel .seg{display:flex;gap:6px}.lb-panel .seg button{flex:1;border-color:#222a3e}.lb-panel .seg button[aria-checked=true]{background:#18213a;border-color:#6ea8ff;color:#fff}
 .lb-panel [data-edit][aria-pressed=true]{background:#18213a;border-color:#6ea8ff;color:#fff}
 .lb-panel :focus-visible{outline:2px solid #7fb0ff}.lb-panel .note{margin-top:10px;font-size:14px;line-height:1.6}
-.lb-panel .note div{color:#8d97b2}.lb-panel .note .after{color:#5fe0b8}
+.lb-panel .note div{color:#8d97b2}.lb-panel .note .after{color:#5fe0b8}.lb-panel .note.err{color:#ffb4a8}.lb-panel form[aria-busy=true]{opacity:.7}
 @keyframes lbin{from{opacity:0;transform:translateY(6px)}}@media (prefers-reduced-motion:reduce){.lb-panel{animation:none}}.lb-calm .lb-panel{animation:none}
 @media (max-width:560px){.lb-panel{z-index:5;left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:62%;overflow:auto}}`;
 
@@ -63,7 +63,7 @@ export function createPanel(
   const editBtn = record ? `<button type="button" data-edit aria-label="Edit record" aria-pressed="false" title="Edit record" disabled>${svg(ICON.edit)}</button>` : '';
   el.innerHTML = `<div class="cap"><i></i>Focus</div><div class="hd"><h2></h2>${editBtn}<button type="button" data-x aria-label="Close" title="Close">${svg(ICON.close)}</button></div>
 <div class="st"></div><p class="q"></p>
-<form class="row ans"><input type="text" name="a" aria-label="Your answer" autocomplete="off"><button class="go" type="submit" aria-label="Save answer" title="Save answer">${svg(ICON.check)}</button></form>
+<form class="row ans"><input type="text" name="a" aria-label="Your answer" placeholder="Your answer" autocomplete="off"><button class="go" type="submit" aria-label="Save answer" title="Save answer">${svg(ICON.check)}</button></form>
 <form class="ed" hidden>
 <label title="Last verified">${svg(ICON.cal)}<input type="text" name="lastVerified" aria-label="Last verified" placeholder="YYYY-MM-DD" inputmode="numeric" autocomplete="off"></label>
 <div class="row"><label title="Compliance reviewed">${svg(ICON.shield)}<input type="checkbox" name="complianceReviewed" aria-label="Compliance reviewed"></label>
@@ -131,12 +131,19 @@ export function createPanel(
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!current || frozen) return;
+    if (form.getAttribute('aria-busy') === 'true') return; // one submit at a time
+    const asked = current;
     let res: Answered | null;
-    try { res = await onSubmit(current.id, input.value); }
-    catch (err) { note.textContent = err instanceof Error && err.message ? err.message : 'Not saved.'; return; }
+    note.className = 'note'; note.setAttribute('role', 'status');
+    form.setAttribute('aria-busy', 'true'); lock(true);
+    try { res = await onSubmit(asked.id, input.value); }
+    catch (err) { form.removeAttribute('aria-busy'); if (current === asked && !frozen) lock(false); note.className = 'note err'; note.setAttribute('role', 'alert'); note.textContent = err instanceof Error && err.message ? err.message : 'Not saved.'; return; } // typed text stays
+    form.removeAttribute('aria-busy'); if (current === asked && !frozen) lock(false);
+    if (current !== asked) return; // the panel moved on while the answer was in flight
     if (!res) { note.textContent = 'Type an answer first.'; return; }
-    drafts.delete(current.id);
-    answered = true; form.hidden = true;
+    drafts.delete(asked.id);
+    answered = true; form.hidden = true; q.hidden = true;
+    paintState(res.after.state, res.after.daysSinceVerified, null); // the record turns fresh right here
     const a = document.createElement('div'), b = document.createElement('div');
     a.textContent = `Before: ${line(res.before.state, res.before.daysSinceVerified, res.before.value)}`; b.textContent = `After: ${line(res.after.state, res.after.daysSinceVerified, res.after.value)}`; b.className = 'after';
     note.replaceChildren(a, b);

@@ -21,7 +21,7 @@ describe('cortex surface', () => {
     const r = c.map((x) => x.r), mean = r.reduce((a, b) => a + b, 0) / r.length;
     const sd = Math.sqrt(r.reduce((a, b) => a + (b - mean) ** 2, 0) / r.length);
     expect(Math.min(...r)).toBeGreaterThan(0.9); expect(Math.max(...r)).toBeLessThan(1.1); // still reads as a round orb
-    expect(sd).toBeGreaterThan(0.01);                                                    // but visibly folded
+    expect(sd).toBeGreaterThan(0.005); expect(sd).toBeLessThan(0.03);                                                  // but visibly folded
     const seams = c.filter((x) => x.seam > 0.5).length / c.length;
     expect(seams).toBeGreaterThan(0.03); expect(seams).toBeLessThan(0.5);
     expect(new Set(c.map((x) => x.cell)).size).toBeGreaterThanOrEqual(5);               // several regions
@@ -180,7 +180,7 @@ describe('source: the rebuilt orb and its rules', () => {
   it('has the cortex pieces: folded body, node mesh, edges, star-heart with ripples, dust, atmosphere', () => {
     const orb = read('src/scene/orb.ts');
     ['cortexAt', 'surfacePoints', 'meshEdges', 'LineSegments', 'RingGeometry', 'ATMO_FS', 'seam', 'crease'].forEach((w) => expect(orb).toContain(w));
-    expect(orb).toMatch(/SphereGeometry\(1, [23]\d\d,/); // dense enough to show folds
+    expect(orb).toMatch(/GW0 = [23]\d\d, GH0 = 2\d\d/); // dense enough to show folds
   });
   it('node names show only on hover, focus or selection', () => {
     const orb = read('src/scene/orb.ts');

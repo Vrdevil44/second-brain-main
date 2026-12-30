@@ -53,7 +53,7 @@ export function cortexAt(x: number, y: number, z: number): Cortex {
   const g2 = 1 - Math.abs(noise3(x * 11, y * 11, z * 11, 8) * 2 - 1);
   const crease = Math.max(0, Math.min(1, g1 * 0.7 + g2 * 0.3));
   const bulge = Math.min(1, edge / 0.5); // domes in the middle of a region, sinks at the seam
-  const r = 1 + FOLD_DEPTH * (0.55 * bulge + 0.45 * crease - 0.5) - 0.022 * seam * seam;
+  const r = 1 + FOLD_DEPTH * (0.25 * bulge + 0.6 * crease - 0.45) - 0.01 * seam * seam; // gentle regions, finer folds: less pod, more cortex
   const a = (w.id >>> 0) % CORTEX_PALETTE.length;
   return { r, seam: Math.max(seam * 0.55, ridge), crease, cell: (w.id >>> 0) % 997, hue: CORTEX_PALETTE[a]! };
 }
@@ -98,4 +98,28 @@ export function domainBlend(dirs: V3[], x: number, y: number, z: number, sharp =
   const e = dirs.map((d) => Math.exp(sharp * (x * d[0] + y * d[1] + z * d[2])));
   const t = e.reduce((a, b) => a + b, 0) || 1;
   return e.map((v) => v / t);
+}
+
+/**
+ * Soften an attribute laid out on a sphere grid ((w+1) x (h+1) vertices, `comps` numbers each): a few box-blur passes,
+ * wrapping around the seam. Used so region colours melt into each other instead of ending at a hard line.
+ */
+export function blurGrid(a: ArrayLike<number>, w: number, h: number, comps: number, passes = 2): Float32Array {
+  const cols = w + 1;
+  let src = Float32Array.from(a as ArrayLike<number>), dst = new Float32Array(src.length);
+  for (let p = 0; p < passes; p++) {
+    for (let iy = 0; iy <= h; iy++) for (let ix = 0; ix < w; ix++) {
+      for (let c = 0; c < comps; c++) {
+        let sum = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const y = iy + dy; if (y < 0 || y > h) continue;
+          for (let dx = -1; dx <= 1; dx++) { const x = (ix + dx + w) % w; sum += src[(y * cols + x) * comps + c]!; n++; }
+        }
+        dst[(iy * cols + ix) * comps + c] = sum / n;
+      }
+    }
+    for (let iy = 0; iy <= h; iy++) for (let c = 0; c < comps; c++) dst[(iy * cols + w) * comps + c] = dst[(iy * cols) * comps + c]!; // the seam column repeats column 0
+    [src, dst] = [dst, src];
+  }
+  return src;
 }

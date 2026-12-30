@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { BrainState, Fact } from '../data/types';
 import { isTyping } from '../ui/keys';
-import { separate } from '../ui/layout';
-import { HEAT, cortexAt, domainBlend, meshEdges, regionHeat, surfacePoints } from './cortex';
+import { placeTag, separate } from '../ui/layout';
+import { HEAT, blurGrid, cortexAt, domainBlend, meshEdges, regionHeat, surfacePoints } from './cortex';
 import { relations, type Rel } from '../ui/relations';
 import { HUE, PLACE, calm, factPosition, seeded, vec, volumePoints, type V3 } from './math';
 
@@ -34,8 +34,8 @@ vec4 m=modelViewMatrix*vec4(position,1.);n=normalize(normalMatrix*normal);v=-m.x
 const BODY_FS = `varying vec3 n;varying vec3 v;varying vec3 k;varying float sm;varying float cr;
 void main(){vec3 N=normalize(n);vec3 V=normalize(v);float f=pow(1.-abs(dot(N,V)),2.2);
 float l=max(dot(N,normalize(vec3(-.4,.5,.75))),0.);
-vec3 c=k*(.04+.14*l+.08*cr);c*=1.-.72*smoothstep(.1,.6,sm);
-c+=k*.8*pow(sm,4.);
+vec3 c=k*(.05+.15*l)*(.8+.45*cr);c*=1.-.56*smoothstep(.1,.7,sm);
+c+=k*.45*pow(sm,3.);
 vec3 rim=mix(vec3(.36,.4,1.),k,.35);c+=rim*f*1.05;
 gl_FragColor=vec4(c,.93);}`;
 const ATMO_VS = 'varying vec3 n;varying vec3 v;void main(){vec4 m=modelViewMatrix*vec4(position,1.);n=normalize(normalMatrix*normal);v=-m.xyz;gl_Position=projectionMatrix*m;}';
@@ -87,7 +87,8 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
   let mode: OrbMode = 'explore';
 
   // body: a sphere folded by the cortex field; colour, seam and crease are baked per vertex
-  const sg = new THREE.SphereGeometry(1, 320, 220);
+  const GW0 = 320, GH0 = 220;
+  const sg = new THREE.SphereGeometry(1, GW0, GH0);
   const pos = sg.attributes.position as THREE.BufferAttribute;
   const hue: number[] = [], dom: number[] = [], seamA: number[] = [], creaseA: number[] = [];
   const vdir: V3[] = [];
@@ -101,12 +102,14 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
     seamA.push(c.seam); creaseA.push(c.crease);
     vdir.push([x, y, z]);
   }
+  // colours and seams melt into each other a little (no hard cell edges, no stair-steps along a seam)
+  const hueS = blurGrid(hue, GW0, GH0, 3, 2), domS = blurGrid(dom, GW0, GH0, 3, 2), seamS = blurGrid(seamA, GW0, GH0, 1, 1);
   sg.computeVertexNormals();
   const heatAttr = new THREE.Float32BufferAttribute(new Float32Array(pos.count * 3), 3);
-  sg.setAttribute('hue', new THREE.Float32BufferAttribute(hue, 3));
-  sg.setAttribute('dom', new THREE.Float32BufferAttribute(dom, 3));
+  sg.setAttribute('hue', new THREE.Float32BufferAttribute(hueS, 3));
+  sg.setAttribute('dom', new THREE.Float32BufferAttribute(domS, 3));
   sg.setAttribute('heat', heatAttr);
-  sg.setAttribute('seam', new THREE.Float32BufferAttribute(seamA, 1));
+  sg.setAttribute('seam', new THREE.Float32BufferAttribute(seamS, 1));
   sg.setAttribute('crease', new THREE.Float32BufferAttribute(creaseA, 1));
   const bodyMat = new THREE.ShaderMaterial({ vertexShader: BODY_VS, fragmentShader: BODY_FS, uniforms: { uDom: U.dom, uHeat: U.heat }, ...soft });
   const body = new THREE.Mesh(sg, bodyMat);
@@ -288,10 +291,10 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
   };
   const heart = sprite(tex((x) => {
     const r = x.createRadialGradient(64, 64, 0, 64, 64, 64);
-    r.addColorStop(0.28, 'rgba(255,170,90,.7)'); r.addColorStop(0, 'rgba(255,215,155,1)'); r.addColorStop(1, 'rgba(255,130,60,0)');
+    r.addColorStop(0.3, 'rgba(255,175,95,.85)'); r.addColorStop(0, 'rgba(255,235,190,1)'); r.addColorStop(1, 'rgba(255,130,60,0)');
     x.fillStyle = r; x.fillRect(0, 0, 128, 128);
     x.fillStyle = '#ffe2b8'; x.beginPath();
-    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 - Math.PI / 2, d = i % 2 ? 6 : (i % 4 ? 14 : 24); x.lineTo(64 + Math.cos(a) * d, 64 + Math.sin(a) * d); }
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 - Math.PI / 2, d = i % 2 ? 7 : (i % 4 ? 17 : 30); x.lineTo(64 + Math.cos(a) * d, 64 + Math.sin(a) * d); }
     x.fill();
   }));
   const ripples = [0, 1, 2].map((i) => {
@@ -343,7 +346,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
     U.heat.value = ease.heat; U.dom.value = ease.dom; U.spread.value = ease.spread; U.gain.value = ease.gain; U.arc.value = ease.arc;
     // heart beats slowly; ripples fade as they grow. Reduced motion: still heart, no ripples.
     const pulse = still.matches ? 0 : 0.5 - 0.5 * Math.cos((t / 1.2) * Math.PI * 2);
-    heart.scale.setScalar(0.4 * (1 + (quiet ? 0.05 : 0.15) * pulse) * fit);
+    heart.scale.setScalar(0.56 * (1 + (quiet ? 0.05 : 0.18) * pulse) * fit);
     ripples.forEach((r, i) => {
       const q = (t / 3.2 + i / 3) % 1;
       r.visible = !still.matches; r.scale.setScalar(0.12 + q * 0.5); (r.material as THREE.MeshBasicMaterial).opacity = (1 - q) * (quiet ? 0.12 : 0.5);
@@ -376,7 +379,9 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
     const labelFor = hoverFact ?? (selId !== null ? pickable.find((q) => q.f.id === selId)?.f ?? null : null);
     if (labelFor) {
       const q = pickable.find((o) => o.f.id === labelFor.id)!; const s = project(q.p);
-      tag.hidden = !s.front; tag.textContent = labelFor.key; tag.style.transform = `translate(${Math.round(s.x + 14)}px,${Math.round(s.y - 30)}px)`;
+      tag.hidden = !s.front; tag.textContent = labelFor.key;
+      const c0 = project(new THREE.Vector3(0, 0, 0)), at = placeTag({ x: s.x, y: s.y }, { x: c0.x, y: c0.y }, tag.offsetWidth || 140); // never over the star-heart
+      tag.style.transform = `translate(${Math.round(at.x)}px,${Math.round(at.y)}px)`;
     } else tag.hidden = true;
     cv.style.cursor = drag ? 'grabbing' : hoverFact ? 'pointer' : 'grab';
     doms.forEach((e, i) => {
@@ -448,7 +453,7 @@ export function createOrb(root: HTMLElement, state: BrainState, opts: OrbOptions
       const p = positions.get(factId); if (!p) return;
       selId = factId;
       const r = Math.hypot(p[0], p[2]);
-      goal = [-Math.atan2(p[0], p[2]), clampPitch(-Math.atan2(p[1], r))];
+      goal = [-Math.atan2(p[0], p[2]) - 0.5, clampPitch(-Math.atan2(p[1], r) - 0.12)]; // turn it to the left of the star-heart, not on top of it
       if (still.matches) { [yaw, pitch] = goal; goal = null; vy = vp = 0; draw(); }
     },
     dispose() {
