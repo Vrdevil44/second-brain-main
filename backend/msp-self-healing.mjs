@@ -2084,6 +2084,14 @@ export function askSyntheticRecords({
       nodeMatches = [];
     }
   }
+  // Person-scoped client lists answer from the role edges alone: the
+  // token-search matches (every record the word "clients" hit) must not
+  // trail behind as citations naming clients this person does not hold.
+  const personClients = explicitId ? null : buildPersonClientsAnswer(graph, search.q);
+  if (personClients) {
+    matches = [];
+    nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
+  }
   const staleSummary = {
     total: matches.length,
     fresh: matches.filter((m) => m.state === "fresh").length,
@@ -2141,11 +2149,6 @@ export function askSyntheticRecords({
     search.q,
     runStalenessCheck({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }).records
   );
-
-  const personClients = explicitId ? null : buildPersonClientsAnswer(graph, search.q);
-  if (personClients) {
-    nodeMatches = nodeMatches.filter((n) => n.id === personClients.personId);
-  }
 
   let answer;
   if (personClients) {
