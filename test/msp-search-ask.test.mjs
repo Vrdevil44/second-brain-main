@@ -6378,3 +6378,44 @@ test('69) ask reverse ordinals (second last / penultimate / aakhri)', (t) => {
   assert.match(ask('who should I call last?').answer,
     /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
 });
+
+test('70) ask generic ordinals past thirtieth (English, digit, Hinglish, hundredth)', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-ordinal-generic-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, thirty-first/31st/iktisva fell out of the vocabulary
+  // into a generic match list and each fix only extended the
+  // ordinal word tables by ten. Generic ordinal helpers now
+  // parse/generate any ordinal up to 999. Expected levels
+  // derived read-only from graph.json by the QA seat: cities
+  // 396/338/86/36/7, managers 276/272/187/128.
+  assert.match(ask('who is the thirty-first city by devices?').answer,
+    /Thirty-first distinct level by total devices per location: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('who is the thirty first city by devices?').answer,
+    /Thirty-first distinct level by total devices per location: none, there are only 5 distinct levels/);
+  assert.match(ask('who is the 41st city by devices?').answer,
+    /Forty-first distinct level by total devices per location: none, there are only 5 distinct levels \(396, 338, 86, 36, 7\)\./);
+  assert.match(ask('who is the hundredth manager by devices?').answer,
+    /Hundredth distinct level by devices per manager: none, there are only 4 distinct levels \(276, 272, 187, 128\)\./);
+  assert.match(ask('iktisva city by devices?').answer,
+    /Thirty-first distinct level by total devices per location: none, there are only 5 distinct levels/);
+  assert.match(ask('stale mein iktisva city?').answer,
+    /Thirty-first distinct level by stale clients per city: none, there are only 3 distinct levels \(4, 2, 1\)\./);
+  assert.match(ask('who is the forty-first city by share of clients not verified in 30 days?').answer,
+    /Forty-first distinct share level by city among not verified in the last 30 days clients: none, there are only 3 distinct share levels/);
+  for (const q of ['who is the thirty-first client in the queue?',
+    'queue mein chalisva client kaun hai?']) {
+    assert.match(ask(q).answer,
+      /Call (thirty-first|fortieth): nobody, the flagged queue has only 10 records/);
+  }
+  assert.match(ask('who is the thirty-first last city by devices?').answer,
+    /Thirty-first last location by total devices: none, there are only 5 distinct levels \(7, 36, 86, 338, 396\)\./);
+  // Guards: in-range and reverse ordinals unchanged.
+  assert.match(ask('who is the second city by devices?').answer,
+    /Second largest location by total devices: Calgary, AB \(338 devices total across 2 clients, rank 2 of 5 locations\)\./);
+  assert.match(ask('who is the second last city by devices?').answer,
+    /Second last location by total devices: Seattle, WA \(36 devices total across 1 client; bottom level 7 held by Portland, OR\)\./);
+});
