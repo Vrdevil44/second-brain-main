@@ -4055,12 +4055,14 @@ function matchScore(text, query) {
     const s0 = S; A.raf = requestAnimationFrame(() => { if (S === s0) atmosphereFrame(); });
     const now = performance.now(); const dt = Math.min(0.1, (now - A.last) / 1000); A.last = now; const t = now / 1000;
     // radius: slow percentile of node distance, eased, so rotating and drifting never shakes the shell
-    if (now - A.nodesAt > 1500) {
+    if (now - A.nodesAt > 350) {
       A.nodesAt = now; const nodes = S.graph.graphData().nodes; const ds = []; A.pts = [];
-      for (const n of nodes) { if (n.x == null) continue; ds.push(Math.hypot(n.x, n.y, n.z || 0)); if (A.pts.length < 200 && Math.random() < 0.5) A.pts.push(n); }
+      for (const n of nodes) { if (n.x == null) continue; ds.push(Math.hypot(n.x, n.y, n.z || 0)); /* distance from origin: the core is pinned there */ if (A.pts.length < 200 && Math.random() < 0.5) A.pts.push(n); }
       ds.sort((a, b) => a - b); if (ds.length) A.Rt = Math.max(90, ds[Math.floor(ds.length * 0.97)] * 1.12);
     }
-    A.R += (A.Rt - A.R) * Math.min(1, dt * 0.8);
+    A.R += (A.Rt - A.R) * Math.min(1, dt * (A.Rt > A.R ? 6 : 1.2)); // grows fast (replay), shrinks calmly
+    const cn = coreNode(); const cx = cn ? (cn.x || 0) : 0, cy = cn ? (cn.y || 0) : 0, cz = cn ? (cn.z || 0) : 0;
+    A.front.position.set(cx, cy, cz); A.back.position.set(cx, cy, cz);
     const R = A.R; A.front.scale.setScalar(R); A.back.scale.setScalar(R);
     // moon orbit
     A.moonA += dt * 0.06; const mr = R * 1.5, ma = A.moonA, tilt = 0.25;

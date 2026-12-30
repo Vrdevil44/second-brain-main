@@ -2471,3 +2471,23 @@ body:has(.u-panel:not([hidden])) #vitals-strip, body:has(.u-panel:not([hidden]))
 .ask-chips button:hover { background: rgba(110, 100, 220, .2); }
 .topbar-actions .btn:not(.btn-primary):not(.btn-icon) { background: transparent !important; box-shadow: none !important; border-color: transparent !important; }
 .topbar-actions .btn:not(.btn-primary):not(.btn-icon):hover { background: rgba(110, 100, 220, .22) !important; }
+
+/* 2D mode: no globe or numbers, and the legend is a left slide-out like the 3D drawer */
+body:not(.view-3d) #nebula { display: none !important; }
+body.view-2d .legend { position: fixed !important; left: 0 !important; top: 104px !important; bottom: auto !important; right: auto !important; width: 300px; max-height: calc(100vh - 220px); flex-direction: column !important; align-items: flex-start; flex-wrap: nowrap !important; gap: 10px !important; overflow-y: auto; border-radius: 0 16px 16px 0 !important; padding: 14px 16px !important; transform: translateX(-104%); transition: transform .28s cubic-bezier(.2, .8, .2, 1); z-index: 8; }
+body.view-2d.legend-open .legend { transform: none; }
+body.view-2d .ask-chips { display: none !important; }
+/* Replay: icon stays, a progress ring runs around it */
+#open-replay { position: relative; }
+#open-replay.is-running { background: rgba(110, 100, 220, .2) !important; }
+#open-replay.is-running::after { content: ''; position: absolute; inset: 1px; border-radius: 12px; padding: 2px; background: conic-gradient(#b9a8ff calc(var(--p, 0) * 360deg), rgba(255,255,255,.08) 0); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+#open-replay.is-running svg { animation: rpulse 1s ease-in-out infinite; }
+@keyframes rpulse { 50% { transform: scale(1.15); } }
+/* Core patrol card sits under panels */
+.patrol-card { z-index: 6 !important; }
+body:has(.u-panel:not([hidden])) .patrol-card { display: none !important; }
+/* Motion polish: every control eases */
+.btn, .btn-icon, .askbar-go, .askbar-tool, .ask-chips button, .u-panel, .panel, .modal, .export-menu { transition: background .18s ease, color .18s ease, transform .18s ease, box-shadow .2s ease, opacity .2s ease; }
+.btn:active, .btn-icon:active { transform: scale(.94); }
+.topbar-actions .btn-icon:hover svg { transform: translateY(-1px) scale(1.1); }
+.topbar-actions .btn-icon svg { transition: transform .18s ease, opacity .15s, color .15s; }

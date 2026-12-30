@@ -2994,7 +2994,8 @@ function expandQueryVariants(q, groups) {
   { const b = $('#open-export'); if (b) b.addEventListener('click', () => openExportMenu(b)); }
   { const b = $('#open-replay'); if (b) b.addEventListener('click', () => {
     if (!window.BrainUniverse || !BrainUniverse.replayGrowth) { toast('Replay needs the 3D view.', 'err'); return; }
-    BrainUniverse.onReplay((n, total, done) => { b.textContent = done ? 'Replay' : n + '/' + total; b.disabled = !done; });
+    // Keep the icon: a progress ring runs around it while the replay plays (no text swap).
+    BrainUniverse.onReplay((n, total, done) => { b.classList.toggle('is-running', !done); b.style.setProperty('--p', String(total ? Math.min(1, n / total) : 0)); b.title = done ? 'Replay' : 'Replaying ' + n + ' of ' + total; b.setAttribute('aria-label', done ? 'Replay' : 'Replaying ' + n + ' of ' + total); b.disabled = !done; });
     if (!BrainUniverse.replayGrowth()) toast('Replay is already running.');
   }); }
   // Ask: the local deterministic answer (no LLM, synthetic records + graph nodes).
