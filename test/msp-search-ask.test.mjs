@@ -10749,3 +10749,33 @@ test('170) ask users/sites superlative beside exclusion, structured flag exposed
   assert.match(ask('Lucia most sites share').answer,
     /^Most sites \(Lucia Fernandez manages\): CL-005 · MacLeod & Lindgren Engineering \(2 sites, 5 sites across 4 clients\)\./);
 });
+
+test('171) ask single-client footprint direct, structured flag exposed', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-171-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Footprint-direct answers clear matches and exposed no
+  // structured flag, so the server documentation fallback
+  // replaced them live ("how many users does CL-001 have"
+  // answered with 267 doc hits). The flag now survives.
+  const count = ask('how many users does CL-001 have');
+  assert.match(count.answer,
+    /^CL-001 · Rossi Fabrication: 21 users, 36 devices \(57 combined\)\./);
+  assert.equal(count.clientFootprint?.clientId, 'CL-001');
+  assert.equal(count.matches.length, 0);
+  const ratio = ask('devices per user for CL-001');
+  assert.match(ratio.answer, /1\.71 devices per user \(36 devices, 21 users\)/);
+  assert.equal(ratio.clientFootprint?.clientId, 'CL-001');
+  const share = ask('what percentage of all devices does CL-001 have');
+  assert.match(share.answer, /36 devices, which is 4\.2% of all devices \(36 of 863/);
+  assert.equal(share.clientFootprint?.clientId, 'CL-001');
+  const rank = ask('what is CL-007 rank by devices');
+  assert.match(rank.answer, /CL-007 · Ahmed Medical Clinic ranks 2nd of 10 clients by devices \(272 devices\)/);
+  assert.equal(rank.clientFootprint?.clientId, 'CL-007');
+  // Guard: a non-footprint ask carries no footprint flag.
+  assert.equal(ask('most users except Alder').clientFootprint, null);
+});

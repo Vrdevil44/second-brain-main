@@ -13715,6 +13715,14 @@ export function askSyntheticRecords({
     metricSuperlative: metricSuperlative
       ? { clientIds: metricSuperlative.clientIds }
       : null,
+    // Same structured-flag duty as metricSuperlative above:
+    // a single-client footprint answer ("how many users does
+    // CL-001 have?") clears matches and exposed no flag, so
+    // the server documentation fallback replaced the computed
+    // answer live with doc hits.
+    clientFootprint: clientFootprintDirect
+      ? { clientId: explicitId }
+      : null,
     matches,
     nodeMatches,
     answer
