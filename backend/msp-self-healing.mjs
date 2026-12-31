@@ -3832,13 +3832,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // the whole fleet metric, mirroring sites share; before, the
   // share word never triggered this total and the stale/flagged
   // queue list answered with no device/user figure at all.
-  // Group and manager forms keep their own paths above.
+  // Average/median beside a bare state metric ("stale average
+  // devices", "flagged median users", "average devices per
+  // client stale") joins the same total, mirroring the
+  // person/target/region average forms; before, those fell to
+  // the state queue list and the figure asked for never
+  // appeared. Group and manager forms keep their own paths
+  // above.
   const wantsStateFootprintTotal = !stateGroupFootprintAsk &&
     Boolean(stateFootprintTotalState) &&
     footprintMetricAsk !== null &&
     !wantsStateDifference &&
     meaningful.some((t) => ["total", "combined", "altogether", "sum",
-      "many", "share", "percentage", "percent", "proportion"].includes(t)) &&
+      "many", "share", "percentage", "percent", "proportion",
+      "average", "mean", "median", "avg"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "tech", "lead", "leads"].includes(t));
   const wantsStatusList = !wantsCallFirst && !queueSlice &&
@@ -3865,6 +3872,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // itself; token search matched stale-noise records instead.
   const wantsMissingList =
     !stateGroupAsk && !stateGroupFootprintAsk && !wantsPercentage && !combinedStates && !wantsStateDifference &&
+    !wantsStateFootprintTotal &&
     meaningful.includes("missing") &&
     !meaningful.some((t) => ["questions", "question"].includes(t));
   // Last-verified asks ("when was each client last verified?",
@@ -4962,10 +4970,37 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       ["share", "percentage", "percent", "proportion"].includes(t))
       ? ` That is ${sharePercent(sum, fleetTotal)} of all ${metric} (${sum} of ${fleetTotal} ${metric} across ${evaluatedRecords.length} clients).`
       : "";
+    // Average/median beside the state total ("stale average
+    // devices share") states the per-client figure over that
+    // state pool, mirroring the person/target forms; an empty
+    // pool says there is no average to report, never a figure
+    // over zero clients.
+    const wantsStateAverage = meaningful.some((t) =>
+      ["average", "mean", "avg"].includes(t));
+    const wantsStateMedian = meaningful.includes("median");
+    let statPart = "";
+    if (wantsStateAverage || wantsStateMedian) {
+      if (!inState.length) {
+        statPart = ` No ${wantsStateAverage ? "average" : "median"} ${metric} to report across those 0 clients: none in that set.`;
+      } else {
+        const values = inState.map((r) =>
+          clientFootprintById.get(r.clientId)?.[metric] || 0)
+          .sort((a, b) => a - b);
+        const average = (Math.round((sum / inState.length) * 10) / 10).toFixed(1);
+        const median = inState.length % 2
+          ? values[(inState.length - 1) / 2]
+          : (values[inState.length / 2 - 1] + values[inState.length / 2]) / 2;
+        statPart = wantsStateAverage && wantsStateMedian
+          ? ` Average ${metric} across those ${inState.length} clients: ${average} per client, median ${median}.`
+          : wantsStateAverage
+            ? ` Average ${metric} across those ${inState.length} clients: ${average} per client.`
+            : ` Median ${metric} across those ${inState.length} clients: ${median} per client.`;
+      }
+    }
     parts.push((inState.length
       ? `Total ${metric} across ${label} clients: ${sum} ${metric} total across ${inState.length} client${inState.length === 1 ? "" : "s"}${breakdown}.`
       : `Total ${metric} across ${label} clients: 0 ${metric} (no ${label} clients).`)
-      + sharePart);
+      + sharePart + statPart);
   }
   if (stateGroupFootprintAsk && evaluatedRecords.length) {
     const state = aggregateStates || flaggedGroupState ||
@@ -10000,10 +10035,37 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             const breakdown = regionIds.length
               ? ` (${regionIds.map((id) => `${labelById.get(id) || id} ${footprintOf(id)[metric]}`).join("; ")})`
               : "";
+            // Average/median beside a region metric ("BC
+            // average devices", "Canada median users share")
+            // states the per-client figure over the region
+            // pool, mirroring the person/target forms; before,
+            // the region path stated only the total/share and
+            // the average asked for never appeared. An empty
+            // region says there is no average to report.
+            const wantsRegionAverage = has("average", "mean", "avg");
+            const wantsRegionMedian = has("median");
+            let statPart = "";
+            if (wantsRegionAverage || wantsRegionMedian) {
+              if (!regionIds.length) {
+                statPart = ` No ${wantsRegionAverage ? "average" : "median"} ${metric} to report across those 0 clients: none in that set.`;
+              } else {
+                const values = regionIds.map((id) => footprintOf(id)[metric])
+                  .sort((a, b) => a - b);
+                const average = (Math.round((sum / regionIds.length) * 10) / 10).toFixed(1);
+                const median = regionIds.length % 2
+                  ? values[(regionIds.length - 1) / 2]
+                  : (values[regionIds.length / 2 - 1] + values[regionIds.length / 2]) / 2;
+                statPart = wantsRegionAverage && wantsRegionMedian
+                  ? ` Average ${metric} across those ${regionIds.length} clients: ${average} per client, median ${median}.`
+                  : wantsRegionAverage
+                    ? ` Average ${metric} across those ${regionIds.length} clients: ${average} per client.`
+                    : ` Median ${metric} across those ${regionIds.length} clients: ${median} per client.`;
+              }
+            }
             if (!regionState && bareShareAsk) {
               const rosterTotal = allIds.reduce(
                 (acc, id) => acc + footprintOf(id)[metric], 0);
-              return ` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${allIds.length} clients)${breakdown}.`;
+              return ` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${allIds.length} clients)${breakdown}.${statPart}`;
             }
             // State beside the metric share ("BC stale devices
             // share"): the count percentage above is clients in
@@ -10013,7 +10075,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             const metricSharePart = regionState && bareShareAsk
               ? ` That is ${sharePercent(sum, allIds.reduce((acc, id) => acc + footprintOf(id)[metric], 0))} of all ${metric} (${sum} of ${allIds.reduce((acc, id) => acc + footprintOf(id)[metric], 0)} ${metric} across ${allIds.length} clients).`
               : "";
-            return ` Total ${metric} across those ${regionIds.length} client${regionIds.length === 1 ? "" : "s"}: ${sum}${breakdown}.${metricSharePart}`;
+            return ` Total ${metric} across those ${regionIds.length} client${regionIds.length === 1 ? "" : "s"}: ${sum}${breakdown}.${metricSharePart}${statPart}`;
           }).join("");
         }
         return {
@@ -11370,9 +11432,35 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             return `${n} site${n === 1 ? "" : "s"}: ${at} client${at === 1 ? "" : "s"}`;
           }).join("; ")}.`
       : "";
+    // Average/median beside sites ("average sites per
+    // client", "BC median sites", "Lucia average sites")
+    // states the per-client figure over the scoped pool,
+    // mirroring devices/users average; before, the sites
+    // list answered in every scope and the average asked
+    // for never appeared. An empty pool says there is no
+    // average to report.
+    const wantsSitesAverage = has("average", "mean", "avg");
+    const wantsSitesMedian = has("median");
+    let sitesStatPart = "";
+    if (wantsSitesAverage || wantsSitesMedian) {
+      if (!pool.length) {
+        sitesStatPart = ` No ${wantsSitesAverage ? "average" : "median"} sites to report across those 0 clients: none in that set.`;
+      } else {
+        const values = pool.map((r) => r.sites).sort((a, b) => a - b);
+        const average = (Math.round((totalSites / pool.length) * 10) / 10).toFixed(1);
+        const median = pool.length % 2
+          ? values[(pool.length - 1) / 2]
+          : (values[pool.length / 2 - 1] + values[pool.length / 2]) / 2;
+        sitesStatPart = wantsSitesAverage && wantsSitesMedian
+          ? ` Average sites across those ${pool.length} clients: ${average} per client, median ${median}.`
+          : wantsSitesAverage
+            ? ` Average sites across those ${pool.length} clients: ${average} per client.`
+            : ` Median sites across those ${pool.length} clients: ${median} per client.`;
+      }
+    }
     return finish(
       `${stateLabel}Sites per client${scopeSuffix}: ${totalSites} sites across ${pool.length} clients: `
-      + `${ordered.length ? ordered.map((r) => `${r.label} ${r.sites}`).join("; ") : "none"}.${distributionPart}${sitesSharePart}`,
+      + `${ordered.length ? ordered.map((r) => `${r.label} ${r.sites}`).join("; ") : "none"}.${distributionPart}${sitesSharePart}${sitesStatPart}`,
       ordered);
   }
 

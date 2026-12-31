@@ -9600,3 +9600,71 @@ test('144) ask devices/users beside state states metric share, sites distributio
   assert.match(ask('stale clients by tier share').answer,
     /^Stale Clients by tier: Tier 1 \(Foundation Care\) 1, 10%/);
 });
+
+test('145) ask average/median beside region, bare state, and sites in every scope', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-145-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: BC 482 devices / 6 clients
+  // (average 80.3, median 60), BC 332 users (average 55.3);
+  // stale/flagged/verified pool is all 10 (863 devices,
+  // average 86.3, median 60), missing-info 467 / 7 (66.7),
+  // fresh pool empty; sites fleet 17 / 10 (1.7, median 1),
+  // BC 13 / 6 (2.2, median 1.5), Canada 15 / 8 (1.9),
+  // Lucia 5 / 4 (1.3). Before, region and sites forms stated
+  // only the total/share and bare-state forms answered the
+  // queue list, so the average/median asked for never appeared.
+  assert.match(ask('BC average devices share').answer,
+    /That is 55\.9% of all devices \(482 of 863 devices across 10 clients\) .*\. Average devices across those 6 clients: 80\.3 per client\.$/);
+  assert.match(ask('BC median devices').answer,
+    /Total devices across those 6 clients: 482 .*\. Median devices across those 6 clients: 60 per client\.$/);
+  assert.match(ask('BC average users share').answer,
+    /Average users across those 6 clients: 55\.3 per client\.$/);
+  assert.match(ask('BC stale average devices').answer,
+    /Average devices across those 6 clients: 80\.3 per client\.$/);
+  assert.match(ask('Ontario average devices').answer,
+    /Total devices across those 0 clients: 0\. No average devices to report across those 0 clients: none in that set\.$/);
+  assert.match(ask('stale average devices share').answer,
+    /That is 100% of all devices \(863 of 863 devices across 10 clients\)\. Average devices across those 10 clients: 86\.3 per client\./);
+  assert.match(ask('stale median devices').answer,
+    /Median devices across those 10 clients: 60 per client\./);
+  assert.match(ask('flagged average devices').answer,
+    /Average devices across those 10 clients: 86\.3 per client\./);
+  assert.match(ask('missing info average devices').answer,
+    /Total devices across missing info clients: 467 devices total across 7 clients .*\. Average devices across those 7 clients: 66\.7 per client\./);
+  assert.match(ask('missing info median users').answer,
+    /Median users across those 7 clients: 21 per client\./);
+  assert.match(ask('fresh median users').answer,
+    /Total users across fresh clients: 0 users \(no fresh clients\)\. No median users to report across those 0 clients: none in that set\./);
+  assert.match(ask('average sites per client').answer,
+    /^Sites per client: 17 sites across 10 clients: .*\. Average sites across those 10 clients: 1\.7 per client\.$/);
+  assert.match(ask('median sites').answer,
+    /Median sites across those 10 clients: 1 per client\.$/);
+  assert.match(ask('BC average sites').answer,
+    /Average sites across those 6 clients: 2\.2 per client\.$/);
+  assert.match(ask('BC median sites').answer,
+    /Median sites across those 6 clients: 1\.5 per client\.$/);
+  assert.match(ask('Canada average sites share').answer,
+    /That is 88\.2% of all sites \(15 of 17 sites across 10 clients\)\. Average sites across those 8 clients: 1\.9 per client\.$/);
+  assert.match(ask('Lucia average sites').answer,
+    /Average sites across those 4 clients: 1\.3 per client\.$/);
+  assert.match(ask('fresh average sites').answer,
+    /^Fresh Sites per client: 0 sites across 0 clients: none\. No average sites to report across those 0 clients: none in that set\.$/);
+  // Guards: group-average, benchmark, plain total and plain
+  // sites forms keep their exact readings.
+  assert.match(ask('average devices of stale clients per stack').answer,
+    /average 32\.5 per client/);
+  assert.match(ask('clients above average devices').answer,
+    /Clients above average in devices \(2 of 10, average 86\.3 devices per client\): CL-002 .* 276; CL-007 .* 272\./);
+  assert.doesNotMatch(ask('stale devices total').answer,
+    /Average devices across those/);
+  assert.doesNotMatch(ask('BC devices total').answer,
+    /Average devices across those/);
+  assert.match(ask('BC sites kitne hai').answer,
+    /^Sites per client \(in BC\): 13 sites across 6 clients: .*CL-010 .* 1\.$/);
+  assert.match(ask('average maturity').answer,
+    /Average maturity: 2\.9\/5 across 10 clients\.$/);
+});
