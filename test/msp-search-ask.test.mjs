@@ -7282,3 +7282,53 @@ test('90) ask bare queue list + stack/compliance share denominator', (t) => {
     /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue/);
   assert.match(ask('what can you do').answer, /Ask me about the synthetic MSP graph/);
 });
+
+test('91) ask ordinal share headline + client bare share', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-ordshare-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, ordinal share headlines carried no percentage
+  // (only the list below did) and client-subject bare share
+  // fell to a generic matched list / node card. QA-derived
+  // from graph.json: 863 devices; second stack ARCH-01 334
+  // (38.7%), second compliance Cyber insurance 330 (38.2%),
+  // fourth compliance PCI/PIPEDA 62 each (7.2%), last stack
+  // ARCH-07 4 (0.5%), second manager Tom Becker 272 (31.5%),
+  // top client CL-002 276 (32.0%), second client CL-007 272
+  // (31.5%), bottom clients CL-008/CL-010 4 each (0.5%).
+  assert.match(ask('second stack by share').answer,
+    /Second largest stack archetype by total devices: Decision Record DR-ARCH-01: Harbour Standard \(334 devices total across 2 clients, 38\.7% of all devices, rank 2 of 5 stacks\)/);
+  assert.match(ask('dusra stack share mein').answer, /38\.7% of all devices, rank 2 of 5 stacks/);
+  assert.match(ask('second compliance by share').answer,
+    /Cyber insurance security requirements \(330 devices total across 2 clients, 38\.2% of all devices, rank 2 of 5 compliance frameworks\)/);
+  assert.match(ask('fourth compliance by share').answer,
+    /Fourth distinct level by total devices per compliance framework: PCI DSS card payments and PIPEDA privacy \(62 devices total each, 7\.2% of all devices each;/);
+  assert.match(ask('last stack by share').answer,
+    /Last stack archetype by total devices: Decision Record DR-ARCH-07: Practical Value \(4 devices total across 1 client, 0\.5% of all devices;/);
+  assert.match(ask('second manager by share').answer,
+    /Second distinct level by devices per manager: Tom Becker \(272 devices across 1 client, 31\.5% of all devices;/);
+  assert.match(ask('second tech lead by users share').answer,
+    /Second distinct level by users per tech lead: Yuki Tanabe \(227 users across 4 clients, 40\.2% of all users;/);
+  assert.match(ask('top client by share').answer,
+    /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0% of all devices, across 10 clients\)/);
+  assert.match(ask('second client by share').answer,
+    /Second largest client by devices: CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices, rank 2 of 10 clients, 863 devices total\)/);
+  assert.match(ask('sabse zyada share wala client').answer,
+    /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0% of all devices/);
+  assert.match(ask('last client by share').answer,
+    /Last client by devices: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(4 devices each, 0\.5% of all devices each,/);
+  assert.match(ask('clients by share').answer,
+    /CL-002 · Alder Manufacturing 276 \(32\.0% of all devices\); CL-007 · Ahmed Medical Clinic 272 \(31\.5% of all devices\)/);
+  // Guards: share-of-clients and sharing-a-holder keep their
+  // own answers; plain ordinal without share stays bare.
+  assert.match(ask('top managers by share of clients').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.match(ask('which clients share the same manager').answer,
+    /Clients sharing a manager: Harpreet Gill \(4\)/);
+  assert.doesNotMatch(ask('second manager by devices').answer,
+    /Tom Becker \(272 devices across 1 client, 31\.5%/);
+  assert.match(ask('stale queue dikhao').answer, /Stale records \(10, oldest first\): CL-001/);
+});

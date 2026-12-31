@@ -2980,18 +2980,28 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // sharing-a-holder form ("clients share the same manager"),
   // client-share ("by share of clients") and state/open-
   // question shares on their own paths.
+  // Client-subject bare share ("top client by share", "second
+  // client by share", Hinglish "sabse zyada share wala
+  // client") ranks clients by share of total devices too;
+  // before, the client token excluded it and a generic matched
+  // list / node card answered. Client and group subjects stay
+  // mutually exclusive so "top managers by share of clients"
+  // keeps the client-count reading.
+  const bareShareGroupSubject = meaningful.some((t) =>
+    ["manager", "managers", "manages", "managed", "tech",
+      "cities", "city", "locations", "location", "regions",
+      "region", "industries", "industry", "stacks", "stack",
+      "compliance", "frameworks", "framework", "province",
+      "provinces"].includes(t));
+  const bareShareClientSubject = meaningful.some((t) =>
+    ["clients", "client"].includes(t));
   const wantsBareShareRanking = footprintMetricAsk === null &&
     meaningful.includes("share") &&
     !meaningful.some((t) => ["same", "shared", "sharing",
-      "clients", "client", "records", "record", "fresh",
-      "stale", "missing", "questions", "question", "open",
-      "ratio", "ratios"].includes(t)) &&
-    meaningful.some((t) => ["manager", "managers", "manages",
-      "managed", "tech", "cities", "city", "locations",
-      "location", "regions", "region", "industries",
-      "industry", "stacks", "stack", "compliance",
-      "frameworks", "framework", "province", "provinces"]
-      .includes(t));
+      "records", "record", "fresh", "stale", "missing",
+      "questions", "question", "open", "ratio", "ratios"]
+      .includes(t)) &&
+    (bareShareGroupSubject !== bareShareClientSubject);
   // State-scoped group footprint ("total users of stale clients
   // per account manager?", "which city has the most users in
   // clients with missing information?", "average devices of
@@ -4419,7 +4429,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             groupValue(r) === levels[0]).map((r) => r.name);
           headline = wantsGroupAverage
             ? `${label} ${group.noun} by average ${metric} per client: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} average per client${picks.length > 1 ? " each" : `, ${picks[0].sum} total across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"}`}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `
-            : `${label} ${group.noun} by total ${metric}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total${picks.length > 1 ? " each" : ` across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"}`}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `;
+            : `${label} ${group.noun} by total ${metric}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total${picks.length > 1 ? " each" : ` across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"}`}${wantsGroupShare ? `, ${groupSharePct(level)}${picks.length > 1 ? " each" : ""}` : ""}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `;
         } else {
           headline = `${label} ${group.noun} by ${wantsGroupAverage ? "average " : "total "}${metric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
         }
@@ -4440,10 +4450,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
               : `${level} ${metric} average per client (${picks[0].sum} total across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"})`;
             headline = `${capWord} distinct level by average ${metric} per ${group.noun}: ${picks.map((r) => r.name).join(" and ")} (${figure}; top level ${levels[0]} held by ${topNames.join(" and ")}). `;
           } else if (picks.length > 1) {
-            headline = `${capWord} distinct level by total ${metric} per ${group.noun}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total each; top level ${levels[0]} held by ${topNames.join(" and ")}). `;
+            headline = `${capWord} distinct level by total ${metric} per ${group.noun}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total each${wantsGroupShare ? `, ${groupSharePct(level)} each` : ""}; top level ${levels[0]} held by ${topNames.join(" and ")}). `;
           } else {
             const pick = picks[0];
-            headline = `${capWord} ${wantsFewestSum ? "smallest" : "largest"} ${group.noun} by total ${metric}: ${pick.name} (${pick.sum} ${metric} total across ${pick.rows.length} client${pick.rows.length === 1 ? "" : "s"}, rank ${groupOrdinal} of ${sums.length} ${group.label.toLowerCase()}). `;
+            headline = `${capWord} ${wantsFewestSum ? "smallest" : "largest"} ${group.noun} by total ${metric}: ${pick.name} (${pick.sum} ${metric} total across ${pick.rows.length} client${pick.rows.length === 1 ? "" : "s"}${wantsGroupShare ? `, ${groupSharePct(pick.sum)}` : ""}, rank ${groupOrdinal} of ${sums.length} ${group.label.toLowerCase()}). `;
           }
         } else {
           headline = `${capWord} distinct level by ${wantsGroupAverage ? "average " : "total "}${metric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
@@ -4854,7 +4864,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         !(sliceN && sliceN > 1) &&
         meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) &&
         meaningful.some((t) => ["largest", "biggest", "most", "highest",
-          "smallest", "fewest", "least", "lowest"].includes(t)) &&
+          "top", "smallest", "fewest", "least", "lowest"].includes(t)) &&
         !meaningful.some((t) => ["manager", "managers", "manages", "managed",
           "tech", "lead", "leads"].includes(t));
       // Distribution-statistics asks ("standard deviation of
@@ -5306,11 +5316,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
               const picks = ordered.filter((h) => valueOf(h) === level);
               const topHolders = ordered.filter((h) =>
                 valueOf(h) === levels[0]).map((h) => h.holder);
+              // Ordinal share asks ("second manager by share")
+              // carry the percentage in the headline like the
+              // most/fewest and reverse forms; before, only the
+              // list below showed it.
               const figure = picks.length > 1
-                ? `${level} ${footprintMetric} each`
+                ? `${level} ${footprintMetric} each${roleShare ? `, ${roleSharePct(level)} each` : ""}`
                 : wantsFootprintAverage
                   ? `${level} ${footprintMetric} average per client (${picks[0].sum} total across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"})`
-                  : `${level} ${footprintMetric} across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"}`;
+                  : `${level} ${footprintMetric} across ${picks[0].clients.length} client${picks[0].clients.length === 1 ? "" : "s"}${roleShare ? `, ${roleSharePct(level)}` : ""}`;
               roleHeadline = `${capWord} distinct level by ${footprintMetric} per ${group.noun}: ${picks.map((h) => h.holder).join(" and ")} (${figure}; top level ${levels[0]} held by ${topHolders.join(" and ")}).`;
             } else {
               roleHeadline = `${capWord} distinct level by ${footprintMetric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
@@ -5346,7 +5360,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         if (rev <= levels.length) {
           const level = levels[rev - 1];
           const picks = ascending.filter((r) => r.count === level);
-          parts.push(`${label} client by ${footprintMetric}: ${picks.map((r) => r.label).join(" and ")} (${level} ${footprintMetric}${picks.length > 1 ? " each" : ""}, distinct level ${rev} from the bottom of ${levels.length} distinct levels across ${clientCount} clients, ${total} ${footprintMetric} total).`);
+          parts.push(`${label} client by ${footprintMetric}: ${picks.map((r) => r.label).join(" and ")} (${level} ${footprintMetric}${picks.length > 1 ? " each" : ""}${meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) && total > 0 ? `, ${(Math.round((level / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric}${picks.length > 1 ? " each" : ""}` : ""}, distinct level ${rev} from the bottom of ${levels.length} distinct levels across ${clientCount} clients, ${total} ${footprintMetric} total).`);
         } else {
           parts.push(`${label} client by ${footprintMetric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}) across ${clientCount} clients.`);
         }
@@ -5354,7 +5368,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const ranked = wantsFewest ? ascending : clientFootprintRanking;
         const pick = ranked[ordinal - 1];
         const word = ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) => ordinalWordFor(parseInt(d, 10)));
-        parts.push(`${word[0].toUpperCase()}${word.slice(1)} ${wantsFewest ? "smallest" : "largest"} client by ${footprintMetric}: ${pick.label} (${pick.count} ${footprintMetric}, rank ${ordinal} of ${clientCount} clients, ${total} ${footprintMetric} total).`);
+        parts.push(`${word[0].toUpperCase()}${word.slice(1)} ${wantsFewest ? "smallest" : "largest"} client by ${footprintMetric}: ${pick.label} (${pick.count} ${footprintMetric}${meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) && total > 0 ? `, ${(Math.round((pick.count / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric}` : ""}, rank ${ordinal} of ${clientCount} clients, ${total} ${footprintMetric} total).`);
       } else if (wantsRange) {
         const smallest = ascending[0];
         const largest = clientFootprintRanking[0];
@@ -5390,7 +5404,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const ordered = isAscending ? ascending : clientFootprintRanking;
         parts.push(`Clients sorted by ${footprintMetric} ${isAscending ? "ascending" : "descending"} (${clientCount}): ${ordered.map((r) => `${r.label} ${r.count}`).join("; ")}.`);
       } else {
-        parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => footprintMetric === "users+devices" ? `${r.label} ${r.count} (${r.users} users + ${r.devices} devices)` : `${r.label} ${r.count}`).join("; ")}.`);
+        const listShare = footprintMetric !== "users+devices" &&
+          meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) && total > 0;
+        parts.push(`${headline} ${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} per client (${total} ${footprintMetric} total across ${clientCount} clients): ${clientFootprintRanking.map((r) => footprintMetric === "users+devices" ? `${r.label} ${r.count} (${r.users} users + ${r.devices} devices)` : `${r.label} ${r.count}${listShare ? ` (${(Math.round((r.count / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric})` : ""}`).join("; ")}.`);
       }
     } else {
       parts.push(`No client footprint facts record ${footprintMetric} counts yet.`);
