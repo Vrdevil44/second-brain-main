@@ -10182,3 +10182,49 @@ test('157) ask ordinal+threshold group, maturity/status threshold', (t) => {
   assert.match(ask('dusri maturity users ke hisaab se').answer,
     /^Second distinct level by total users per maturity score: maturity 3\/5/);
 });
+
+test('158) ask bare status/tier/contract-status threshold+ordinal', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-158-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: status devices Active and
+  // steady 798 (8 clients), At-risk or remediation 58,
+  // Legacy contract 7; tier devices Tier 2 700, Tier 3 94,
+  // Tier 4 62, Tier 1 7. Before, bare status threshold/
+  // ordinal was hijacked by the client threshold/ordinal,
+  // "statuses" fell to matched-record noise, tier
+  // ordinal+threshold dropped the ordinal, Hinglish "dusra
+  // tier 200 se zyada devices" answered "Tier 200: none",
+  // and contract-status threshold/ordinal got the expiry
+  // list.
+  assert.match(ask('status with more than 100 devices').answer,
+    /^Statuses with more than 100 devices \(1 of 3\): Active and steady 798 devices across 8 clients\. Clients by status:/);
+  assert.match(ask('statuses with more than 50 devices').answer,
+    /^Statuses with more than 50 devices \(2 of 3\): Active and steady 798 devices across 8 clients; At-risk or remediation 58 devices across 1 client\./);
+  assert.match(ask('second status with more than 50 devices').answer,
+    /^Second distinct level by total devices per status: At-risk or remediation \(58 devices total across 1 client; top level 798 held by Active and steady\)\./);
+  assert.match(ask('dusra status 50 se zyada devices').answer,
+    /^Second distinct level by total devices per status: At-risk or remediation/);
+  assert.match(ask('second tier with more than 200 devices').answer,
+    /^Second distinct level by total devices per tier with more than 200 devices: none, there is only 1 distinct level \(700\) among tiers with more than 200 devices\. Clients by tier:/);
+  assert.match(ask('dusra tier 200 se zyada devices').answer,
+    /^Second distinct level by total devices per tier with more than 200 devices: none/);
+  assert.match(ask('contract status with more than 100 devices').answer,
+    /^Contract statuses with more than 100 devices \(1 of 3\): Active and steady 798 devices across 8 clients\. Clients by contract status:/);
+  assert.match(ask('second contract status with more than 50 devices').answer,
+    /^Second distinct level by total devices per contract status: At-risk or remediation \(58 devices total across 1 client; top level 798 held by Active and steady\)\./);
+  // Guards: client threshold/ordinal, named tier, and
+  // contract expiry keep their readings.
+  assert.match(ask('clients with more than 100 devices').answer,
+    /Clients with more than 100 devices \(2 of 10\): CL-002/);
+  assert.match(ask('second largest client by devices').answer,
+    /Second largest client by devices: CL-007/);
+  assert.match(ask('tier 2 clients').answer,
+    /^Tier 2 \(Complete Care\) clients \(6 of 10\):/);
+  assert.match(ask('contract expiry sabse pehle').answer,
+    /Earliest contract expiry: CL-003/);
+  assert.match(ask('second tier by devices').answer,
+    /^Second distinct level by total devices per tier: Tier 3 \(Advanced Care\) \(94 devices/);
+});

@@ -11173,7 +11173,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ["foundation care", 1], ["complete care", 2],
     ["advanced care", 3], ["regulated assurance", 4]
   ].find(([phrase]) => lower.includes(phrase));
-  const tierNumberMatch = lower.match(/\btier[-\s]?(\d+)\b/);
+  // "dusra tier 200 se zyada devices": the number after tier
+  // is a threshold value, not a tier number; before, this
+  // answered "Tier 200 clients: none".
+  const tierNumberMatch = /\btier[-\s]?\d+\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/.test(lower)
+    ? null
+    : lower.match(/\btier[-\s]?(\d+)\b/);
   const tierIntent = has("tier", "tiers") || Boolean(tierNameAsk);
   const maturityIntent = has("maturity", "mature");
   // "legacy contract wala client" names the legacy stack/status,
@@ -11188,8 +11193,21 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     || has("remediation");
   const steadyIntent = lower.includes("active and steady")
     || (has("steady") && has("clients", "client"));
-  const statusIntent = atRiskIntent || steadyIntent
-    || (has("status") && (has("by", "distribution", "wise", "groups", "group",
+  // Bare status beside a threshold or ordinal+metric
+  // ("status with more than 100 devices", "second status
+  // with more than 50 devices", "statuses with more than 50
+  // devices", Hinglish "dusra status 50 se zyada devices")
+  // is the profile-status group ask; before, it never
+  // triggered this builder and a client threshold/ordinal
+  // (or matched-record noise) hijacked the answer.
+  const statusGroupAsk = has("status", "statuses")
+    && (/\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+\d[\d,]*\s+(users?|devices?)\b/.test(lower)
+      || /\b\d[\d,]*\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/.test(lower)
+      || /\b(kam se kam|zyada se zyada)\s+\d[\d,]*\s+(users?|devices?)\b/.test(lower)
+      || (has("devices", "device", "users", "user")
+        && tokens.some((t) => ordinalLookup()[t])));
+  const statusIntent = atRiskIntent || steadyIntent || statusGroupAsk
+    || (has("status", "statuses") && (has("by", "distribution", "wise", "groups", "group",
         "share")
       || wantsPercentageAsk(tokens)
       || explicitIds.length === 1 || namedClient));
@@ -11577,35 +11595,46 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const TIER_ORDINALS = ordinalLookup();
       const tierOrdinalWord = tokens.find((t) => TIER_ORDINALS[t]);
       const tierOrdinal = tierOrdinalWord ? TIER_ORDINALS[tierOrdinalWord] : null;
-      if (tierThreshold && tierThreshold.metricWord.startsWith(metric.slice(0, -1))) {
-        const phrase = tierThreshold.phrase;
-        const n = Number(tierThreshold.value.replace(/,/g, ""));
-        const passes = (v) => phrase === "exactly" ? v === n
-          : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
-          : phrase === "at least" ? v >= n
-          : phrase === "at most" ? v <= n : v < n;
-        const shown = tierRows.filter((r) => passes(r.sum))
-          .sort((a, b) => b.sum - a.sum);
-        tierHeadline = `Tiers with ${phrase} ${n} ${metric} (${shown.length} of ${tierRows.length}): ${shown.length ? shown.map((r) => `Tier ${r.tier} (${r.name}) ${r.sum} ${metric} across ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
+      // Ordinal beside threshold ("second tier with more
+      // than 200 devices", Hinglish "dusra tier 200 se zyada
+      // devices") ranks within the passing tiers, mirroring
+      // maturity/status; before, the threshold headline
+      // answered and the ordinal was dropped.
+      const tierFilter = tierThreshold
+        && tierThreshold.metricWord.startsWith(metric.slice(0, -1))
+        ? (() => {
+            const phrase = tierThreshold.phrase;
+            const n = Number(tierThreshold.value.replace(/,/g, ""));
+            const passes = (v) => phrase === "exactly" ? v === n
+              : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
+              : phrase === "at least" ? v >= n
+              : phrase === "at most" ? v <= n : v < n;
+            return { phrase, n, pool: tierRows.filter((r) => passes(r.sum)) };
+          })()
+        : null;
+      if (tierFilter && !(tierOrdinal && tierOrdinal > 1)) {
+        const shown = [...tierFilter.pool].sort((a, b) => b.sum - a.sum);
+        tierHeadline = `Tiers with ${tierFilter.phrase} ${tierFilter.n} ${metric} (${shown.length} of ${tierRows.length}): ${shown.length ? shown.map((r) => `Tier ${r.tier} (${r.name}) ${r.sum} ${metric} across ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
       } else if (tierOrdinal && tierOrdinal > 1) {
         // Ordinal ranks distinct metric levels, ties named
         // together, like the group ordinal branch; "first
         // tier" keeps the winner reading below.
+        const rows = tierFilter ? tierFilter.pool : tierRows;
         const ascending = has("fewest", "least", "lowest", "smallest", "kam")
           && !has("most", "highest", "largest", "biggest", "sabse");
-        const levels = [...new Set(tierRows.map((r) => r.sum))]
+        const levels = [...new Set(rows.map((r) => r.sum))]
           .sort((a, b) => ascending ? a - b : b - a);
         const word = tierOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
           ordinalWordFor(parseInt(d, 10)));
         const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
         if (tierOrdinal <= levels.length) {
           const level = levels[tierOrdinal - 1];
-          const picks = tierRows.filter((r) => r.sum === level);
-          const topNames = tierRows.filter((r) => r.sum === levels[0])
+          const picks = rows.filter((r) => r.sum === level);
+          const topNames = rows.filter((r) => r.sum === levels[0])
             .map((r) => `Tier ${r.tier} (${r.name})`);
           tierHeadline = `${capWord} distinct level by total ${metric} per tier: ${picks.map((r) => `Tier ${r.tier} (${r.name})`).join(" and ")} (${level} ${metric} total${picks.length > 1 ? " each" : ` across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}`}; ${ascending ? "bottom" : "top"} level ${levels[0]} held by ${topNames.join(" and ")}). `;
         } else {
-          tierHeadline = `${capWord} distinct level by total ${metric} per tier: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+          tierHeadline = `${capWord} distinct level by total ${metric} per tier${tierFilter ? ` with ${tierFilter.phrase} ${tierFilter.n} ${metric}` : ""}: none, there ${levels.length === 1 ? "is" : "are"} only ${levels.length} distinct level${levels.length === 1 ? "" : "s"} (${levels.join(", ")})${tierFilter ? ` among tiers with ${tierFilter.phrase} ${tierFilter.n} ${metric}` : ""}. `;
         }
       } else if (has("most", "highest", "largest", "biggest", "sabse")
         || has("fewest", "least", "lowest", "smallest", "kam")) {
@@ -11773,9 +11802,22 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // contract-status distribution with each slice stated,
     // mirroring tier/maturity share; before, the expiry list
     // answered and the share word was dropped.
-    if ((wantsShare || (has("by") && profileMetric)) && !startAsk
-      && !has("earliest", "first", "pehle", "soonest", "jaldi", "next",
-        "latest", "last", "baad", "furthest")) {
+    // Threshold/ordinal beside contract status ("contract
+    // status with more than 100 devices", "second contract
+    // status with more than 50 devices") is the same
+    // profile-status group ask, labelled contract status;
+    // before, the expiry list answered and both the status
+    // word and the threshold/ordinal were dropped.
+    const contractStatusGroupAsk = has("status", "statuses") && profileMetric
+      && (/\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+\d[\d,]*\s+(users?|devices?)\b/.test(lower)
+        || /\b\d[\d,]*\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/.test(lower)
+        || /\b(kam se kam|zyada se zyada)\s+\d[\d,]*\s+(users?|devices?)\b/.test(lower)
+        || tokens.some((t) => ordinalLookup()[t]));
+    if ((wantsShare || (has("by") && profileMetric)
+      || contractStatusGroupAsk) && !startAsk
+      && !has("earliest", "pehle", "soonest", "jaldi", "next",
+        "latest", "last", "baad", "furthest")
+      && !(has("first") && !contractStatusGroupAsk)) {
       const statuses = [...new Set(pool.map((r) => r.status))];
       const parts = statuses.map((status) => {
         const atStatus = pool.filter((r) => r.status === status);
@@ -11783,8 +11825,68 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           ? `, ${atStatus.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(atStatus)}` : "";
         return `${status} ${atStatus.length}, ${sharePercent(atStatus.length, pool.length)}${metricPart} (${listOf(atStatus)})`;
       });
+      let contractHeadline = "";
+      if (contractStatusGroupAsk && pool.length
+        && !has("average", "avg", "mean", "median")) {
+        const CONTRACT_ORDINALS = ordinalLookup();
+        const ordWord = tokens.find((t) => CONTRACT_ORDINALS[t]);
+        const ord = ordWord ? CONTRACT_ORDINALS[ordWord] : null;
+        const cThresholdEn = lower.match(
+          /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+        const cThresholdHi = cThresholdEn ? null
+          : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+            || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+        const cThreshold = cThresholdEn
+          ? { phrase: cThresholdEn[1], value: cThresholdEn[2], metricWord: cThresholdEn[3] }
+          : cThresholdHi
+            ? (/^\d/.test(cThresholdHi[1])
+              ? { phrase: cThresholdHi[2] === "kam" ? "fewer than" : "more than",
+                  value: cThresholdHi[1], metricWord: cThresholdHi[3] }
+              : { phrase: cThresholdHi[1] === "kam se kam" ? "at least" : "at most",
+                  value: cThresholdHi[2], metricWord: cThresholdHi[3] })
+            : null;
+        const cRowsAll = statuses.map((status) => {
+          const atStatus = pool.filter((r) => r.status === status);
+          return { status, clients: atStatus.length,
+            sum: atStatus.reduce((sum, r) => sum + r[profileMetric], 0) };
+        });
+        const cFilter = cThreshold
+          && cThreshold.metricWord.startsWith(profileMetric.slice(0, -1))
+          ? (() => {
+              const phrase = cThreshold.phrase;
+              const n = Number(cThreshold.value.replace(/,/g, ""));
+              const passes = (v) => phrase === "exactly" ? v === n
+                : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
+                : phrase === "at least" ? v >= n
+                : phrase === "at most" ? v <= n : v < n;
+              return { phrase, n, pool: cRowsAll.filter((r) => passes(r.sum)) };
+            })()
+          : null;
+        if (cFilter && !(ord && ord > 1)) {
+          const shown = [...cFilter.pool].sort((a, b) => b.sum - a.sum);
+          contractHeadline = `Contract statuses with ${cFilter.phrase} ${cFilter.n} ${profileMetric} (${shown.length} of ${cRowsAll.length}): ${shown.length ? shown.map((r) => `${r.status} ${r.sum} ${profileMetric} across ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
+        } else if (ord && ord > 1) {
+          const rows = cFilter ? cFilter.pool : cRowsAll;
+          const ascending = has("fewest", "least", "lowest", "smallest", "kam")
+            && !has("most", "highest", "largest", "biggest", "sabse");
+          const levels = [...new Set(rows.map((r) => r.sum))]
+            .sort((a, b) => ascending ? a - b : b - a);
+          const word = ordWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+            ordinalWordFor(parseInt(d, 10)));
+          const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+          if (ord <= levels.length) {
+            const level = levels[ord - 1];
+            const picks = rows.filter((r) => r.sum === level);
+            const topNames = rows.filter((r) => r.sum === levels[0])
+              .map((r) => r.status);
+            contractHeadline = `${capWord} distinct level by total ${profileMetric} per contract status: ${picks.map((r) => r.status).join(" and ")} (${level} ${profileMetric} total${picks.length > 1 ? " each" : ` across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}`}; ${ascending ? "bottom" : "top"} level ${levels[0]} held by ${topNames.join(" and ")}). `;
+          } else {
+            contractHeadline = `${capWord} distinct level by total ${profileMetric} per contract status${cFilter ? ` with ${cFilter.phrase} ${cFilter.n} ${profileMetric}` : ""}: none, there ${levels.length === 1 ? "is" : "are"} only ${levels.length} distinct level${levels.length === 1 ? "" : "s"} (${levels.join(", ")})${cFilter ? ` among contract statuses with ${cFilter.phrase} ${cFilter.n} ${profileMetric}` : ""}. `;
+          }
+        }
+      }
       return finish(
-        `Clients by contract status${scopeSuffix}: ${parts.length ? parts.join("; ") : "none"}.`,
+        `${contractHeadline}Clients by contract status${scopeSuffix}: ${parts.length ? parts.join("; ") : "none"}.`,
         pool);
     }
     const earliest = has("earliest", "first", "pehle", "soonest", "jaldi", "next");
