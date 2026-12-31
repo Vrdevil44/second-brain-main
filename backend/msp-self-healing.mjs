@@ -13415,8 +13415,9 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (contractIntent) {
     const pool = applyState(scoped).filter((r) => r.contractEnd);
     const yearMatch = lower.match(/\b(20\d{2})\b/);
-    const startAsk = has("start", "started", "shuru", "began", "begin",
-      "oldest", "newest", "joined", "join", "onboarded", "onboarding");
+    const startAsk = has("start", "starts", "starting", "started", "shuru",
+      "began", "begin", "oldest", "newest", "joined", "join",
+      "onboarded", "onboarding");
     const dateOf = (r) => startAsk ? r.contractStart : r.contractEnd;
     const ordered = [...pool].sort((a, b) =>
       dateOf(a).localeCompare(dateOf(b)) || a.shortId.localeCompare(b.shortId));
@@ -13427,6 +13428,37 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // duration word was dropped.
     const durationAsk = /\b(duration|longest|shortest|lambi|lamba|lambe)\b/.test(lower)
       || (has("smallest") && has("contract", "contracts"));
+    // Average/median duration ("average contract duration",
+    // "median contract length", "how long is the average
+    // contract", "contract ki ausat duration kitni hai") wants
+    // the stat itself; before, the longest-contract headline
+    // or the expiry roster answered and the stat word was
+    // dropped. A named metric/status keeps its own reading.
+    const durationStat = has("median") ? "Median"
+      : has("average", "avg", "mean") ? "Average" : null;
+    if (durationStat && pool.length && !profileMetric && !profileRatio
+      && !has("status", "statuses", "longest", "shortest", "expiry",
+        "expire", "expires", "expiring", "renewal")
+      && /\b(duration|length|long|lambi|lamba|lambe|contract|contracts)\b/.test(lower)) {
+      const daysOf = (r) => Math.round(
+        (Date.parse(r.contractEnd) - Date.parse(r.contractStart)) / 86400000);
+      const allDays = pool.map(daysOf).sort((a, b) => a - b);
+      const avgDays = allDays.reduce((sum, v) => sum + v, 0) / allDays.length;
+      const mid = Math.floor(allDays.length / 2);
+      const medDays = allDays.length % 2
+        ? allDays[mid] : (allDays[mid - 1] + allDays[mid]) / 2;
+      const fmtDays = (v) => v.toLocaleString("en-US",
+        { maximumFractionDigits: 1 });
+      const statDays = durationStat === "Median" ? medDays : avgDays;
+      const otherDays = durationStat === "Median" ? avgDays : medDays;
+      const otherWord = durationStat === "Median" ? "average" : "median";
+      return finish(
+        `${durationStat} contract duration${scopeSuffix}: `
+        + `${fmtDays(statDays)} days (about ${(statDays / 365.25).toFixed(1)} years) `
+        + `across ${pool.length} clients (${otherWord} ${fmtDays(otherDays)} days, `
+        + `about ${(otherDays / 365.25).toFixed(1)} years).`,
+        pool);
+    }
     if (durationAsk && pool.length) {
       const daysOf = (r) => Math.round(
         (Date.parse(r.contractEnd) - Date.parse(r.contractStart)) / 86400000);
@@ -13453,6 +13485,24 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return finish(
         `Contracts expiring in ${year}${scopeSuffix} (${count}): `
         + `${shown.length ? shown.map((r) => `${r.label} ${r.contractEnd}`).join("; ") : "none"}.`,
+        shown);
+    }
+    // Joined/started in a year ("how many clients joined in
+    // 2024", "clients that joined in 2023", "contracts
+    // starting in 2021") filters by contract start year,
+    // mirroring the expiring-in-year form; before, the
+    // most-recently-joined headline answered and the year
+    // was dropped. A superlative keeps its own reading.
+    if (yearMatch && startAsk && !has("oldest", "newest", "earliest",
+      "latest", "first", "last", "pehle", "baad")) {
+      const year = yearMatch[1];
+      const shown = ordered.filter((r) => r.contractStart.startsWith(year));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+        : `${shown.length} of ${pool.length}`;
+      return finish(
+        `${joinedAsk ? "Clients joined" : "Contracts starting"} in ${year}${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${r.contractStart}`).join("; ") : "none"}.`,
         shown);
     }
     // Bare share ("contract share kitna hai") wants the

@@ -11774,3 +11774,57 @@ test('198) ask bare sites metric + median maturity', (t) => {
   assert.match(ask('average maturity score kya hai').answer,
     /^Average maturity: 2\.9\/5 across 10 clients\./);
 });
+
+test('199) ask average/median contract duration + joined-in-year', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json contract dates: durations in days are
+  // 3288, 1461, 2191, 1461, 2191, 2192, 2192, 2191, 2922,
+  // 3287 (sum 23376, average 2337.6 days ~6.4 years, median
+  // (2191+2192)/2 = 2191.5 days ~6.0 years). Before, the
+  // longest-contract headline or the expiry roster answered
+  // and the average/median word was dropped.
+  assert.match(ask('What is the average contract duration?').answer,
+    /^Average contract duration: 2,337\.6 days \(about 6\.4 years\) across 10 clients \(median 2,191\.5 days, about 6\.0 years\)\./);
+  assert.match(ask('What is the median contract duration?').answer,
+    /^Median contract duration: 2,191\.5 days \(about 6\.0 years\) across 10 clients \(average 2,337\.6 days, about 6\.4 years\)\./);
+  assert.match(ask('average contract length').answer,
+    /^Average contract duration: 2,337\.6 days/);
+  assert.match(ask('how long is the average contract').answer,
+    /^Average contract duration: 2,337\.6 days/);
+  assert.match(ask('contract ki ausat duration kitni hai').answer,
+    /^Average contract duration: 2,337\.6 days/);
+
+  // QA joined years: 2024 = Alder 2024-08-28 + Birchfieldline
+  // 2024-10-17, 2023 = Ahmed 2023-04-12 only, 2021 = Rossi
+  // Foundation + MacLeod & Lindgren + Juniper, 2025 = none.
+  // Before, the most-recently-joined headline answered and
+  // the year was dropped.
+  assert.match(ask('How many clients joined in 2024?').answer,
+    /^Clients joined in 2024 \(2 of 10\): CL-002 · Alder Manufacturing 2024-08-28; CL-004 · Birchfieldline Hotel 2024-10-17\./);
+  assert.match(ask('clients that joined in 2023').answer,
+    /^Clients joined in 2023 \(1 of 10\): CL-007 · Ahmed Medical Clinic 2023-04-12\./);
+  assert.match(ask('contracts starting in 2021').answer,
+    /^Contracts starting in 2021 \(3 of 10\): CL-003 · Rossi Foundation 2021-05-13; CL-005 · MacLeod & Lindgren Engineering 2021-06-19; CL-008 · Juniper Machining 2021-09-24\./);
+  assert.match(ask('joined in 2025 clients').answer,
+    /^Clients joined in 2025 \(0 of 10\): none\./);
+  assert.match(ask('2024 mein kitne clients join hue').answer,
+    /^Clients joined in 2024 \(2 of 10\):/);
+
+  // Guards: superlatives, expiry year and other stats keep
+  // their readings.
+  assert.match(ask('longest contract').answer,
+    /Longest contract duration: CL-001 · Rossi Fabrication/);
+  assert.match(ask('which contracts expire in 2027').answer,
+    /Contracts expiring in 2027 \(4 of 10\):/);
+  assert.match(ask('most recently joined client').answer,
+    /Most recently joined: CL-004 · Birchfieldline Hotel 2024-10-17/);
+  assert.match(ask('who joined first').answer,
+    /First joined: CL-001 · Rossi Fabrication 2019-06-27/);
+  assert.match(ask('average users per client').answer,
+    /Average users per client: 56\.5/);
+});
