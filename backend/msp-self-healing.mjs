@@ -9975,6 +9975,98 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
     clientIds: rows.map((r) => r.id)
   };
 }
+// Plain-metric top/bottom/rank inside a resolved scope
+// ("top 3 clients by users in BC", "rank Lucia clients by
+// users", "bottom 3 clients by users among tier 2 clients")
+// and the unscoped rank/bottom forms ("rank clients by
+// devices", "bottom 2 clients by sites"): before, the ratio
+// builder claimed only "per" forms, so these dropped the
+// ranking and the scope builder's bare roster (or the sites
+// list, largest-first even for bottom) answered instead.
+// Unscoped top-N keeps the aggregate path with its combined
+// share; group rankings (by tier/manager/city) keep theirs.
+function buildScopedMetricRankAnswer(graph, cleanQ, poolShortIds, scopeLabel) {
+  const lower = cleanQ.toLowerCase();
+  if (/\bper\b/.test(lower)) return null;
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  const wantsRank = has("ranking", "rank", "ranked");
+  const topMatch = lower.match(/\b(top|bottom)\s*(\d+)?\b/);
+  if (!wantsRank && !topMatch) return null;
+
+  if (has("compare", "versus", "vs", "share", "percentage", "percent",
+    "average", "median", "total", "manager", "managers", "city",
+    "cities", "industry", "industries", "region", "regions",
+    "stack", "stacks", "province", "provinces", "location",
+    "locations", "maturity", "status", "statuses", "half")) return null;
+  if (has("tier", "tiers") && !/\btier\s*\d/i.test(cleanQ)) return null;
+  if (hasExclusionIntent(tokens)) return null;
+  // A named client's own rank ("what is CL-007 rank by
+  // devices") keeps the footprint path.
+  if (/\bcl-\d+\b/i.test(cleanQ)) return null;
+  const byMatch = lower.match(/\bby\s+(users?|devices?|sites?)\b/);
+  const metric = byMatch
+    ? (byMatch[1].startsWith("user") ? "users"
+      : byMatch[1].startsWith("device") ? "devices" : "sites")
+    : has("devices", "device") && !has("users", "user", "sites", "site") ? "devices"
+    : has("users", "user") && !has("devices", "device", "sites", "site") ? "users"
+    : has("sites", "site") && !has("devices", "device", "users", "user") ? "sites" : null;
+  if (!metric) return null;
+  if (!poolShortIds && topMatch?.[1] === "top" && !wantsRank
+    && metric !== "sites") return null;
+  const bottom = topMatch?.[1] === "bottom";
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const poolIds = poolShortIds
+    ? new Set(poolShortIds.map((id) => String(id).toUpperCase()))
+    : null;
+  const rows = nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-")
+      && (!poolIds
+        || poolIds.has(String(n.label || "").split(" ")[0].toUpperCase())))
+    .map((n) => {
+      for (const f of (Array.isArray(n.facts) ? n.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices(?:\s+across\s+(\d+)\s+site)?/);
+        if (m) return {
+          id: n.id, label: String(n.label || n.id),
+          users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, "")),
+          sites: m[3] ? Number(m[3]) : 0
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+  if (!rows.length) return null;
+  const ranked = [...rows].sort((a, b) =>
+    (bottom ? a[metric] - b[metric] : b[metric] - a[metric])
+    || a.label.localeCompare(b.label));
+  const scope = scopeLabel ? ` (${scopeLabel})` : "";
+  const detail = (r) => metric === "users"
+    ? `${r.users} users (${r.devices} devices, ${r.sites} site${r.sites === 1 ? "" : "s"})`
+    : metric === "devices"
+      ? `${r.devices} devices (${r.users} users, ${r.sites} site${r.sites === 1 ? "" : "s"})`
+      : `${r.sites} site${r.sites === 1 ? "" : "s"} (${r.users} users, ${r.devices} devices)`;
+  if (wantsRank && !topMatch) {
+    return {
+      text: `Ranking by ${metric}${scope}: ${ranked.map((r) => `${r.label} ${detail(r)}`).join("; ")}.`,
+      clientIds: rows.map((r) => r.id)
+    };
+  }
+  const n = Math.min(Number(topMatch[2] || 1), ranked.length);
+  let shown = ranked.slice(0, n);
+  // Ties at the cutoff are all named, never cut silently.
+  if (shown.length && shown.length < ranked.length) {
+    const cutoff = shown[shown.length - 1][metric];
+    shown = ranked.filter((r, i) => i < n || r[metric] === cutoff);
+  }
+  const tieNote = shown.length > n
+    ? ` (tie at the cutoff, ${shown.length} shown)` : "";
+  return {
+    text: `${bottom ? "Bottom" : "Top"} ${n} by ${metric}${scope}${tieNote}: ${shown.map((r) => `${r.label} ${detail(r)}`).join("; ")}.`,
+    clientIds: rows.map((r) => r.id)
+  };
+}
 // Superlative inside a footprint-threshold scope ("most
 // devices per user among clients with more than 50 users",
 // "fewest devices among clients with fewer than 50 users",
@@ -10048,6 +10140,9 @@ function buildThresholdScopedSuperlativeAnswer(graph, cleanQ, explicitIds = []) 
     if (!hasExclusionIntent(tokens)) return null;
     rows = rows.filter((r) => !explicitIds.includes(r.shortId));
   }
+  const metricRank = buildScopedMetricRankAnswer(
+    graph, cleanQ, rows.map((r) => r.shortId), scopeLabel);
+  if (metricRank) return metricRank;
   const ratio = /\b(devices?|users?)\s+per\s+(devices?|users?)\b/.test(lower);
   if (ratio) {
     if (!rows.length) {
@@ -11699,6 +11794,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // paths; this builder never ranks a queue.
   if (has("questions", "question", "queue", "changed", "changelog",
     "compare", "versus", "vs", "connections", "relations")) return null;
+  // Ranking BY sites ("top 2 Lucia clients by sites", "top 3
+  // clients by sites in BC") is a metric ranking inside
+  // whatever scope the person/target paths resolve, not the
+  // multi-site profile roster; before, this builder claimed
+  // it and the ranking ran over its multi-site pool only.
+  if (/\b(top|bottom|rank|ranking|ranked)\b/.test(lower)
+    && /\bby\s+sites?\b/.test(lower)
+    && !has("tier", "tiers", "maturity", "mature", "status",
+      "statuses", "contract", "contracts")) return null;
   // Named-client exclusion beside a profile group ("which
   // tier has most clients except CL-007", "clients except
   // CL-007 kis tier mein sabse zyada hain", "tier distribution
@@ -13471,6 +13575,7 @@ export function askSyntheticRecords({
     || siblingClients || targetFilter || rosterExclusion || compare)
     ? null
     : buildThresholdScopedSuperlativeAnswer(graph, search.q, explicitIds)
+      || buildScopedMetricRankAnswer(graph, search.q, null, "")
       || buildMetricSuperlativeAnswer(graph, search.q, evaluatedRecords, explicitIds);
   // A ratio superlative inside a scope an earlier builder
   // resolved re-ranks that builder's client set by the ratio
@@ -13496,7 +13601,9 @@ export function askSyntheticRecords({
               .replace(/\s+/, " ")
             : "those sibling clients";
       metricSuperlative = buildScopedRatioSuperlativeAnswer(
-        graph, search.q, claimed.clientIds, scopeLabel);
+        graph, search.q, claimed.clientIds, scopeLabel)
+        || buildScopedMetricRankAnswer(
+          graph, search.q, claimed.clientIds, scopeLabel);
     }
   }
   if (metricSuperlative) {

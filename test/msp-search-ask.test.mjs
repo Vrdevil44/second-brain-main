@@ -11062,3 +11062,43 @@ test('177) ask scoped average/median/top/rank ratio inside a resolved scope', (t
   assert.match(ask('average devices per user').answer,
     /Average devices per user: 1\.53 \(863 devices \/ 565 users across 10 clients\)/);
 });
+test('178) ask plain-metric top/bottom/rank inside a resolved scope', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-178-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Plain-metric ranking dropped the ranking and the scope
+  // builder's bare roster answered. QA-derived from
+  // graph.json: BC top users CL-007 187, CL-005 62, CL-006 40
+  // (CL-009 39 just misses); tier 2 bottom users tie at 2.
+  assert.match(ask('top 3 clients by users in BC').answer,
+    /^Top 3 by users \(.*BC.*\): CL-007 .* 187 users \(272 devices, 5 sites\); CL-005 .* 62 users .*; CL-006 .* 40 users /);
+  assert.match(ask('rank clients by devices in BC').answer,
+    /^Ranking by devices \(.*BC.*\): CL-007 .* 272 devices .*; CL-005 .* 82 devices .*; CL-006 .* 62 devices .*; CL-009 .* 58 devices .*; CL-008 .* 4 devices .*; CL-010 .* 4 devices /);
+  assert.match(ask('bottom 3 clients by users among tier 2 clients').answer,
+    /^Bottom 3 by users \(tier 2\): CL-008 .* 2 users .*; CL-010 .* 2 users .*; CL-004 .* 43 users /);
+  assert.match(ask('top 2 Lucia clients by sites').answer,
+    /^Top 2 by sites \(Lucia Fernandez's clients\) \(tie at the cutoff, 4 shown\): CL-005 .* 2 sites .*; CL-001 .* 1 site .*; CL-003 .* 1 site .*; CL-006 .* 1 site /);
+  assert.match(ask('rank Lucia clients by users').answer,
+    /^Ranking by users \(Lucia Fernandez's clients\): CL-005 .* 62 users .*; CL-006 .* 40 users .*; CL-001 .* 21 users .*; CL-003 .* 5 users /);
+  assert.match(ask('bottom 2 clients by devices in BC').answer,
+    /^Bottom 2 by devices \(.*BC.*\): CL-008 .* 4 devices .*; CL-010 .* 4 devices /);
+  assert.match(ask('top 3 clients by users among clients with more than 40 users').answer,
+    /^Top 3 by users \(clients with more than 40 users\): CL-007 .* 187 users .*; CL-002 .* 164 users .*; CL-005 .* 62 users /);
+  // Unscoped rank/bottom answer direct; unscoped top keeps
+  // the aggregate path with its combined share.
+  assert.match(ask('rank clients by devices').answer,
+    /^Ranking by devices: CL-002 .* 276 devices .*; CL-007 .* 272 devices /);
+  assert.match(ask('bottom 2 clients by sites').answer,
+    /^Bottom 2 by sites .*\(tie at the cutoff, 7 shown\)/);
+  assert.match(ask('top 3 clients by users').answer,
+    /Top 3 clients by users: CL-007 .* 187; CL-002 .* 164; CL-005 .* 62\. Combined: 413 of 565 users/);
+  // Guards: ratio ranking and group ranking keep their paths.
+  assert.match(ask('top 3 Lucia clients by devices per user').answer,
+    /^Top 3 by devices per user \(Lucia Fernandez's clients\): CL-001/);
+  assert.match(ask('average sites per client by tier').answer,
+    /^Sites by tier:/);
+});
