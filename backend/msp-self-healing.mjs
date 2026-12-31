@@ -1479,7 +1479,16 @@ const DEVANAGARI_WORDS = new Map([
   // and script place names matched nothing.
   ["कतार", "queue"], ["तीन", "teen"], ["दो", "do"],
   ["चार", "chaar"], ["पाँच", "paanch"], ["पांच", "paanch"],
-  ["कैलगरी", "calgary"], ["हेल्थकेयर", "healthcare"]
+  ["कैलगरी", "calgary"], ["हेल्थकेयर", "healthcare"],
+  // Tech-lead names + domain/list/sync/dump words in script
+  // ("यूकी/एमिली के क्लाइंट" totals + people cards,
+  // "डोमेन की सूची बताओ" trailing people cards, "सिंक/डंप
+  // कैसे करूँ" totals only): manager names were mapped,
+  // these fell out.
+  ["यूकी", "yuki"], ["एमिली", "emily"],
+  ["मार्कस", "marcus"], ["आयशा", "aisha"],
+  ["क्रिस", "chris"], ["डोमेन", "domains"],
+  ["सूची", "list"], ["सिंक", "sync"], ["डंप", "dump"]
 ]);
 // Punjabi in Gurmukhi script gets the same treatment onto
 // Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
@@ -1524,7 +1533,17 @@ const GURMUKHI_WORDS = new Map([
   ["ਕਰਾਂ", "karu"], ["ਕੇਵਿਨ", "kevin"],
   ["ਹਰਪ੍ਰੀਤ", "harpreet"], ["ਕਤਾਰ", "queue"],
   ["ਪਹਿਲਾ", "pehle"], ["ਤਿੰਨ", "teen"],
-  ["ਕੈਲਗਰੀ", "calgary"], ["ਹੈਲਥਕੇਅਰ", "healthcare"]
+  ["ਕੈਲਗਰੀ", "calgary"], ["ਹੈਲਥਕੇਅਰ", "healthcare"],
+  // Remaining manager/tech-lead names + domain/list/sync/
+  // dump/how words in script ("ਟੌਮ/ਲੂਸੀਆ/ਯੂਕੀ/ਐਮਿਲੀ ਦੇ
+  // ਕਲਾਇੰਟ" stray decision card, "ਡੋਮੇਨ ਕਿੰਨੇ ਹਨ" trailing
+  // matched list, "ਸਿੰਕ/ਡੰਪ ਕਿਵੇਂ ਕਰਾਂ" totals only).
+  ["ਟੌਮ", "tom"], ["ਲੂਸੀਆ", "lucia"],
+  ["ਯੂਕੀ", "yuki"], ["ਐਮਿਲੀ", "emily"],
+  ["ਮਾਰਕਸ", "marcus"], ["ਆਇਸ਼ਾ", "aisha"],
+  ["ਕ੍ਰਿਸ", "chris"], ["ਡੋਮੇਨ", "domains"],
+  ["ਸੂਚੀ", "list"], ["ਸਿੰਕ", "sync"],
+  ["ਡੰਪ", "dump"], ["ਕਿਵੇਂ", "kaise"]
 ]);
 function transliterateDevanagari(text) {
   let out = text;
@@ -2697,7 +2716,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       || /^\d+(st|nd|rd|th)?$/.test(t)
       || (t === queueClientToken && meaningful.includes("queue"))
       || queueNameTokens.has(t)
-      || queuePartialTokens.includes(t))) return null;
+      || queuePartialTokens.includes(t)
+      // Sync/Dump how-to ("sync kaise karu"): admit its words
+      // only beside sync/dump so wantsHelp can answer, without
+      // widening the vocabulary for every how/karu ask.
+      || (meaningful.some((x) => ["sync", "dump"].includes(x)) &&
+        ["sync", "dump", "how", "karu", "karna", "use"].includes(t)))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const factCount = nodes.reduce((sum, n) => sum + (Array.isArray(n?.facts) ? n.facts.length : 0), 0);
@@ -2939,6 +2963,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     "great", "nice", "cool", "please", "kindly", "could", "would", "once"];
   const wantsHelp = !wantsQueueList && (
     meaningful.some((t) => ["hello", "hi", "hey", "help", "capabilities"].includes(t)) ||
+    // Sync/Dump how-to ("sync kaise karu", "सिंक कैसे करूँ",
+    // "ਡੰਪ ਕਿਵੇਂ ਕਰਾਂ") wants the capability line that explains
+    // both controls, not a no-match / totals-only answer.
+    // karu normalizes to call and how is a stopword, so the
+    // pure how-to shape is sync/dump plus only call/how/karna/
+    // use tokens; any other token keeps it off this path.
+    (meaningful.some((t) => ["sync", "dump"].includes(t)) &&
+      meaningful.every((t) => ["sync", "dump", "call", "how",
+        "karu", "karna", "use"].includes(t))) ||
     (meaningful.includes("can") && meaningful.includes("you")) ||
     // Pure smalltalk ("thank you", "ok", "bye") gets the capability list,
     // not a stray node/record whose text contains the word. The all-tokens
@@ -3536,7 +3569,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "list projects" / "show topics" want that domain's labels (already in
   // parts above) without client-record token matches trailing behind.
   const wantsDomainList =
-    meaningful.some((t) => AGGREGATE_DOMAINS.includes(t)) &&
+    // "domains kinne han" / "डोमेन की सूची बताओ" name the
+    // domain set itself, not one domain: without domains/
+    // domain here the totals trailed a matched list / people
+    // cards. Client/manager guards below keep scoped asks out.
+    meaningful.some((t) => AGGREGATE_DOMAINS.includes(t) ||
+      ["domains", "domain"].includes(t)) &&
     !meaningful.some((t) => ["clients", "client", "records", "record",
       "fresh", "stale", "missing", "questions", "question", "manages",
       "managed", "manager", "managers", "attention", "oldest", "newest",

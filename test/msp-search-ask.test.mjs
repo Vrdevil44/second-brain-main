@@ -8329,3 +8329,49 @@ test('113) ask queue/call/place forms in Devanagari and Gurmukhi script answer',
     /Call first: CL-001/);
   assert.equal(ask('ਨਮਸਕਾਰ').ok, false);
 });
+
+test('114) ask script names, domain words and sync/dump how-to answer', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-names-script-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Tech-lead names in Devanagari and remaining manager/tech-lead
+  // names in Gurmukhi fell out of the script maps (totals + people
+  // cards / stray decision card); domain words trailed a matched
+  // list or people cards; sync/dump how-to was no-match in Roman
+  // and totals-only in script. QA-derived from graph.json: Yuki
+  // tech lead 4, Emily 3, Tom manages CL-007, Lucia 4, domains
+  // topics 12/projects 10/people 9/patterns 5/places 5/library
+  // 3/systems 1.
+  assert.match(ask('यूकी के क्लाइंट कितने हैं').answer,
+    /Yuki Tanabe is tech lead for 4 clients: CL-001/);
+  assert.match(ask('एमिली के क्लाइंट कितने हैं').answer,
+    /Emily Sorensen is tech lead for 3 clients: CL-003/);
+  assert.match(ask('ਟੌਮ ਦੇ ਕਲਾਇੰਟ ਕਿੰਨੇ ਹਨ').answer,
+    /Tom Becker manages 1 client: CL-007/);
+  assert.match(ask('ਲੂਸੀਆ ਦੇ ਕਲਾਇੰਟ ਕਿੰਨੇ ਹਨ').answer,
+    /Lucia Fernandez manages 4 clients: CL-001/);
+  assert.match(ask('ਯੂਕੀ ਦੇ ਕਲਾਇੰਟ ਕਿੰਨੇ ਹਨ').answer,
+    /Yuki Tanabe is tech lead for 4 clients: CL-001/);
+  assert.match(ask('ਐਮਿਲੀ ਦੇ ਕਲਾਇੰਟ ਕਿੰਨੇ ਹਨ').answer,
+    /Emily Sorensen is tech lead for 3 clients: CL-003/);
+  const domainAnswer = ask('ਡੋਮੇਨ ਕਿੰਨੇ ਹਨ').answer;
+  assert.match(domainAnswer, /Domains: topics 12, projects 10, people 9/);
+  assert.doesNotMatch(domainAnswer, /Matched \d+ synthetic/);
+  const domainListAnswer = ask('डोमेन की सूची बताओ').answer;
+  assert.match(domainListAnswer, /Domains: topics 12/);
+  assert.doesNotMatch(domainListAnswer, /\(people\):/);
+  assert.match(ask('सिंक कैसे करूँ').answer,
+    /Dump saves a note locally; Sync re-reads the graph/);
+  assert.match(ask('ਡੰਪ ਕਿਵੇਂ ਕਰਾਂ').answer,
+    /Dump saves a note locally; Sync re-reads the graph/);
+  assert.match(ask('sync kaise karu').answer,
+    /Dump saves a note locally; Sync re-reads the graph/);
+  // Guards: Roman name form unchanged, unknown script alone
+  // still honest-400s.
+  assert.match(ask('Yuki ke clients kitne hain').answer,
+    /Yuki Tanabe is tech lead for 4 clients/);
+  assert.equal(ask('ਨਮਸਕਾਰ').ok, false);
+});
