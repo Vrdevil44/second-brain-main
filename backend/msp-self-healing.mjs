@@ -12254,14 +12254,45 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return finish(`${subject} (${count}): ${body}.${metricSentence}${sitesSentence}`, shown);
     }
     // Distribution: every tier with its clients; a metric word
-    // adds that metric's total per tier.
+    // adds that metric's total per tier. A ratio phrase
+    // ("which tier has most devices per user", Hinglish "kis
+    // tier mein sabse zyada devices per user hain") ranks the
+    // tiers by their AGGREGATE ratio, like the manager and
+    // industry forms; before, the ratio was dropped and raw
+    // device totals answered, naming Tier 2 (700 devices,
+    // 1.52 per user) over Tier 3 (94 devices, 1.57 per user).
+    const tierRatioMatch = lower
+      .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+    const tierRatio = tierRatioMatch
+      && tierRatioMatch[1][0] !== tierRatioMatch[2][0]
+      ? { num: tierRatioMatch[1].startsWith("device") ? "devices" : "users",
+          den: tierRatioMatch[2].startsWith("device") ? "devices" : "users" }
+      : null;
+    const tierRatioLabel = tierRatio
+      ? `${tierRatio.num} per ${tierRatio.den === "users" ? "user" : "device"}`
+      : "";
     const metric = has("devices", "device") ? "devices"
       : has("users", "user") ? "users" : null;
     const tiers = [...new Set(scoped.map((r) => r.tier))].sort((a, b) => a - b);
+    const tierRatioRows = tierRatio ? tiers.map((tier) => {
+      const inTier = applyState(scoped.filter((r) => r.tier === tier));
+      const numTotal = inTier.reduce((sum, r) => sum + r[tierRatio.num], 0);
+      const denTotal = inTier.reduce((sum, r) => sum + r[tierRatio.den], 0);
+      return { tier, name: rows.find((r) => r.tier === tier)?.tierName || "",
+        clients: inTier.length, numTotal, denTotal,
+        ratio: denTotal > 0 ? numTotal / denTotal : null };
+    }).filter((r) => r.ratio !== null) : [];
+    const fmtTierRatio = (r) =>
+      (Math.round(r.ratio * 100) / 100).toFixed(2);
     const parts = tiers.map((tier) => {
       const inTier = applyState(scoped.filter((r) => r.tier === tier));
       const name = rows.find((r) => r.tier === tier)?.tierName || "";
-      const metricPart = metric
+      const ratioRow = tierRatioRows.find((r) => r.tier === tier);
+      const metricPart = tierRatio
+        ? (ratioRow
+          ? `, ${ratioRow.numTotal} ${tierRatio.num}, ${ratioRow.denTotal} ${tierRatio.den}, ${fmtTierRatio(ratioRow)} ${tierRatioLabel}`
+          : "")
+        : metric
         ? `, ${inTier.reduce((sum, r) => sum + r[metric], 0)} ${metric}${profileStatPart(inTier)}` : "";
       const sharePart = wantsShare
         ? `, ${sharePercent(inTier.length, scoped.length)}` : "";
@@ -12276,7 +12307,52 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // the distribution answered and the superlative,
     // threshold, or ordinal was dropped.
     let tierHeadline = "";
-    if (metric && !has("average", "avg", "mean", "median")) {
+    if (tierRatio && tierRatioRows.length) {
+      const TIER_RATIO_ORDINALS = ordinalLookup();
+      const ordWord = tokens.find((t) => TIER_RATIO_ORDINALS[t]);
+      const ord = ordWord ? TIER_RATIO_ORDINALS[ordWord]
+        : has("top") ? 1 : null;
+      // Hinglish "sabse kam" is fewest; "sabse" alone only
+      // intensifies, the raw "kam" carries the direction.
+      const fewest = /\bkam\b/i.test(lower)
+        || (has("fewest", "least", "lowest", "smallest")
+          && !has("most", "highest", "largest", "biggest"));
+      const levels = [...new Set(tierRatioRows.map((r) =>
+        Math.round(r.ratio * 1e9) / 1e9))]
+        .sort((a, b) => fewest ? a - b : b - a);
+      const ranked = [...tierRatioRows].sort((a, b) =>
+        (fewest ? a.ratio - b.ratio : b.ratio - a.ratio)
+        || a.tier - b.tier);
+      const rankingPart = `Tiers by ${tierRatioLabel} ratio: ${ranked.map((r) => `Tier ${r.tier} (${r.name}) ${fmtTierRatio(r)} (${r.numTotal} ${tierRatio.num}, ${r.denTotal} ${tierRatio.den}, ${r.clients} client${r.clients === 1 ? "" : "s"})`).join("; ")}. `;
+      if (ord && ord > 1) {
+        const word = ordWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+          ordinalWordFor(parseInt(d, 10)));
+        const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+        if (ord <= levels.length) {
+          const level = levels[ord - 1];
+          const picks = tierRatioRows.filter((r) =>
+            Math.abs(r.ratio - level) < 1e-9);
+          const topNames = tierRatioRows.filter((r) =>
+            Math.abs(r.ratio - levels[0]) < 1e-9)
+            .map((r) => `Tier ${r.tier} (${r.name})`);
+          tierHeadline = `${capWord} distinct level by ${tierRatioLabel} per tier: ${picks.map((r) => `Tier ${r.tier} (${r.name})`).join(" and ")} (${fmtTierRatio(picks[0])} ${tierRatioLabel}, ${picks[0].numTotal} ${tierRatio.num} / ${picks[0].denTotal} ${tierRatio.den} across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}; ${fewest ? "bottom" : "top"} level ${(Math.round(levels[0] * 100) / 100).toFixed(2)} held by ${topNames.join(" and ")}). ${rankingPart}`;
+        } else {
+          tierHeadline = `${capWord} distinct level by ${tierRatioLabel} per tier: none, there ${levels.length === 1 ? "is" : "are"} only ${levels.length} distinct level${levels.length === 1 ? "" : "s"} (${levels.map((l) => (Math.round(l * 100) / 100).toFixed(2)).join(", ")}). ${rankingPart}`;
+        }
+      } else if (has("most", "highest", "largest", "biggest", "sabse",
+        "fewest", "least", "lowest", "smallest", "kam", "top")) {
+        const edge = levels[0];
+        const leaders = tierRatioRows.filter((r) =>
+          Math.abs(r.ratio - edge) < 1e-9);
+        tierHeadline = `${fewest ? "Fewest" : "Most"} ${tierRatioLabel} by tier: ${leaders.map((r) => `Tier ${r.tier} (${r.name})`).join(" and ")} (${fmtTierRatio(leaders[0])} ${tierRatioLabel}${leaders.length > 1 ? " each" : `, ${leaders[0].numTotal} ${tierRatio.num} / ${leaders[0].denTotal} ${tierRatio.den} across ${leaders[0].clients} client${leaders[0].clients === 1 ? "" : "s"}`}). ${rankingPart}`;
+      } else {
+        // Bare ratio distribution ("tiers by devices per
+        // user", "average devices per user by tier"): the
+        // aggregate ratio per tier is the answer; before,
+        // average devices per client answered instead.
+        tierHeadline = rankingPart;
+      }
+    } else if (metric && !has("average", "avg", "mean", "median")) {
       const tierRows = tiers.map((tier) => {
         const inTier = applyState(scoped.filter((r) => r.tier === tier));
         return { tier, name: rows.find((r) => r.tier === tier)?.tierName || "",

@@ -10851,7 +10851,7 @@ test('173) ask ratio superlative inside positive scope', (t) => {
   assert.ok(ask('most devices per user among Lucia clients').metricSuperlative);
   // Guards: group ranking and average forms keep their paths.
   assert.match(ask('which tier has most devices per user').answer,
-    /^Most devices by tier:/);
+    /^Most devices per user by tier: Tier 3/);
   assert.match(ask('average devices per user among Lucia clients').answer,
     /Average users across those 4 clients:/);
   assert.match(ask('most devices among Lucia clients').answer,
@@ -10919,4 +10919,46 @@ test('174) ask threshold-scoped superlative + bare active clients', (t) => {
   assert.match(ask('is CL-001 active').answer, /Matched 1 synthetic MSP record/);
   assert.doesNotMatch(ask('active directory clients').answer,
     /^Active and steady clients/);
+});
+
+test('175) ask tier group ratio superlative', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-175-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Tier ratio was dropped and raw device totals answered:
+  // Tier 2 (700 devices, 1.52/user) named over Tier 3 (94
+  // devices, 1.57/user). QA-derived aggregate ratios from
+  // graph.json: Tier 3 94/60=1.57, Tier 4 62/40=1.55,
+  // Tier 2 700/460=1.52, Tier 1 7/5=1.40.
+  assert.match(ask('which tier has most devices per user').answer,
+    /^Most devices per user by tier: Tier 3 \(Advanced Care\) \(1\.57 devices per user, 94 devices \/ 60 users across 2 clients\)\. Tiers by devices per user ratio: Tier 3 \(Advanced Care\) 1\.57/);
+  assert.match(ask('which tier has fewest devices per user').answer,
+    /^Fewest devices per user by tier: Tier 1 \(Foundation Care\) \(1\.40 devices per user, 7 devices \/ 5 users across 1 client\)\./);
+  assert.match(ask('kis tier mein sabse zyada devices per user hain').answer,
+    /^Most devices per user by tier: Tier 3/);
+  assert.match(ask('sabse kam devices per user kis tier mein hai').answer,
+    /^Fewest devices per user by tier: Tier 1/);
+  assert.match(ask('which tier has most users per device').answer,
+    /^Most users per device by tier: Tier 1 \(Foundation Care\) \(0\.71 users per device, 5 users \/ 7 devices across 1 client\)\./);
+  assert.match(ask('second tier by devices per user').answer,
+    /^Second distinct level by devices per user per tier: Tier 4 \(Regulated Assurance\) \(1\.55 devices per user/);
+  assert.match(ask('top tier by devices per user').answer,
+    /^Most devices per user by tier: Tier 3/);
+  assert.match(ask('tiers by devices per user').answer,
+    /^Tiers by devices per user ratio: Tier 3 \(Advanced Care\) 1\.57 \(94 devices, 60 users, 2 clients\); Tier 4/);
+  assert.match(ask('average devices per user by tier').answer,
+    /^Tiers by devices per user ratio: Tier 3/);
+  assert.ok(ask('which tier has most devices per user').profileFilter);
+  // Guards: raw tier totals, named-tier scope and manager
+  // group ratio keep their own readings.
+  assert.match(ask('which tier has most devices').answer,
+    /^Most devices by tier: Tier 2 \(Complete Care\) \(700 devices total/);
+  assert.match(ask('most devices per user among tier 2 clients').answer,
+    /^Most devices per user \(tier 2\): CL-008/);
+  assert.match(ask('which manager has most devices per user').answer,
+    /Highest devices per user ratio by manager: Kevin Nakamura \(1\.68/);
 });
