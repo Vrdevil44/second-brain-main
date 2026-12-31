@@ -6775,3 +6775,41 @@ test('78) ask word-number top/bottom slices (English + Hinglish)', (t) => {
   assert.doesNotMatch(ask('which manager has the most devices?').answer,
     /Top \d+ managers by devices/);
 });
+
+test('79) ask word-number slices past twelve (teens, tens, compounds, Hinglish)', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-wordnum2-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, word numbers past twelve fell out of slice position:
+  // "top fifteen managers by devices" answered a generic matched
+  // list and "top twenty clients by devices" a stray node card,
+  // while the digit forms sliced fine. normalizeAskTokens now
+  // converts teens, tens, tens+ones compounds (spaced and
+  // hyphenated) and Hinglish gyarah..bees in slice position only.
+  // QA-derived from graph.json: manager devices Kevin 276, Tom
+  // 272, Lucia 187, Harpreet 128; client devices CL-002 276,
+  // CL-007 272, CL-005 82.
+  assert.match(ask('show the top fifteen managers by devices').answer,
+    /Top 15 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices; Lucia Fernandez 187 devices; Harpreet Gill 128 devices\./);
+  assert.match(ask('show the top twenty clients by devices').answer,
+    /Top 20 clients by devices: CL-002 · Alder Manufacturing 276; CL-007 · Ahmed Medical Clinic 272; CL-005 · MacLeod & Lindgren Engineering 82;/);
+  assert.match(ask('show the top twenty five clients by devices').answer,
+    /Top 25 clients by devices: CL-002 · Alder Manufacturing 276;/);
+  assert.match(ask('show the top twenty-five clients by devices').answer,
+    /Top 25 clients by devices: CL-002 · Alder Manufacturing 276;/);
+  assert.match(ask('sabse zyada devices wale pandrah manager dikhao').answer,
+    /Top 15 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the bottom thirteen cities by devices').answer,
+    /Bottom 13 locations by total devices: Portland, OR 7; Seattle, WA 36;/);
+  // Guards: word-number state/window-share/ratio slices and the
+  // most headline stay as they were.
+  assert.match(ask('show the top two managers by stale clients').answer,
+    /Top 2 managers by stale clients: Harpreet Gill 4; Lucia Fernandez 4\./);
+  assert.match(ask('show the top three clients by ratio').answer,
+    /Top 3 clients by devices per user ratio: CL-008/);
+  assert.doesNotMatch(ask('which manager has the most devices?').answer,
+    /Top \d+ managers by devices/);
+});

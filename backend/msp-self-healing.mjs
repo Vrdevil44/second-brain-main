@@ -2080,17 +2080,47 @@ function normalizeAskTokens(cleanQ) {
   const NUMBER_WORDS = {
     one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
     eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+    thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+    seventeen: 17, eighteen: 18, nineteen: 19,
     ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5,
-    chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10
+    chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10,
+    gyarah: 11, barah: 12, terah: 13, chaudah: 14, pandrah: 15,
+    solah: 16, satrah: 17, atharah: 18, unnees: 19, bees: 20
   };
-  const sliced = expanded.map((t, i) => {
+  // Tens words compose with a following ones word ("top twenty
+  // five clients", hyphenated "top twenty-five clients"); the
+  // bare tens word alone is the round number ("top twenty").
+  const TENS_WORDS = {
+    twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60,
+    seventy: 70, eighty: 80, ninety: 90
+  };
+  const sliced = [];
+  for (let i = 0; i < expanded.length; i++) {
+    const t = expanded[i];
     const prev = expanded[i - 1];
-    if (["top", "bottom", "last", "wale", "wali", "wala"].includes(prev)
-      && NUMBER_WORDS[t]) {
-      return String(NUMBER_WORDS[t]);
+    const inSlice = ["top", "bottom", "last", "wale", "wali", "wala"].includes(prev);
+    if (inSlice && NUMBER_WORDS[t]) {
+      sliced.push(String(NUMBER_WORDS[t]));
+      continue;
     }
-    return t;
-  });
+    if (inSlice && TENS_WORDS[t]) {
+      const ones = NUMBER_WORDS[expanded[i + 1]];
+      if (ones && ones < 10) {
+        sliced.push(String(TENS_WORDS[t] + ones));
+        i++;
+      } else {
+        sliced.push(String(TENS_WORDS[t]));
+      }
+      continue;
+    }
+    const compound = inSlice && t.match(
+      /^(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(one|two|three|four|five|six|seven|eight|nine)$/);
+    if (compound) {
+      sliced.push(String(TENS_WORDS[compound[1]] + NUMBER_WORDS[compound[2]]));
+      continue;
+    }
+    sliced.push(t);
+  }
   return sliced
     .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
     .filter(Boolean);
