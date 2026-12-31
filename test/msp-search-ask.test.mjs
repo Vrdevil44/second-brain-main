@@ -10674,3 +10674,40 @@ test('168) ask ordinal share ranking and reversed full-name exclusion', (t) => {
   assert.match(ask('list all clients except Rossi').answer,
     /^Clients \(8 of 10\) besides CL-001 · Rossi Fabrication and CL-003 · Rossi Foundation:/);
 });
+
+test('169) ask ordinal+share+exclusion and person ordinal share', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-169-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Share beside the exclusion-scoped superlative ranks in the
+  // remaining pool and states both denominators, labelled:
+  // except Alder (276) the levels are 272, 82, 62 tie; CL-005
+  // 82 is 9.5% of all 863 and 14% of the remaining 587.
+  // Before, the share word vetoed the scoped builder and the
+  // matched-record list answered, naming Alder first.
+  assert.match(ask('second most devices share except Alder').answer,
+    /^Second most devices \(excluding CL-002 · Alder Manufacturing\): CL-005 · MacLeod & Lindgren Engineering \(82 devices, 9\.5% of all devices \(82 of 863\), 14% of the 587 devices in that set, 62 users\)\./);
+  assert.match(ask('most devices share except Alder').answer,
+    /^Most devices \(excluding CL-002 · Alder Manufacturing\): CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices \(272 of 863\), 46\.3% of the 587 devices in that set, 187 users\)\./);
+  assert.match(ask('second most users share except Alder').answer,
+    /^Second most users \(excluding CL-002 · Alder Manufacturing\): CL-005 · MacLeod & Lindgren Engineering \(62 users, 11% of all users \(62 of 565\), 15\.5% of the 401 users in that set, 82 devices\)\./);
+  assert.match(ask('which client has second most devices share except Rossi Fabrication').answer,
+    /^Second most devices \(excluding CL-001 · Rossi Fabrication\): CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices \(272 of 863\), 32\.9% of the 827 devices in that set, 187 users\)\./);
+  // Person ordinal share states the ranked client's own slice,
+  // not only the group figure: Lucia group 187/863 = 21.7%,
+  // second client CL-006 62 = 7.2% of all, 33.2% of her 187.
+  assert.match(ask('Lucia dusra sabse zyada devices share').answer,
+    /Second largest client by devices among those 4 clients: CL-006 · Westbrook Wellness Clinic \(62 devices, 7\.2% of all devices \(62 of 863\), 33\.2% of those 4 clients' 187 devices, 40 users\)\./);
+  assert.match(ask('Lucia most devices share').answer,
+    /Largest client by devices among those 4 clients: CL-005 · MacLeod & Lindgren Engineering \(82 devices, 9\.5% of all devices \(82 of 863\), 43\.9% of those 4 clients' 187 devices, 62 users\)\./);
+  // Guards: no-share exclusion and unscoped ordinal share keep
+  // their exact earlier wording.
+  assert.match(ask('second most devices except Alder').answer,
+    /^Second most devices \(excluding CL-002 · Alder Manufacturing\): CL-005 · MacLeod & Lindgren Engineering \(82 devices, 62 users\)\./);
+  assert.match(ask('which client has second most devices share').answer,
+    /Second largest client by devices: CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices, distinct level 2 of 8 distinct levels across 10 clients, 863 devices total\)\./);
+});

@@ -9452,6 +9452,20 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       ? "users" : "devices";
     const other = metric === "devices" ? "users" : "devices";
     const values = shown.map((c) => footprintOf(c.id)[metric]);
+    // A share word beside the person superlative ("Lucia dusra
+    // sabse zyada devices share") wants the RANKED client's own
+    // percentage; before, only the person's group share stated
+    // (21.7%) and the winner's slice never did, so the group
+    // figure read as the winner's. Both denominators labelled:
+    // all fleet, and inside this person's list.
+    const winnerShare = (value) => {
+      if (!has("share", "percentage", "percent", "proportion")) return "";
+      const fleetTotal = nodes
+        .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+        .reduce((acc, n) => acc + footprintOf(n.id)[metric], 0);
+      const listTotal = values.reduce((acc, v) => acc + v, 0);
+      return `, ${sharePercent(value, fleetTotal)} of all ${metric} (${value} of ${fleetTotal}), ${sharePercent(value, listTotal)} of those ${shown.length} clients' ${listTotal} ${metric}`;
+    };
     // An ordinal beside the superlative ranks distinct levels
     // inside this person's list ("Lucia ke clients mein dusra
     // sabse zyada devices", "second most devices among Lucia
@@ -9471,11 +9485,11 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       }
       const level = levels[ordinal - 1];
       const winners = shown.filter((c) => footprintOf(c.id)[metric] === level);
-      return ` ${label}: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
+      return ` ${label}: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}${winnerShare(level)}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
     }
     const extreme = largest ? Math.max(...values) : Math.min(...values);
     const winners = shown.filter((c) => footprintOf(c.id)[metric] === extreme);
-    return ` ${largest ? "Largest" : "Smallest"} client by ${metric} among those ${shown.length} clients: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
+    return ` ${largest ? "Largest" : "Smallest"} client by ${metric} among those ${shown.length} clients: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}${winnerShare(extreme)}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
   };
   const window = verifiedWindowAsk(tokens);
   const applyWindow = (clients) => {
@@ -9644,7 +9658,15 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
     && !hinglishFewest;
   const fewest = has("fewest", "least");
   if (most === fewest) return null;
-  if (has("share", "percentage", "percent", "per", "rank", "ranked",
+  // A share word beside the scoped superlative ("second most
+  // devices share except Alder", "most devices share except
+  // Alder") ranks in this same pool and states the winner's
+  // percentage; before, the share word vetoed this builder
+  // and the matched-record list answered, naming the excluded
+  // client first. Unscoped share asks still return null below
+  // (no state, no exclusion) and keep the edge/ordinal paths.
+  const wantsShare = has("share", "percentage", "percent", "proportion");
+  if (has("per", "rank", "ranked",
     "ranking", "top",
     "tier", "tiers", "city", "cities", "industry", "industries",
     "manager", "managers", "stack", "stacks", "region", "regions",
@@ -9745,8 +9767,18 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
   const ranked = [...pool].sort((a, b) =>
     (most ? b[metric] - a[metric] : a[metric] - b[metric])
     || a.label.localeCompare(b.label));
+  // Share beside the scoped winner states BOTH denominators,
+  // labelled: the whole fleet and the scoped pool the ranking
+  // ran in ("except" redefines the universe, so one bare
+  // percentage would be ambiguous). Same pool as fleet (an
+  // unknown exclusion subtracted nothing) states it once.
+  const fleetTotal = rows.reduce((acc, r) => acc + r[metric], 0);
+  const poolTotal = pool.reduce((acc, r) => acc + r[metric], 0);
+  const sharePart = wantsShare
+    ? `, ${sharePercent(extreme, fleetTotal)} of all ${metric} (${extreme} of ${fleetTotal})${poolTotal !== fleetTotal ? `, ${sharePercent(extreme, poolTotal)} of the ${poolTotal} ${metric} in that set` : ""}`
+    : "";
   return {
-    text: `${unknownPart}${direction} ${metric}${scope}: ${winners.map((r) => `${r.label} (${r[metric]} ${metric}, ${r[other]} ${other})`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${pool.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
+    text: `${unknownPart}${direction} ${metric}${scope}: ${winners.map((r) => `${r.label} (${r[metric]} ${metric}${sharePart}, ${r[other]} ${other})`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${pool.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
     clientIds: pool.map((r) => r.id)
   };
 }
