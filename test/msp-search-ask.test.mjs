@@ -12577,4 +12577,41 @@ test('213) ask contract expiry/joined window, contract duration threshold, ratio
     /Users per site: CL-002 · Alder Manufacturing 164\.00/);
   assert.match(ask('bottom 2 clients by devices').answer,
     /Bottom 2 by devices: CL-008 · Juniper Machining 4 devices/);
+  // Device-user gap threshold was dropped (plain devices
+  // threshold or node text answered). QA gaps: CL-002 112,
+  // CL-007 85, CL-006 22, CL-005 20, CL-004/CL-009 19,
+  // CL-001 15, CL-003/CL-008/CL-010 2.
+  for (const q of ['which clients have more than 50 extra devices than users',
+    '50 se zyada extra devices wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with a device-user gap more than 50 \(2 of 10\): CL-002 · Alder Manufacturing gap 112 \(276 devices, 164 users\); CL-007 · Ahmed Medical Clinic gap 85 \(272 devices, 187 users\)\./, q);
+  }
+  assert.match(ask('clients where devices exceed users by at least 100').answer,
+    /Clients with a device-user gap at least 100 \(1 of 10\): CL-002 · Alder Manufacturing gap 112/);
+  assert.match(ask('device user gap below 20').answer,
+    /Clients with a device-user gap below 20 \(6 of 10\): CL-004 · Birchfieldline Hotel gap 19 .*CL-010 · Johansson Property Management gap 2 \(4 devices, 2 users\)\./);
+  // Maturity/tier between-ranges were dropped (whole
+  // distribution answered). QA: maturity 3-4 = 6 clients,
+  // tier 2-3 = 8 (CL-003 tier 1, CL-006 tier 4 out).
+  for (const q of ['clients with maturity between 3 and 4',
+    'maturity 3 se 4 ke beech wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with maturity between 3\/5 and 4\/5 \(6 of 10\): CL-001 · Rossi Fabrication 4\/5; .*CL-010 · Johansson Property Management 3\/5\./, q);
+  }
+  assert.match(ask('clients with maturity score between 2 and 3').answer,
+    /Clients with maturity between 2\/5 and 3\/5 \(5 of 10\):/);
+  for (const q of ['clients with tier between 2 and 3',
+    'tier 2 se 3 ke beech wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with tier between 2 and 3 \(8 of 10\): CL-001 · Rossi Fabrication Tier 3 \(Advanced Care\); .*CL-010 · Johansson Property Management Tier 2 \(Complete Care\)\./, q);
+  }
+  assert.match(ask('tier 1 se 2 ke beech wale clients').answer,
+    /Clients with tier between 1 and 2 \(7 of 10\):/);
+  // Guards: distributions and thresholds keep readings.
+  assert.match(ask('how many clients are in each tier').answer,
+    /Clients by tier: Tier 1/);
+  assert.match(ask('clients with tier at least 3').answer,
+    /Clients with tier at least 3 \(3 of 10\):/);
+  assert.match(ask('clients with maturity at least 4').answer,
+    /Clients with maturity at least 4\/5 \(4 of 10\):/);
 });

@@ -13150,8 +13150,18 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     && !has("why", "how", "kyu", "kyun", "clients", "share",
       "percentage", "percent", "proportion", "manager",
       "managers", "tech", "lead", "who");
+  // Device-user gap threshold ("clients with more than 50
+  // extra devices than users", "devices exceed users by at
+  // least 100", "device user gap below 20") filters by
+  // devices minus users; before, the plain devices threshold
+  // or node text answered and the gap was dropped.
+  const gapIntent = /\bextra\s+devices?\b/.test(lower)
+    || /\bdevices?\s+(?:exceed|exceeds|outnumber|outnumbers)\s+users?\s+by\b/.test(lower)
+    || /\b(?:device[-\s]?user|devices?\s+and\s+users?)\s+gap\b/.test(lower)
+    || /\bgap\s+between\s+devices?\s+and\s+users?\b/.test(lower);
   if (!tierIntent && !maturityIntent && !contractIntent
-    && !sitesIntent && !statusIntent && !namedStateAsk) return null;
+    && !sitesIntent && !statusIntent && !namedStateAsk
+    && !gapIntent) return null;
   // A bare "status" beside a freshness state ("stale status
   // clients") is the state roster, not the profile status.
   if (statusIntent && !atRiskIntent && !steadyIntent && !statusGroupAsk
@@ -13584,6 +13594,42 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const wantsRole = has("manager", "managers", "tech", "lead", "leads")
     && !people.length;
 
+  if (gapIntent) {
+    const gapEn = lower.match(
+      /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+extra\s+devices?\b/)
+      || lower.match(/\bby\s+(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\b/)
+      || lower.match(/\bgap\s+(?:between\s+devices?\s+and\s+users?\s+)?(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\b/);
+    const gapHi = gapEn ? null
+      : lower.match(/(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+extra\s+devices?\b/)
+        || lower.match(/\bgap\s+(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\b/);
+    const gapThreshold = gapEn
+      ? { phrase: gapEn[1], n: Number(gapEn[2].replace(/,/g, "")) }
+      : gapHi
+        ? { phrase: gapHi[2] === "kam" ? "fewer than" : "more than",
+            n: Number(gapHi[1].replace(/,/g, "")) }
+        : null;
+    if (gapThreshold) {
+      const { phrase, n } = gapThreshold;
+      const gapOf = (r) => r.devices - r.users;
+      const passes = ["more than", "greater than", "over", "above"].includes(phrase)
+        ? (r) => gapOf(r) > n
+        : phrase === "at least" ? (r) => gapOf(r) >= n
+        : phrase === "at most" ? (r) => gapOf(r) <= n
+        : phrase === "exactly" ? (r) => gapOf(r) === n
+        : (r) => gapOf(r) < n;
+      const shown = applyState(scoped.filter(passes))
+        .sort((a, b) => gapOf(b) - gapOf(a)
+          || a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      return finish(
+        `Clients with a device-user gap ${phrase} ${n}${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} gap ${gapOf(r)} (${r.devices} devices, ${r.users} users)`).join("; ") : "none"}.`,
+        shown);
+    }
+  }
+
   // Sites grouped by tier ("which tier has the most sites?",
   // "sites by tier", "tiers with more than 3 sites") fall
   // through to the sites grouping below; before, this tier
@@ -13602,6 +13648,27 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // and the threshold was dropped or inverted. The group
     // form "tiers with more than 2 clients" keeps its reading
     // (phrase not beside "tier").
+    // Tier range ("clients with tier between 2 and 3",
+    // Hinglish "tier 2 se 3 ke beech wale clients") filters
+    // by tier number inclusive; before, the whole tier
+    // distribution answered and the range was dropped.
+    const tierRange = lower.match(/\btier\s+between\s+(\d)\s+and\s+(\d)\b/)
+      || lower.match(/\btier\s+(\d)\s+se\s+(\d)\s+ke\s+beech\b/);
+    if (tierRange) {
+      const lo = Math.min(Number(tierRange[1]), Number(tierRange[2]));
+      const hi = Math.max(Number(tierRange[1]), Number(tierRange[2]));
+      const shown = applyState(scoped.filter((r) => r.tier >= lo && r.tier <= hi))
+        .sort((a, b) => b.tier - a.tier
+          || a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      return finish(
+        `Clients with tier between ${lo} and ${hi}${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} Tier ${r.tier} (${r.tierName})`).join("; ") : "none"}.`
+        + profileMetricSentence(shown),
+        shown);
+    }
     const tierThresholdEn = lower.match(
       /\btier\s+(at least|at most|more than|greater than|over|above|below|under|less than|fewer than)\s+(\d)\b/);
     const tierThresholdHi = tierThresholdEn ? null
@@ -13910,6 +13977,30 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // group forms keep their reading: "maturity with more than
     // 2 clients" (phrase not beside maturity) and "maturity 2
     // se zyada clients" (no "wale") are client-count thresholds.
+    // Maturity range ("clients with maturity between 3 and
+    // 4", "maturity score between 2 and 3", Hinglish
+    // "maturity 3 se 4 ke beech wale clients") filters by
+    // score inclusive; before, the whole maturity
+    // distribution answered and the range was dropped.
+    const maturityRange = lower.match(
+      /\bmaturity(?:\s+score)?\s+between\s+(\d)\s+and\s+(\d)\b/)
+      || lower.match(/\bmaturity\s+(\d)\s+se\s+(\d)\s+ke\s+beech\b/);
+    if (maturityRange) {
+      const lo = Math.min(Number(maturityRange[1]), Number(maturityRange[2]));
+      const hi = Math.max(Number(maturityRange[1]), Number(maturityRange[2]));
+      const shown = applyState(scoped.filter(
+        (r) => r.maturity >= lo && r.maturity <= hi))
+        .sort((a, b) => b.maturity - a.maturity
+          || a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      return finish(
+        `Clients with maturity between ${lo}/5 and ${hi}/5${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${r.maturity}/5`).join("; ") : "none"}.`
+        + profileMetricSentence(shown),
+        shown);
+    }
     const maturityThresholdEn = lower.match(
       /\bmaturity(?:\s+score)?\s+(at least|at most|more than|greater than|over|above|below|under|less than|fewer than)\s+(\d)\b/);
     const maturityThresholdHi = maturityThresholdEn ? null
