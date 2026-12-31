@@ -4893,14 +4893,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // Slice asks ("top 3 clients by users", "smallest 3",
       // "bottom 3", Hinglish "sabse bade 3 clients") want only
       // that slice, ties at the cutoff shown, not the full roster
-      // under a most/fewest headline.
+      // under a most/fewest headline. Last-N beside a client
+      // ranking ("aakhri teen client by devices", "last three
+      // clients by users") is the same bottom slice the group
+      // paths already answer; before, "last" was missing here
+      // and the Most headline + full roster answered instead.
+      // The shared bottomN guard keeps "last 30 days" windows
+      // out, so a window beside a top slice never flips it.
       let sliceN = topN;
       if (!sliceN) {
         for (let i = 0; i < meaningful.length; i += 1) {
           if (!/^\d+$/.test(meaningful[i])) continue;
           const near = [meaningful[i - 1], meaningful[i + 1]];
           if (near.some((t) => ["top", "bottom", "biggest", "largest",
-            "smallest", "fewest"].includes(t))) {
+            "smallest", "fewest"].includes(t)) ||
+              (bottomN && Number(meaningful[i]) === bottomN &&
+                near.includes("last"))) {
             sliceN = Number(meaningful[i]);
             break;
           }
@@ -5572,7 +5580,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? `Difference between the largest and smallest client by ${footprintMetric}: ${largest.count - smallest.count} ${footprintMetric} (largest ${largestAll.map((r) => r.label).join(" and ")} ${largest.count}${largestAll.length > 1 ? " each" : ""}, smallest ${smallestAll.map((r) => r.label).join(" and ")} ${smallest.count}${smallestAll.length > 1 ? " each" : ""}), across ${clientCount} clients (total ${total}, average ${average}, median ${median}).`
           : `${footprintMetric[0].toUpperCase()}${footprintMetric.slice(1)} range: ${smallest.count} to ${largest.count} ${footprintMetric} (spread ${largest.count - smallest.count}), smallest ${smallestAll.map((r) => r.label).join(" and ")} (${smallest.count}${smallestAll.length > 1 ? " each" : ""}), largest ${largestAll.map((r) => r.label).join(" and ")} (${largest.count}${largestAll.length > 1 ? " each" : ""}), across ${clientCount} clients (total ${total}, average ${average}, median ${median}).`);
       } else if (sliceN && sliceN >= 1 && !thresholdMatch) {
-        const ranked = wantsFewest || meaningful.includes("bottom")
+        const ranked = wantsFewest || meaningful.includes("bottom") ||
+            (bottomN && sliceN === bottomN && !topN)
           ? ascending : clientFootprintRanking;
         const shown = sliceOf(ranked, Math.min(sliceN, clientCount));
         const tieNote = shown.length > sliceN

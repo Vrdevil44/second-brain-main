@@ -7724,3 +7724,36 @@ test('99) ask stale/attention slice, pehle-N group ranking, aakhri verified slic
   assert.match(ask('queue ke top 3 client dikhao').answer,
     /Top 3 in the flagged queue \(10 flagged\): 1\. CL-001/);
 });
+
+test('100) ask aakhri/last-N client ranking is smallest slice', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-lastclient-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Last-N beside a client ranking is the bottom slice, like
+  // bottom-N and like aakhri-N beside group rankings; before,
+  // the Most headline + full roster answered (QA-derived
+  // bottom-3 CL-008/CL-010 4 each, CL-003 7, of 863 devices).
+  for (const q of ['aakhri teen client by devices',
+    'aakhri 3 client by devices',
+    'last three clients by devices',
+    'aakhri teen client by share']) {
+    assert.match(ask(q).answer,
+      /Smallest 3 clients by devices: CL-008 · Juniper Machining 4; CL-010 · Johansson Property Management 4; CL-003 · Rossi Foundation 7\. Combined: 15 of 863 devices \(1\.7% of all devices\)\./, q);
+    assert.doesNotMatch(ask(q).answer, /Most devices:/, q);
+  }
+  assert.match(ask('aakhri teen client by users').answer,
+    /Smallest 3 clients by users: CL-008 · Juniper Machining 2; CL-010 · Johansson Property Management 2; CL-003 · Rossi Foundation 5\./);
+  assert.match(ask('aakhri do client by devices').answer,
+    /Smallest 2 clients by devices: CL-008 · Juniper Machining 4; CL-010 · Johansson Property Management 4\./);
+  // Guards: pehle/first-N client ranking stays Top, queue
+  // call slices and last-N-days windows are unchanged.
+  assert.match(ask('pehle teen client by devices').answer,
+    /Top 3 clients by devices: CL-002 · Alder Manufacturing 276; CL-007 · Ahmed Medical Clinic 272; CL-005 · MacLeod & Lindgren Engineering 82\./);
+  assert.match(ask('stale pehle 3 ko call karu').answer,
+    /Top 3 in the flagged queue \(10 flagged\): 1\. CL-001/);
+  assert.match(ask('pehle teen manager by share').answer,
+    /Top 3 managers by share of total devices: Kevin Nakamura 276 devices \(32\.0% of all devices\)/);
+});
