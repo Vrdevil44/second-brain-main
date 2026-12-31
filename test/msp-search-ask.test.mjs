@@ -12111,3 +12111,59 @@ test('205) ask single-which roster + workload roster + roster word', (t) => {
   assert.match(ask('second manager by workload').answer,
     /Second distinct level by clients per manager: Kevin Nakamura and Tom Becker/);
 });
+
+test('206) ask named-person workload + tech-lead workload totals + Gurmukhi roster', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Named-person workload names no client/metric noun, so it
+  // fell to the node card + matched list; the totals state
+  // the weight behind the count (Lucia 128 users on 4
+  // clients, Yuki 227 on 4).
+  for (const q of [
+    'Lucia ka workload kitna hai',
+    'Lucia Fernandez ka workload',
+    'how much workload does Lucia have',
+    'Lu ka workload',
+    'ਲੂਸੀਆ ਦਾ ਵਰਕਲੋਡ ਕਿੰਨਾ ਹੈ',
+  ]) {
+    assert.match(ask(q).answer,
+      /^Lucia Fernandez manages 4 clients:.*Workload totals: 128 users, 187 devices, 5 sites across those 4 clients\./, q);
+  }
+  assert.match(ask('Yuki ka workload kitna hai').answer,
+    /^Yuki Tanabe is tech lead for 4 clients:.*Workload totals: 227 users, 378 devices, 6 sites across those 4 clients\./);
+  // Tech-lead workload listed clients only; Emily's 3 carry
+  // more users than Yuki's 4 (254 vs 227).
+  for (const q of [
+    'tech lead workload kitna hai',
+    'tech leads ka workload',
+    'har tech lead ka workload kitna hai',
+  ]) {
+    assert.match(ask(q).answer,
+      /Workload totals per tech lead: Yuki Tanabe 227 users, 378 devices, 6 sites; Emily Sorensen 254 users, 361 devices, 8 sites; Aisha Bello 39 users, 58 devices, 1 site; Chris Petrakis 2 users, 4 devices, 1 site; Marcus Whitfield 43 users, 62 devices, 1 site\./, q);
+  }
+  // Gurmukhi roster/workload words fell out of the script
+  // map, so these answered matched-record noise while the
+  // Devanagari/Roman forms answered the roster.
+  for (const q of [
+    'ਕਲਾਇੰਟ ਕਿਸਦੇ ਕੋਲ ਹਨ',
+    'ਵਰਕਲੋਡ ਕਿਸ ਕਿਸ ਦਾ ਕਿੰਨਾ ਹੈ',
+    'ਹਰ ਬੰਦੇ ਦਾ ਵਰਕਲੋਡ ਕਿੰਨਾ ਹੈ',
+  ]) {
+    assert.match(ask(q).answer,
+      /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\. Clients per manager: Harpreet Gill 4/, q);
+  }
+  assert.match(ask('ਵਰਕਲੋਡ ਕਿਸ ਕਿਸ ਦਾ ਕਿੰਨਾ ਹੈ').answer,
+    /Workload totals per manager: Harpreet Gill 86 users, 128 devices, 6 sites;/);
+  // Guards: bare list/roster asks gain no totals, identity
+  // and named-client paths keep their answers.
+  assert.doesNotMatch(ask('Lucia ke clients').answer, /Workload totals/);
+  assert.doesNotMatch(ask('tech lead roster').answer, /Workload totals/);
+  assert.match(ask('which clients does Lucia have').answer,
+    /^Lucia Fernandez manages 4 clients:/);
+  assert.match(ask('workload kis kis ka kitna hai').answer,
+    /Workload totals per manager: Harpreet Gill 86 users/);
+});

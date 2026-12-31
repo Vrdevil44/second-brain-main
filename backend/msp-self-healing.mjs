@@ -1649,7 +1649,15 @@ const GURMUKHI_WORDS = new Map([
   ["ਬਦਲਿਆ", "badla"], ["ਹਾਲ", "haal"],
   ["ਹਿੱਸਾ", "hissa"],
   // Median in script, same fall-out as Devanagari above.
-  ["ਮੀਡੀਅਨ", "median"]
+  ["ਮੀਡੀਅਨ", "median"],
+  // Holder-roster + workload words in script ("ਕਲਾਇੰਟ
+  // ਕਿਸਦੇ ਕੋਲ ਹਨ", "ਵਰਕਲੋਡ ਕਿਸ ਕਿਸ ਦਾ ਕਿੰਨਾ ਹੈ", "ਹਰ
+  // ਬੰਦੇ ਦਾ ਵਰਕਲੋਡ"): ਕੋਲ/ਕਿਸਦੇ/ਵਰਕਲੋਡ/ਬੰਦੇ fell out, so
+  // the Gurmukhi roster/workload answered matched-record
+  // noise while the Devanagari/Roman forms answered direct.
+  ["ਕੋਲ", "paas"], ["ਕਿਸਦੇ", "kiske"],
+  ["ਵਰਕਲੋਡ", "workload"], ["ਰੋਸਟਰ", "roster"],
+  ["ਬੰਦੇ", "bande"], ["ਬੰਦਾ", "banda"]
 ]);
 function transliterateDevanagari(text) {
   let out = text;
@@ -4901,11 +4909,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
     for (const e of edges) {
       if (e?.type !== "TECH_LEAD") continue;
       const lead = labelById.get(e.target) || String(e.target);
-      if (!byLead.has(lead)) byLead.set(lead, []);
-      byLead.get(lead).push(labelById.get(e.source) || String(e.source));
+      if (!byLead.has(lead)) byLead.set(lead, { clients: [], clientIds: [] });
+      byLead.get(lead).clients.push(labelById.get(e.source) || String(e.source));
+      byLead.get(lead).clientIds.push(e.source);
     }
     techLeadRanking = [...byLead.entries()]
-      .map(([lead, clients]) => ({ lead, count: clients.length, clients: clients.sort() }))
+      .map(([lead, held]) => ({ lead, count: held.clients.length, clients: held.clients.sort(), clientIds: held.clientIds }))
       .sort((a, b) => (b.count - a.count) || a.lead.localeCompare(b.lead));
     if (techLeadRanking.length && bottomN && wantsTechLeadList) {
       const ascending = [...techLeadRanking].sort((a, b) => (a.count - b.count) || a.lead.localeCompare(b.lead));
@@ -4987,7 +4996,34 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
           headline = `${capWord} distinct level by clients per tech lead: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
         }
       }
-      parts.push(`${headline}Tech leads (${techLeadRanking.length}): ${techLeadRanking.map((r) => `${r.lead} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+      // Workload asks also want the weight behind the count,
+      // same as the manager branch above: Emily's 3 clients
+      // carry more users than Yuki's 4 (254 vs 227), so the
+      // roster alone reads as the whole workload.
+      let tlWorkloadTotals = "";
+      if (meaningful.some((t) => ["workload", "workloads"].includes(t))) {
+        const footprintOf = (clientId) => {
+          const node = nodes.find((n) => n?.id === clientId);
+          for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+            const m = String(f?.text || "").match(
+              /(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices across (\d[\d,]*)\s+site/);
+            if (m) return { users: Number(m[1].replace(/,/g, "")),
+              devices: Number(m[2].replace(/,/g, "")),
+              sites: Number(m[3].replace(/,/g, "")) };
+          }
+          return { users: 0, devices: 0, sites: 0 };
+        };
+        tlWorkloadTotals = ` Workload totals per tech lead: ${techLeadRanking.map((r) => {
+          const sum = r.clientIds.reduce((acc, id) => {
+            const fp = footprintOf(id);
+            return { users: acc.users + fp.users,
+              devices: acc.devices + fp.devices,
+              sites: acc.sites + fp.sites };
+          }, { users: 0, devices: 0, sites: 0 });
+          return `${r.lead} ${sum.users} users, ${sum.devices} devices, ${sum.sites} site${sum.sites === 1 ? "" : "s"}`;
+        }).join("; ")}.`;
+      }
+      parts.push(`${headline}Tech leads (${techLeadRanking.length}): ${techLeadRanking.map((r) => `${r.lead} ${r.count} (${r.clients.join(", ")})`).join("; ")}.${tlWorkloadTotals}`);
     } else {
       parts.push("No TECH_LEAD relations in the graph, so no tech leads are recorded.");
     }
@@ -8487,9 +8523,15 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // list with no percentage at all.
   const wantsPersonShare = has("share", "percentage", "percent",
     "proportion", "ratio");
+  // Named-person workload ("Lucia ka workload kitna hai",
+  // "how much workload does Lucia have", "Yuki ka workload")
+  // names no client/metric noun, so the gate below dropped
+  // it to her node card + matched list while the roster
+  // workload form answered totals.
+  const wantsPersonWorkload = has("workload", "workloads");
   if (!has("clients", "client") && !wantsManaged && !wantsTechLead
     && !wantsPersonFootprint && !wantsPersonOpenQuestions
-    && !wantsPersonShare) return null;
+    && !wantsPersonShare && !wantsPersonWorkload) return null;
   // Person negation and the Hinglish remaining form ("Lucia ke alawa
   // baaki clients dikhao" = show the remaining clients besides
   // Lucia) want the roster complement, not this person's list.
@@ -8547,6 +8589,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     "number", "both", "and", "plus", "combined", "average",
     "mean", "median", "share", "percentage", "percent",
     "proportion", "ratio", "per", "questions", "question",
+    "workload", "workloads",
     "open", "stale", "fresh", "flagged", "missing", "info",
     "incomplete", "complete", "verified", "unverified",
     "attention", "needs", "outdated", "me", "mein", "hain",
@@ -9502,13 +9545,14 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const node = nodes.find((n) => n?.id === clientId);
     for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
       const m = String(f?.text || f || "")
-        .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices(?: across (\d[\d,]*)\s+site)?/);
       if (m) return {
         users: Number(m[1].replace(/,/g, "")),
-        devices: Number(m[2].replace(/,/g, ""))
+        devices: Number(m[2].replace(/,/g, "")),
+        sites: m[3] ? Number(m[3].replace(/,/g, "")) : 0
       };
     }
-    return { users: 0, devices: 0 };
+    return { users: 0, devices: 0, sites: 0 };
   };
   const footprintSuffix = (shown) => {
     if (!wantsFootprintTotal && !wantsFootprintAverage
@@ -9719,7 +9763,21 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             return ` That is ${sharePercent(clients.length, allIds.length)} of all clients (${clients.length} of ${allIds.length}), ${sharePercent(mine("devices"), roster("devices"))} of all devices (${mine("devices")} of ${roster("devices")}), ${sharePercent(mine("users"), roster("users"))} of all users (${mine("users")} of ${roster("users")}).`;
           })()
         : "";
-      return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}${openQuestionsSuffix(clients)}${bareShareSuffix}${groupSuffix(clients)}${superlativeSuffix(clients)}`;
+      // Named-person workload wants the weight behind the
+      // count, same three numbers the roster workload form
+      // reports per holder.
+      const workloadSuffix = wantsPersonWorkload
+        ? (() => {
+            const sum = clients.reduce((acc, c) => {
+              const fp = footprintOf(c.id);
+              return { users: acc.users + fp.users,
+                devices: acc.devices + fp.devices,
+                sites: acc.sites + fp.sites };
+            }, { users: 0, devices: 0, sites: 0 });
+            return ` Workload totals: ${sum.users} users, ${sum.devices} devices, ${sum.sites} site${sum.sites === 1 ? "" : "s"} across those ${clients.length} client${clients.length === 1 ? "" : "s"}.`;
+          })()
+        : "";
+      return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${workloadSuffix}${footprintSuffix(clients)}${openQuestionsSuffix(clients)}${bareShareSuffix}${groupSuffix(clients)}${superlativeSuffix(clients)}`;
     }
     const filtered = applyWindow(inState(clients));
     const filterLabel = [state ? stateLabel : "",
