@@ -9444,8 +9444,19 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ...(has("users", "user") ? ["users"] : []),
     ...(has("devices", "device") ? ["devices"] : [])
   ];
+  // Scoped share group-by asks ("BC share by compliance",
+  // "Seattle share by compliance") name no client noun and no
+  // metric; before, the fleet-wide compliance share answered and
+  // the named place was dropped. The share+by+group shape opens
+  // this path; a target/region still has to resolve below, so a
+  // bare "share by compliance" keeps its aggregate answer.
+  const shareGroupAsk = (has("share") || wantsPercentageAsk(tokens))
+    && has("by")
+    && has("city", "cities", "location", "locations", "industry",
+      "industries", "stack", "stacks", "architecture", "compliance",
+      "framework", "frameworks", "standard", "standards");
   if (!has("clients", "client", "records", "record")
-    && !footprintMetrics.length) return null;
+    && !footprintMetrics.length && !shareGroupAsk) return null;
   const sideTokens = hasExclusionIntent(tokens)
     ? exclusionSideTokens(tokens, cleanQ) : [];
   const stateGroup = sideTokens.length ? detectStateGroupFor(sideTokens, cleanQ) : null;
@@ -9523,7 +9534,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           - (b[0] === "no compliance recorded")
           || b[1].length - a[1].length || a[0].localeCompare(b[0]))
         .map(([key, list]) =>
-          `${key} ${list.length} (${list.map((id) => String(labelById.get(id) || id).split(" ")[0]).join(", ")})`);
+          `${key} ${list.length}${has("share") || wantsPercentageAsk(tokens) ? ` (${sharePercent(list.length, ids.length)} of ${ids.length})` : ""} (${list.map((id) => String(labelById.get(id) || id).split(" ")[0]).join(", ")})`);
       return ` By ${word}: ${rows.join("; ")}.`;
     }).join("");
   };
@@ -9604,13 +9615,16 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         // scoped, like the named-target form; before, the
         // standard word was dropped and the whole region list
         // answered as if it matched.
-        const regionUnknownCompliance = !regionNegated
-          ? (has("soc") ? "SOC 2" : has("iso") ? "ISO 27001"
-            : ([["hipaa", "HIPAA"], ["gdpr", "GDPR"], ["nist", "NIST"],
-              ["cmmc", "CMMC"], ["fedramp", "FedRAMP"],
-              ["hitrust", "HITRUST"], ["ccpa", "CCPA"], ["sox", "SOX"]]
-              .find(([token]) => tokens.includes(token)) || [])[1] || null)
-          : null;
+        // Negated form too ("clients not in BC HIPAA"): the
+        // complement list filters to none, said scoped (0 of 4);
+        // before, the standard was dropped there and the whole
+        // complement answered as if it matched.
+        const regionUnknownCompliance = has("soc") ? "SOC 2"
+          : has("iso") ? "ISO 27001"
+          : ([["hipaa", "HIPAA"], ["gdpr", "GDPR"], ["nist", "NIST"],
+            ["cmmc", "CMMC"], ["fedramp", "FedRAMP"],
+            ["hitrust", "HITRUST"], ["ccpa", "CCPA"], ["sox", "SOX"]]
+            .find(([token]) => tokens.includes(token)) || [])[1] || null;
         if (regionUnknownCompliance) regionIds = [];
         if (regionState) {
           const byId = new Map(
@@ -9626,10 +9640,10 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           ? `${stateGroupLabel(regionState)} ` : "";
         const countPart = regionUnknownCompliance
           ? `0 of ${regionTotal}`
-          : regionState && wantsPercentageAsk(tokens)
+          : regionState && (wantsPercentageAsk(tokens) || shareGroupAsk)
           ? `${sharePercent(regionLabels.length, regionTotal)}, ${regionLabels.length} of ${regionTotal}`
           : !regionState && !footprintMetrics.length
-            && wantsPercentageAsk(tokens)
+            && (wantsPercentageAsk(tokens) || shareGroupAsk)
             ? `${sharePercent(regionLabels.length, allIds.length)}, ${regionLabels.length} of ${allIds.length}`
             : regionState
               ? `${regionLabels.length} of ${regionTotal}`
@@ -10000,9 +10014,10 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // in that state, ahead of the count it came from.
   const countPart = unknownComplianceTerm
     ? `0 of ${targetCount}`
-    : (state || window) && wantsPercentageAsk(tokens)
+    : (state || window) && (wantsPercentageAsk(tokens) || shareGroupAsk)
     ? `${sharePercent(labels.length, totalForTargets)}, ${labels.length} of ${totalForTargets}`
-    : !state && !window && !footprintMetrics.length && wantsPercentageAsk(tokens)
+    : !state && !window && !footprintMetrics.length
+      && (wantsPercentageAsk(tokens) || shareGroupAsk)
       && !heldExcluded.length && !exceptPart
       // Plain target share ("what percentage of clients are in
       // Seattle?"): share of the whole roster, stated up front;

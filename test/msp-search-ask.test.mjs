@@ -8963,3 +8963,34 @@ test('130) ask region unknown compliance, target/region group-by', (t) => {
   assert.match(ask('Seattle HIPAA clients').answer,
     /subject to HIPAA \(0 of 1\): none\./);
 });
+
+test('131) ask region share group-by + negated region unknown compliance', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-region-share-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: BC holds CL-005..CL-010 (6 of
+  // 10), Canada 8, Seattle CL-001 only; BC compliance BC PIPA
+  // CL-006/CL-009, Provincial CL-006/CL-007, Cyber CL-007/
+  // CL-009, none CL-005/CL-008/CL-010; HIPAA/GDPR unrecorded;
+  // not-in-BC complement is CL-001..CL-004 (4).
+  assert.match(ask('BC share by compliance').answer,
+    /Clients in BC \(Fraser Valley, BC; Metro Vancouver, BC\) \(60%, 6 of 10\):.*By compliance: BC PIPA privacy 2 \(33\.3% of 6\) \(CL-006, CL-009\);.*no compliance recorded 3 \(50% of 6\) \(CL-005, CL-008, CL-010\)\./);
+  assert.match(ask('Canada share by compliance').answer,
+    /Clients in Canada .* \(80%, 8 of 10\):.*By compliance: BC PIPA privacy 2 \(25% of 8\)/);
+  assert.match(ask('Seattle share by compliance').answer,
+    /Clients in Seattle, WA \(10%, 1 of 10\): CL-001 .*By compliance: no compliance recorded 1 \(100% of 1\) \(CL-001\)\./);
+  assert.match(ask('clients not in BC HIPAA').answer,
+    /Clients not in BC \(Fraser Valley, BC; Metro Vancouver, BC\) subject to HIPAA \(0 of 4\): none\./);
+  assert.match(ask('clients outside BC GDPR').answer,
+    /subject to GDPR \(0 of 4\): none\./);
+  // Guards: bare share group-by keeps the fleet aggregate,
+  // plain scoped lists and plain group-by gain no share figures.
+  assert.match(ask('share by compliance').answer,
+    /Compliance frameworks by total devices:/);
+  assert.doesNotMatch(ask('BC clients by compliance').answer, /% of 6/);
+  assert.match(ask('clients not in BC').answer,
+    /Clients not in BC .* \(4\): CL-001/);
+});
