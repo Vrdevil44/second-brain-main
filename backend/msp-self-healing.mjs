@@ -1962,8 +1962,28 @@ const ORDINAL_TENS = ["", "", "twenty", "thirty", "forty", "fifty",
 const ORDINAL_TENS_WORD = ["", "", "twentieth", "thirtieth",
   "fortieth", "fiftieth", "sixtieth", "seventieth", "eightieth",
   "ninetieth"];
+const CARDINAL_ONES = ["", "one", "two", "three", "four", "five",
+  "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+  "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+  "eighteen", "nineteen"];
+function cardinalWordFor(n) {
+  if (n < 20) return CARDINAL_ONES[n];
+  if (n < 100) {
+    const tens = Math.floor(n / 10), ones = n % 10;
+    return ones === 0 ? ORDINAL_TENS[tens]
+      : `${ORDINAL_TENS[tens]}-${CARDINAL_ONES[ones]}`;
+  }
+  const hundreds = Math.floor(n / 100), rest = n % 100;
+  const head = `${CARDINAL_ONES[hundreds]}-hundred`;
+  return rest === 0 ? head : `${head}-${cardinalWordFor(rest)}`;
+}
+const ORDINAL_SCALES = [
+  [1000000000, "billion"], [1000000, "million"], [1000, "thousand"]
+];
 function ordinalWordFor(n) {
-  if (!Number.isInteger(n) || n < 1 || n > 999) return String(n);
+  if (!Number.isInteger(n) || n < 1 || n > 999999999999) {
+    return String(n);
+  }
   if (n === 100) return "hundredth";
   if (n < 20) return ORDINAL_ONES[n];
   if (n < 100) {
@@ -1971,17 +1991,54 @@ function ordinalWordFor(n) {
     return ones === 0 ? ORDINAL_TENS_WORD[tens]
       : `${ORDINAL_TENS[tens]}-${ORDINAL_ONES[ones]}`;
   }
-  const hundreds = Math.floor(n / 100), rest = n % 100;
-  const head = `${["", "one", "two", "three", "four", "five",
-    "six", "seven", "eight", "nine"][hundreds]}-hundred`;
-  return rest === 0 ? `${head}th` : `${head}-${ordinalWordFor(rest)}`;
+  if (n < 1000) {
+    const hundreds = Math.floor(n / 100), rest = n % 100;
+    const head = `${CARDINAL_ONES[hundreds]}-hundred`;
+    return rest === 0 ? `${head}th` : `${head}-${ordinalWordFor(rest)}`;
+  }
+  // Scale ordinals ("thousandth", "two-millionth",
+  // "one-thousand-first"): bare scale for exactly one scale
+  // unit, cardinal head otherwise, ordinal rest after it.
+  for (const [scale, name] of ORDINAL_SCALES) {
+    if (n < scale) continue;
+    const head = Math.floor(n / scale), rest = n % scale;
+    if (rest === 0) {
+      return head === 1 ? `${name}th`
+        : `${cardinalWordFor(head)}-${name}th`;
+    }
+    return `${cardinalWordFor(head)}-${name}-${ordinalWordFor(rest)}`;
+  }
+  return String(n);
 }
 function ordinalValueOf(token) {
   if (typeof token !== "string") return undefined;
   const digit = token.match(/^(\d+)(?:st|nd|rd|th)$/);
   if (digit) {
     const n = parseInt(digit[1], 10);
-    return n >= 1 && n <= 999 ? n : undefined;
+    return n >= 1 && n <= 999999999999 ? n : undefined;
+  }
+  // Exact scale ordinals, with or without a cardinal head
+  // ("thousandth", "one-thousandth", "two-millionth").
+  for (const [scale, name] of ORDINAL_SCALES) {
+    if (token === `${name}th`) return scale;
+    const headed = token.match(new RegExp(`^(.+)-${name}th$`));
+    if (headed) {
+      for (let head = 1; head < 1000; head++) {
+        if (cardinalWordFor(head) === headed[1]) return head * scale;
+      }
+      return undefined;
+    }
+    const composite = token.match(new RegExp(`^(.+)-${name}-(.+)$`));
+    if (composite) {
+      const rest = ordinalValueOf(composite[2]);
+      if (rest === undefined || rest >= scale) return undefined;
+      for (let head = 1; head < 1000; head++) {
+        if (cardinalWordFor(head) === composite[1]) {
+          return head * scale + rest;
+        }
+      }
+      return undefined;
+    }
   }
   if (!/(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|teenth|tieth|hundredth)$/.test(token)) {
     return undefined;
@@ -2058,7 +2115,7 @@ function normalizeAskTokens(cleanQ) {
         return [`${ordVal}${ordinalSuffix(ordVal)}`];
       }
       if (t === "penultimate") return ["second", "last"];
-      const revOrdinal = t.match(/^(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|\d+(?:st|nd|rd|th))-last$/);
+      const revOrdinal = t.match(/^(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|thousandth|millionth|billionth|\d+(?:st|nd|rd|th))-last$/);
       if (revOrdinal) return [revOrdinal[1], "last"];
       if (t === "seat" || t === "seats") return ["users"];
       // "outdated" is the plain-English word for stale ("how many
@@ -2167,7 +2224,7 @@ function normalizeAskTokens(cleanQ) {
   // phrase before it multiplies ("two thousand five hundred",
   // "do hazaar", "a thousand"), and a below-thousand rest may
   // follow, with or without "and".
-  const parseNumberPhrase = (i) => {
+  const parseThousandLevel = (i) => {
     const t = expanded[i];
     if (t === undefined) return null;
     if (/^\d+$/.test(t)) return { value: Number(t), next: i + 1 };
@@ -2190,6 +2247,43 @@ function normalizeAskTokens(cleanQ) {
         return { value: head.value * 1000 + rest.value, next: rest.next };
       }
       return { value: head.value * 1000, next: head.next + 1 };
+    }
+    return head;
+  };
+  // Scale level above thousand: million/billion and the
+  // Hinglish lakh (100000) / crore (10000000) multiply a head
+  // phrase ("one million", "ek lakh", "do crore", bare
+  // "million"), with a below-scale rest allowed after it
+  // ("two million five hundred thousand").
+  const SLICE_SCALES = {
+    lakh: 100000, lakhs: 100000, million: 1000000,
+    millions: 1000000, crore: 10000000, crores: 10000000,
+    billion: 1000000000, billions: 1000000000
+  };
+  const parseNumberPhrase = (i) => {
+    const t = expanded[i];
+    if (t === undefined) return null;
+    if (SLICE_SCALES[t]) return { value: SLICE_SCALES[t], next: i + 1 };
+    const hyphenScale = t.match(
+      /^(one|two|three|four|five|six|seven|eight|nine)-(lakh|million|crore|billion)$/);
+    if (hyphenScale) {
+      return {
+        value: NUMBER_WORDS[hyphenScale[1]] * SLICE_SCALES[hyphenScale[2]],
+        next: i + 1
+      };
+    }
+    const head = t === "a" && SLICE_SCALES[expanded[i + 1]]
+      ? { value: 1, next: i + 1 }
+      : parseThousandLevel(i);
+    const scale = head && SLICE_SCALES[expanded[head.next]];
+    if (head && scale) {
+      let next = head.next + 1;
+      if (expanded[next] === "and") next++;
+      const rest = parseThousandLevel(next);
+      if (rest && rest.value < scale) {
+        return { value: head.value * scale + rest.value, next: rest.next };
+      }
+      return { value: head.value * scale, next: head.next + 1 };
     }
     return head;
   };

@@ -6899,3 +6899,43 @@ test('81) ask thousand / Hinglish 31+ slices', (t) => {
   assert.doesNotMatch(ask('which manager has the most devices?').answer,
     /Top \d+ managers by devices/);
 });
+
+test('82) ask scale ordinals + million/lakh slices', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-scale-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, scale ordinals ("thousandth manager", "millionth")
+  // and million/lakh slices fell into a generic matched list,
+  // and digit "1000th" lost its honest-none headline (ordinal
+  // helpers capped at 999). QA-derived from graph.json:
+  // managers Kevin 276, Tom 272, Lucia 187, Harpreet 128
+  // (4 distinct levels, no 1000th); cities ascending Portland
+  // 7, Seattle 36, Fraser Valley 86, Calgary 338, Metro
+  // Vancouver 396 (5 total, so N=100000/1000000 shows all).
+  assert.match(ask('who is the thousandth manager by devices?').answer,
+    /Thousandth distinct level by devices per manager: none, there are only 4 distinct levels \(276, 272, 187, 128\)\./);
+  assert.match(ask('who is the 1000th manager by devices?').answer,
+    /Thousandth distinct level by devices per manager: none/);
+  assert.match(ask('who is the millionth manager by devices?').answer,
+    /Millionth distinct level by devices per manager: none, there are only 4 distinct levels/);
+  assert.match(ask('show the top one million managers by devices').answer,
+    /Top 1000000 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices; Lucia Fernandez 187 devices; Harpreet Gill 128 devices\./);
+  assert.match(ask('show the top million managers by devices').answer,
+    /Top 1000000 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the bottom one million cities by devices').answer,
+    /Bottom 1000000 locations by total devices: Portland, OR 7; Seattle, WA 36; Fraser Valley, BC 86; Calgary, AB 338; Metro Vancouver, BC 396\./);
+  assert.match(ask('sabse zyada devices wale ek lakh manager dikhao').answer,
+    /Top 100000 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('sabse kam devices wale ek lakh city dikhao').answer,
+    /Bottom 100000 locations by total devices: Portland, OR 7;/);
+  // Guards: hundredth + thousand slice + most headline unchanged.
+  assert.match(ask('who is the hundredth manager by devices?').answer,
+    /Hundredth distinct level by devices per manager: none/);
+  assert.match(ask('show the top one thousand managers by stale clients').answer,
+    /Top 1000 managers by stale clients: Harpreet Gill 4; Lucia Fernandez 4; Kevin Nakamura 1; Tom Becker 1\./);
+  assert.doesNotMatch(ask('which manager has the most devices?').answer,
+    /Top \d+ managers by devices/);
+});
