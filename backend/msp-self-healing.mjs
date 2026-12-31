@@ -11109,11 +11109,57 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const lower = ` ${cleanQ.toLowerCase()} `;
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
-  // Exclusion, queue, changelog and comparison forms keep their
-  // own paths; this builder never subtracts or ranks a queue.
-  if (hasExclusionIntent(tokens)
-    || has("questions", "question", "queue", "changed", "changelog",
-      "compare", "versus", "vs", "connections", "relations")) return null;
+  // Queue, changelog and comparison forms keep their own
+  // paths; this builder never ranks a queue.
+  if (has("questions", "question", "queue", "changed", "changelog",
+    "compare", "versus", "vs", "connections", "relations")) return null;
+  // Named-client exclusion beside a profile group ("which
+  // tier has most clients except CL-007", "clients except
+  // CL-007 kis tier mein sabse zyada hain", "tier distribution
+  // except Ahmed", "second most clients kis tier mein hain
+  // CL-007 ko chhod kar") subtracts that client from the
+  // scoped pool before grouping; before, this builder bailed
+  // on any exclusion, so the excluded client answered as a
+  // matched record (or the roster complement dropped the
+  // profile word). Only the exclusion side resolves the
+  // client, so a scope name on the other side ("Lucia clients
+  // kis tier mein sabse zyada hain CL-001 ko chhod kar") is
+  // never mistaken for the exclusion. A state-group or person
+  // exclusion resolves to no client here and keeps its own
+  // path; an unknown named exclusion is answered honestly
+  // instead of falling into matched-record noise.
+  let excludedProfileRows = [];
+  if (hasExclusionIntent(tokens)) {
+    // Sites-only and metric-only exclusions ("BC average
+    // sites except CL-007", "average devices except CL-007")
+    // keep their own scoped paths; only a profile-group word
+    // claims the exclusion here.
+    if (!has("tier", "tiers", "maturity", "mature", "status",
+      "statuses", "contract", "contracts")) return null;
+    const sideTokens = exclusionSideTokens(tokens, cleanQ);
+    const sideIds = explicitIds.filter((id) =>
+      sideTokens.includes(id.toLowerCase()));
+    const excluded = resolveExcludedClients(nodes, sideTokens, sideIds);
+    if (!excluded.length) {
+      const unknown = findUnknownExclusions(nodes, sideTokens, sideIds, excluded);
+      if (unknown.length && has("tier", "tiers", "maturity", "mature",
+        "status", "statuses", "contract", "contracts")) {
+        return {
+          text: `No synthetic MSP client matching "${unknown[0]}" to exclude, so the profile grouping was not changed.`,
+          clientIds: [],
+          nodeIds: []
+        };
+      }
+      return null;
+    }
+    const excludedIds = new Set(excluded.map((e) => e.id));
+    excludedProfileRows = rows.filter((r) => excludedIds.has(r.id));
+    // The excluded ID names what to leave out, not the single
+    // target client, so it no longer scopes the answer.
+    explicitIds = explicitIds.filter((id) =>
+      !excludedProfileRows.some((r) => r.shortId === id));
+    if (explicitIds.length > 1) return null;
+  }
 
   // Named-client profile ("Rossi Fabrication tier", "Alder
   // maturity", "MacLeod contract kab khatam hoga"): the name
@@ -11402,6 +11448,11 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       scopeParts.push(`${negated ? "not " : ""}in ${regions.map((r) => r.label).join(" and ")}`);
       scopeNodeIds.push(...placeIds);
     }
+  }
+  if (excludedProfileRows.length) {
+    const excludedIds = new Set(excludedProfileRows.map((r) => r.id));
+    scoped = scoped.filter((r) => !excludedIds.has(r.id));
+    scopeParts.push(`excluding ${excludedProfileRows.map((r) => r.label).join(", ")}`);
   }
   const scopeSuffix = scopeParts.length ? ` (${scopeParts.join(", ")})` : "";
 
@@ -11693,7 +11744,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const tiers = [...new Set(scoped.map((r) => r.tier))].sort((a, b) => a - b);
     const parts = tiers.map((tier) => {
       const inTier = applyState(scoped.filter((r) => r.tier === tier));
-      const name = scoped.find((r) => r.tier === tier)?.tierName || "";
+      const name = rows.find((r) => r.tier === tier)?.tierName || "";
       const metricPart = metric
         ? `, ${inTier.reduce((sum, r) => sum + r[metric], 0)} ${metric}${profileStatPart(inTier)}` : "";
       const sharePart = wantsShare
@@ -11712,7 +11763,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     if (metric && !has("average", "avg", "mean", "median")) {
       const tierRows = tiers.map((tier) => {
         const inTier = applyState(scoped.filter((r) => r.tier === tier));
-        return { tier, name: scoped.find((r) => r.tier === tier)?.tierName || "",
+        return { tier, name: rows.find((r) => r.tier === tier)?.tierName || "",
           clients: inTier.length,
           sum: inTier.reduce((sum, r) => sum + r[metric], 0) };
       });
@@ -11790,7 +11841,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     }
     if (!metric) {
       tierHeadline = countGroupHeadline(tiers.map((tier) => ({
-        name: `Tier ${tier} (${scoped.find((r) => r.tier === tier)?.tierName || ""})`,
+        name: `Tier ${tier} (${rows.find((r) => r.tier === tier)?.tierName || ""})`,
         clients: applyState(scoped.filter((r) => r.tier === tier)).length
       })), "tier", "Tiers");
     }

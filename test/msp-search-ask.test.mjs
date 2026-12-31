@@ -10445,3 +10445,52 @@ test('163) ask profile-group superlative trailing English and three states', (t)
   assert.match(ask('highest maturity').answer,
     /^Highest maturity: 4\/5 \(4 of 10\):/);
 });
+
+test('164) ask profile-group superlative beside named-client exclusion', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-164-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: excluding CL-007 (Tier 2)
+  // leaves 9 clients, Tier 2 5 / Tier 3 2 / Tier 1+4 1;
+  // BC excluding CL-007 leaves Tier 2 3; Lucia excluding
+  // CL-001 leaves Tier 1/2/4 one each. Before, the profile
+  // builder bailed on any exclusion, so the excluded client
+  // answered as a matched record (or the roster complement
+  // dropped the profile word).
+  assert.match(ask('which tier has most clients except CL-007').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(5 clients\)\. Clients by tier \(excluding CL-007 · Ahmed Medical Clinic\): Tier 1 \(Foundation Care\) 1 .*Tier 2 \(Complete Care\) 5 /);
+  assert.match(ask('clients except CL-007 in which tier are the most').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(5 clients\)\./);
+  assert.match(ask('clients except CL-007 kis tier mein sabse zyada hain').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(5 clients\)\./);
+  assert.match(ask('sabse zyada clients kis tier mein hain Ahmed ko chhod kar').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(5 clients\)\. Clients by tier \(excluding CL-007/);
+  assert.match(ask('fewest clients kis tier mein hain CL-007 ko chhod kar').answer,
+    /^Fewest clients per tier: Tier 1 \(Foundation Care\) and Tier 4 \(Regulated Assurance\) \(1 client each\)\./);
+  assert.match(ask('second most clients kis tier mein hain CL-007 ko chhod kar').answer,
+    /^Second distinct level by client count per tier: Tier 3 \(Advanced Care\) \(2 clients; top level 5 held by Tier 2/);
+  assert.match(ask('BC clients in which tier are the most except CL-007').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(3 clients\)\. Clients by tier \(in BC, excluding CL-007/);
+  assert.match(ask('Lucia clients kis tier mein sabse zyada hain CL-001 ko chhod kar').answer,
+    /^Most clients per tier: Tier 1 \(Foundation Care\) and Tier 2 \(Complete Care\) and Tier 4 \(Regulated Assurance\) \(1 client each\)\. Clients by tier \(Lucia Fernandez manages, excluding CL-001/);
+  assert.match(ask('tier 2 clients except CL-007').answer,
+    /^Tier 2 \(Complete Care\) clients \(excluding CL-007 · Ahmed Medical Clinic\) \(5 of 9\):/);
+  assert.match(ask('maturity distribution except CL-007').answer,
+    /^Clients by maturity \(excluding CL-007 · Ahmed Medical Clinic\): 4\/5 4 /);
+  assert.match(ask('clients in which contract status are the most except CL-007').answer,
+    /^Most clients per contract status: Active and steady \(7 clients\)\./);
+  // Unknown named exclusion is honest, not matched-record noise.
+  assert.match(ask('which tier has most clients except CL-999').answer,
+    /^No synthetic MSP client matching "CL-999" to exclude/);
+  assert.match(ask('which tier has most clients except Banana').answer,
+    /^No synthetic MSP client matching "banana" to exclude/);
+  // Guards: plain roster/person exclusions keep their paths.
+  assert.match(ask('list all clients except CL-001').answer,
+    /^Clients \(9 of 10\) besides CL-001/);
+  assert.match(ask('show Lucia clients except CL-001').answer,
+    /^Lucia Fernandez manages 3 other clients besides CL-001/);
+  assert.match(ask('which tier has most clients').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\./);
+});
