@@ -1532,6 +1532,7 @@ const DEVANAGARI_WORDS = new Map([
   ["छोटे", "chhote"], ["छोटी", "chhoti"], ["कॉल", "call"],
   ["करूँ", "karu"], ["करूं", "karu"], ["करना", "karna"],
   ["केविन", "kevin"], ["टॉम", "tom"], ["लूसिया", "lucia"],
+  ["लू", "lu"],
   ["हरप्रीत", "harpreet"],
   // Queue + word-number + place/industry names in script
   // ("कतार में पहला कौन है", "कतार के पहले तीन क्लाइंट",
@@ -1616,7 +1617,7 @@ const GURMUKHI_WORDS = new Map([
   // dump/how words in script ("ਟੌਮ/ਲੂਸੀਆ/ਯੂਕੀ/ਐਮਿਲੀ ਦੇ
   // ਕਲਾਇੰਟ" stray decision card, "ਡੋਮੇਨ ਕਿੰਨੇ ਹਨ" trailing
   // matched list, "ਸਿੰਕ/ਡੰਪ ਕਿਵੇਂ ਕਰਾਂ" totals only).
-  ["ਟੌਮ", "tom"], ["ਲੂਸੀਆ", "lucia"],
+  ["ਟੌਮ", "tom"], ["ਲੂਸੀਆ", "lucia"], ["ਲੂ", "lu"],
   ["ਯੂਕੀ", "yuki"], ["ਐਮਿਲੀ", "emily"],
   ["ਮਾਰਕਸ", "marcus"], ["ਆਇਸ਼ਾ", "aisha"],
   ["ਕ੍ਰਿਸ", "chris"], ["ਡੋਮੇਨ", "domains"],
@@ -7959,10 +7960,40 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       namePartCount.set(part, (namePartCount.get(part) || 0) + 1);
     }
   }
-  const person = people.find((p) => {
+  const exactPerson = people.find((p) => {
     const parts = String(p.label || "").toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
     return parts.length > 0 && parts.some((part) => tokens.includes(part) && namePartCount.get(part) === 1);
   });
+  // Person-name fragment beside a metric/client ask ("Lu
+  // devices kitne", "Lu ke clients", "लू डिवाइस"): a 2+ letter
+  // fragment that starts exactly one person's name part names
+  // that person, same rule as partial-name search; before it
+  // fell into the generic matched list. Pure shape only:
+  // every other word must be metric/client/count/role filler,
+  // so ordinary words that happen to start a name never fire.
+  const PERSON_FRAGMENT_ALLOWED = ["users", "user", "devices",
+    "device", "footprint", "client", "clients", "many", "total",
+    "count", "manages", "manage", "managed", "manager", "tech",
+    "lead", "leads", "give", "has", "have", "which", "how",
+    "number", "both", "and", "plus", "combined", "average",
+    "mean", "median", "share", "percentage", "percent",
+    "proportion", "ratio", "per", "questions", "question",
+    "open"];
+  const fragmentPerson = exactPerson ? null : (() => {
+    const fragments = tokens.filter((t) => t.length >= 2
+      && !PERSON_FRAGMENT_ALLOWED.includes(t)
+      && !namePartCount.has(t));
+    if (fragments.length !== 1) return null;
+    if (!tokens.every((t) => t === fragments[0]
+      || PERSON_FRAGMENT_ALLOWED.includes(t))) return null;
+    const matches = people.filter((p) =>
+      String(p.label || "").toLowerCase().split(/[^a-z0-9-]+/)
+        .filter(Boolean)
+        .some((part) => part.length > fragments[0].length
+          && part.startsWith(fragments[0])));
+    return matches.length === 1 ? matches[0] : null;
+  })();
+  const person = exactPerson || fragmentPerson;
   if (!person) return null;
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
   const clientsFor = (type) => edges
@@ -8653,9 +8684,25 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ...(has("users", "user") ? ["users"] : []),
     ...(has("devices", "device") ? ["devices"] : [])
   ];
+  // "many" is what kitne/kitna/kinne normalize onto, so the
+  // Hinglish count form ("Lucia devices kitne hain", "Yuki ke
+  // devices kitne hain") never fired the old kitne/kul check
+  // and only the client list answered, no number. The bare
+  // person+metric shape ("Lucia devices", "devices of Lucia
+  // clients", "Lu devices") asks the same total with no count
+  // word at all; pure shape only, so ranking/state/compare
+  // asks keep their own paths.
+  const barePersonMetric = footprintMetrics.length > 0
+    && tokens.every((t) => ["users", "user", "devices",
+      "device", "footprint", "client", "clients", "total",
+      "count", "many", "give", "has", "have", "which",
+      "number", "both", "and", "plus", "combined"].includes(t)
+      || label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+        .some((part) => part === t
+          || (t.length >= 2 && part.startsWith(t))));
   const wantsFootprintTotal = footprintMetrics.length > 0
-    && (has("total", "kitne", "kul", "altogether", "combined", "sum")
-      || (tokens.includes("how") && tokens.includes("many")));
+    && (has("total", "many", "altogether", "combined", "sum")
+      || barePersonMetric);
   const wantsFootprintAverage = footprintMetrics.length > 0
     && has("average", "mean");
   const wantsFootprintMedian = footprintMetrics.length > 0

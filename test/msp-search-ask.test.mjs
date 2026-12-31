@@ -8679,3 +8679,46 @@ test('123) ask bare ordinal client answers queue place direct', (t) => {
   assert.match(ask('queue mein panchwa kaun hai').answer,
     /CL-005 · MacLeod & Lindgren Engineering/);
 });
+
+test('124) ask person metric totals + person-name fragment', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-person-metric-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Person metric in Hinglish count form ("Lucia devices kitne
+  // hain") listed her clients with no number: kitne normalizes
+  // to "many", which the footprint-total trigger never checked.
+  // The bare form ("Lucia devices") and the two-letter person
+  // fragment ("Lu devices", script लू/ਲੂ) fell out too. QA-derived
+  // from graph.json: Lucia 4 clients 187 devices / 128 users,
+  // Kevin 1 client 276 devices, Yuki tech lead 4 clients 378
+  // devices; "Lu" starts only Lucia among people.
+  assert.match(ask('Lucia devices kitne hain').answer,
+    /Lucia Fernandez manages 4 clients:.*Total devices across those 4 clients: 187/);
+  assert.match(ask('Lucia users kitne hain').answer,
+    /Total users across those 4 clients: 128/);
+  assert.match(ask('Kevin devices kitne hain').answer,
+    /Total devices across those 1 client: 276/);
+  assert.match(ask('Yuki ke devices kitne hain').answer,
+    /Yuki Tanabe is tech lead for 4 clients:.*Total devices across those 4 clients: 378/);
+  assert.match(ask('Lucia devices').answer,
+    /Total devices across those 4 clients: 187/);
+  assert.match(ask('Lu devices kitne').answer,
+    /Lucia Fernandez manages 4 clients:.*Total devices across those 4 clients: 187/);
+  assert.match(ask('Lu ke clients kitne hain').answer,
+    /Lucia Fernandez manages 4 clients:/);
+  assert.match(ask('लू डिवाइस कितने हैं').answer,
+    /Total devices across those 4 clients: 187/);
+  assert.match(ask('ਲੂ ਡਿਵਾਈਸ ਕਿੰਨੇ ਹਨ').answer,
+    /Total devices across those 4 clients: 187/);
+  // Guards: group ranking, fleet total and client-name metric
+  // keep their own paths.
+  assert.match(ask('manager wise devices batao').answer,
+    /Managers by total devices: Kevin Nakamura 276/);
+  assert.match(ask('total devices kitne hain').answer,
+    /Total devices: 863 devices total across 10 clients/);
+  assert.match(ask('Rossi ke devices kitne hain').answer,
+    /"rossi" matches 2 clients/);
+});
