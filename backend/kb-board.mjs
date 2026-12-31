@@ -45,7 +45,7 @@ export const SCHEMATIC_EDGES = [
 export function mapEventTypeToKbStage(type = "") {
   const t = String(type || "").toLowerCase();
   if (t.includes("dump")) return "capture";
-  if (t.includes("answer") || t.includes("patch") || t.includes("create") || t.includes("org_")) return "gate";
+  if (t.includes("verif") || t.includes("answer") || t.includes("patch") || t.includes("create") || t.includes("org_")) return "gate";
   if (t.includes("onboard") || t.includes("template") || t.includes("import") || t.includes("sync") || t.startsWith("v2.")) return "consolidation";
   if (t.includes("graph") || t.includes("document") || t.includes("configuration") || t.includes("password")) return "graph";
   if (t.includes("ask") || t.includes("search")) return "ask";

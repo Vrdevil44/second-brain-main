@@ -630,7 +630,103 @@ export function patchDocument({ storeFile, docId, body } = {}) {
     before
   });
   saveDocStore(storeFile, store);
-  return { ok: true, status: 200, source: "msp-doc-core", document: doc, revision };
+  const verification = computeVerificationFromStore(store, 0);
+  return { ok: true, status: 200, source: "msp-doc-core", document: doc, revision, verification };
+}
+
+function computeVerificationFromStore(store, limit = 50) {
+  const docs = Array.isArray(store.documents) ? store.documents : [];
+  let verified = 0;
+  let reviewed = 0;
+  let draft = 0;
+  let stale = 0;
+  for (const d of docs) {
+    if (d.status === "verified") verified += 1;
+    else if (d.status === "reviewed") reviewed += 1;
+    else if (d.status === "stale") stale += 1;
+    else draft += 1;
+  }
+  const total = docs.length;
+  const verifiedPct = total > 0 ? Math.round((verified / total) * 100) : 0;
+  const out = { total, verified, reviewed, draft, stale, verifiedPct };
+  if (limit > 0) {
+    const orgNames = new Map((store.organizations || []).map((o) => [o.orgId, o.name]));
+    out.pending = docs
+      .filter((d) => d.status !== "verified")
+      .sort((a, b) => String(a.updatedAt || "").localeCompare(String(b.updatedAt || "")))
+      .slice(0, limit)
+      .map((d) => ({
+        docId: d.docId,
+        orgId: d.orgId,
+        orgName: orgNames.get(d.orgId) || d.orgId,
+        title: d.title,
+        domain: d.domain,
+        status: d.status,
+        version: d.version,
+        updatedAt: d.updatedAt
+      }));
+  }
+  return out;
+}
+
+export function getDocVerificationSummary({ storeFile, limit = 50 } = {}) {
+  const store = loadDocStore(storeFile);
+  const cap = Number.isInteger(Number(limit)) ? Math.max(0, Math.min(200, Number(limit))) : 50;
+  return {
+    ok: true,
+    status: 200,
+    source: "msp-doc-core",
+    ...computeVerificationFromStore(store, cap)
+  };
+}
+
+export function verifyDocument({ storeFile, docId, body = {} } = {}) {
+  if (body !== null && (typeof body !== "object" || Array.isArray(body))) {
+    return { ok: false, status: 400, error: "verify body must be a JSON object" };
+  }
+  const payload = body || {};
+  const secretCheck = checkNoForbiddenKeys(payload);
+  if (!secretCheck.ok) return secretCheck;
+  const priv = scanFieldsPrivacy(payload, ["reason", "verifiedBy"]);
+  if (!priv.ok) return priv;
+
+  const allowed = new Set(["reason", "verifiedBy", "lastVerified"]);
+  const unknown = Object.keys(payload).filter((k) => !allowed.has(k));
+  if (unknown.length > 0) return { ok: false, status: 400, error: "unknown_field", fields: unknown };
+
+  const store = loadDocStore(storeFile);
+  const doc = store.documents.find((d) => d.docId === docId);
+  if (!doc) return { ok: false, status: 404, error: `document not found: ${docId}` };
+
+  const before = { title: doc.title, status: doc.status, version: doc.version, domain: doc.domain };
+  const verifiedDate = payload.lastVerified !== undefined ? String(payload.lastVerified).trim() : todayUtcDate();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(verifiedDate)) {
+    return { ok: false, status: 400, error: "lastVerified must be YYYY-MM-DD" };
+  }
+  const verifiedBy = typeof payload.verifiedBy === "string" && payload.verifiedBy.trim()
+    ? payload.verifiedBy.trim().slice(0, 64)
+    : "operator";
+  const reason = typeof payload.reason === "string" && payload.reason.trim()
+    ? payload.reason.trim().slice(0, 200)
+    : "Verified in Knowledge Base";
+
+  doc.status = "verified";
+  doc.lastVerified = verifiedDate;
+  doc.verifiedBy = verifiedBy;
+  doc.version += 1;
+  doc.updatedAt = new Date().toISOString();
+  const revision = appendRevision(store, doc, { reason, before });
+  saveDocStore(storeFile, store);
+
+  return {
+    ok: true,
+    status: 200,
+    source: "msp-doc-core",
+    verified: true,
+    document: doc,
+    revision,
+    verification: computeVerificationFromStore(store, 0)
+  };
 }
 
 export function listDocumentRevisions({ storeFile, docId } = {}) {

@@ -29,7 +29,7 @@ import { handleAskConfirm } from "./ask-stub.mjs";
 import { planAskAction } from "./ask-actions.mjs";
 import { handleAskHttp, handleAsk, boxConfig, buildAskLogPayload, indexInfo } from "./ask-stub.mjs";
 import { DEFAULT_WINDOW_DAYS, DEFAULT_CHANGELOG_LIMIT, DEFAULT_QUESTIONS_LIMIT, runStalenessCheck, generateMissingInfoQuestions, applyConversationalUpdate, readChangelog, getSyntheticSummary, buildSyntheticOrbGraph, getSyntheticRecord, patchSyntheticRecord, listSyntheticRecords, getSyntheticHealth, verifyMspWriteToken, createWriteRateLimiter, makeRequestId, mspSecurityHeaders, formatMspAccessLog, exportSyntheticSnapshot, importSyntheticSnapshot, getSyntheticMeta, searchSyntheticRecords, askSyntheticRecords, createSyntheticRecord, submitSyntheticDump, readSyntheticDumps, searchSyntheticDumps, runSyntheticSync, getSyntheticUpdates } from "./msp-self-healing.mjs";
-import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, previewOnboardClient, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph, askDocCore } from "./msp-doc-core.mjs";
+import { ONBOARDING_QUESTIONS, loadDocStore, listTemplates, createTemplate, listOrganizations, createOrganization, getOrganization, patchOrganization, listDocuments, createDocument, getDocument, patchDocument, verifyDocument, getDocVerificationSummary, listDocumentRevisions, listPasswords, createPasswordPointer, patchPasswordPointer, listConfigurations, createConfiguration, patchConfiguration, previewOnboardClient, onboardClient, applyTemplatesToOrg, getOrganizationMenu, buildDocBrainGraph, askDocCore } from "./msp-doc-core.mjs";
 import { listProcedures, getProcedure, saveProcedure, inspectAccessibilityTree, snapshotAccessibilityTree, replayProcedure, runInstantCommand, readScreenHandsAudit, listRecordingSessions, startRecordingSession, appendSessionStep, promoteSessionToProcedure } from "./screen-hands.mjs";
 import { probeBoxHealth, runBoxSyntheticRoundTrip } from "./box-bridge.mjs";
 import { MspEventBus } from "./msp-sse-bus.mjs";
@@ -2211,7 +2211,21 @@ const server = http.createServer((req, res) => {
       req.on("close", () => { clearInterval(hb); unsub(); });
       return;
     }
-    if (path === "/api/v2/counts" && req.method === "GET") return sendJson(v2Store.getCounts());
+    if (path === "/api/v2/counts" && req.method === "GET") {
+      const baseCounts = v2Store.getCounts();
+      const ver = getDocVerificationSummary({ storeFile: DOC_STORE_FILE, limit: 0 });
+      return sendJson({
+        ...baseCounts,
+        verification: {
+          total: ver.total,
+          verified: ver.verified,
+          reviewed: ver.reviewed,
+          draft: ver.draft,
+          stale: ver.stale,
+          verifiedPct: ver.verifiedPct
+        }
+      });
+    }
     if (path === "/api/v2/graph" && req.method === "GET") return sendJson(v2Store.getGraph(sp.get("asOf")));
     if (path === "/api/v2/registry" && req.method === "GET") return sendJson(v2Store.getRegistry());
     if (path === "/api/v2/timeline" && req.method === "GET") return sendJson(v2Store.getTimeline());
@@ -2704,15 +2718,43 @@ const server = http.createServer((req, res) => {
         return out;
       });
     }
+    if (parts[0] === "verification" && parts.length === 1) {
+      if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      return sendJson(getDocVerificationSummary({ storeFile: DOC_STORE_FILE, limit: sp.has("limit") ? sp.get("limit") : 50 }));
+    }
     if (parts[0] === "documents" && parts.length === 2) {
       const docId = parts[1];
       if (req.method === "GET") return sendJson(getDocument({ storeFile: DOC_STORE_FILE, docId }));
       if (req.method === "PATCH") return withWriteGuard((body) => {
         const out = patchDocument({ storeFile: DOC_STORE_FILE, docId, body });
-        if (out.ok) mspEventBus.emit("doc.document_updated", { source: "msp-doc-core", entityId: docId, action: "patch_document" });
+        if (out.ok) {
+          const isVerify = body && String(body.status || "").toLowerCase() === "verified";
+          mspEventBus.emit(isVerify ? "doc.document_verified" : "doc.document_updated", {
+            source: "msp-doc-core",
+            entityId: docId,
+            action: isVerify ? "verify_document" : "patch_document",
+            meta: out.verification || undefined
+          });
+        }
         return out;
       });
       return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+    }
+    if (parts[0] === "documents" && parts.length === 3 && parts[2] === "verify") {
+      if (req.method !== "POST") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
+      const docId = parts[1];
+      return withWriteGuard((body) => {
+        const out = verifyDocument({ storeFile: DOC_STORE_FILE, docId, body });
+        if (out.ok) {
+          mspEventBus.emit("doc.document_verified", {
+            source: "msp-doc-core",
+            entityId: docId,
+            action: "verify_document",
+            meta: out.verification || undefined
+          });
+        }
+        return out;
+      });
     }
     if (parts[0] === "documents" && parts.length === 3 && parts[2] === "revisions") {
       if (req.method !== "GET") return sendJson({ ok: false, status: 405, error: "method_not_allowed" });
