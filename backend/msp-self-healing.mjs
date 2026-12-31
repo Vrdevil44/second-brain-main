@@ -5852,7 +5852,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // client ke paas kul devices ka kitna hissa hai?") want
       // that client's slice of the metric total; before, token
       // noise or a people list answered.
+      // An ordinal beside the share ("second most devices
+      // share") ranks distinct levels in the ordinal branch
+      // below, which already states the percentage; before,
+      // this edge branch dropped the ordinal and the largest
+      // client's share answered a second-place ask.
       const wantsEdgeShare = footprintMetric !== "users+devices" &&
+        !(ordinal && ordinal >= 2) &&
         !(sliceN && sliceN > 1) &&
         meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) &&
         meaningful.some((t) => ["largest", "biggest", "most", "highest",
@@ -7614,9 +7620,18 @@ function resolveExcludedClients(nodes, tokens, explicitIds) {
   const pairs = [];
   for (let i = 0; i + 1 < tokens.length; i += 1) {
     const pair = [tokens[i], tokens[i + 1]];
-    if (candidates.some((c) => c.labelTokens.some((t, j) =>
-      t === pair[0] && c.labelTokens[j + 1] === pair[1]))) {
-      pairs.push(pair);
+    // The pair may be spoken reversed ("except Fabrication
+    // Rossi"): store it in the candidate name's own order so
+    // the narrowing below still leaves only that one client
+    // out, not every sibling sharing a token.
+    for (const c of candidates) {
+      c.labelTokens.forEach((t, j) => {
+        const next = c.labelTokens[j + 1];
+        if ((t === pair[0] && next === pair[1])
+          || (t === pair[1] && next === pair[0])) {
+          pairs.push([t, next]);
+        }
+      });
     }
   }
   const narrowed = pairs.length ? candidates.filter((c) =>

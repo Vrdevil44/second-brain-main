@@ -10633,3 +10633,44 @@ test('167) ask full-name exclusion narrowing, person ordinal, bare ordinal tie l
   assert.match(ask('which client has second most devices').answer,
     /Second largest client by devices: CL-007/);
 });
+
+test('168) ask ordinal share ranking and reversed full-name exclusion', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-168-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Ordinal beside share ranks distinct levels with the
+  // percentage: devices 276 (32.0%), 272 (31.5%), 82 (9.5%)
+  // of 863; ascending 4 (tie), 7 (0.8%). Before, the edge
+  // share branch dropped the ordinal and named the largest.
+  assert.match(ask('which client has second most devices share').answer,
+    /Second largest client by devices: CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices, distinct level 2 of 8 distinct levels across 10 clients, 863 devices total\)\./);
+  assert.match(ask('dusra sabse zyada devices share kis client ka hai').answer,
+    /Second largest client by devices: CL-007/);
+  assert.match(ask('which client has third most devices share').answer,
+    /Third largest client by devices: CL-005 · MacLeod & Lindgren Engineering \(82 devices, 9\.5% of all devices/);
+  assert.match(ask('which client has second fewest devices share').answer,
+    /Second smallest client by devices: CL-003 · Rossi Foundation \(7 devices, 0\.8% of all devices/);
+  assert.match(ask('which client has second most users share').answer,
+    /Second largest client by users: CL-002 · Alder Manufacturing \(164 users, 29\.0% of all users/);
+  // Reversed full name still narrows the shared name: only
+  // CL-001 leaves, CL-003 stays; same for Foundation Rossi.
+  assert.match(ask('which client has most devices except Fabrication Rossi').answer,
+    /^Most devices \(excluding CL-001 · Rossi Fabrication\): CL-002 · Alder Manufacturing \(276 devices, 164 users\)\. Devices per client among those 9 clients:.*CL-003 · Rossi Foundation 7;/);
+  assert.match(ask('list all clients except Fabrication Rossi').answer,
+    /^Clients \(9 of 10\) besides CL-001 · Rossi Fabrication:/);
+  assert.match(ask('which tier has most clients except Fabrication Rossi').answer,
+    /Clients by tier \(excluding CL-001 · Rossi Fabrication\): Tier 1 \(Foundation Care\) 1 \(CL-003 · Rossi Foundation\); Tier 2 \(Complete Care\) 6/);
+  assert.match(ask('which client has most devices except Foundation Rossi').answer,
+    /^Most devices \(excluding CL-003 · Rossi Foundation\): CL-002/);
+  // Guards: plain edge share and person sites keep their paths.
+  assert.match(ask('which client has most devices share').answer,
+    /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0% of all devices, across 10 clients\)\./);
+  assert.match(ask('Lucia ke clients mein sabse zyada sites kis ke paas hai').answer,
+    /^Most sites \(Lucia Fernandez manages\): CL-005 · MacLeod & Lindgren Engineering \(2 sites, 5 sites across 4 clients\)\./);
+  assert.match(ask('list all clients except Rossi').answer,
+    /^Clients \(8 of 10\) besides CL-001 · Rossi Fabrication and CL-003 · Rossi Foundation:/);
+});
