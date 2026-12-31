@@ -2577,6 +2577,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const wantsQueuePosition = meaningful.includes("queue") &&
     (Boolean(queueClientToken) || queueNameMatches.length > 0 ||
       queuePartialMatches.length > 0);
+  // Bare queue ask ("show the queue", "please queue dikhao",
+  // "queue dikhao please", "ek baar queue dikhao") wants the
+  // flagged queue itself; before, the aggregate answer was not
+  // exclusive here, so the polite forms fell into a generic
+  // matched-record list (token search matches "please"/"baar"
+  // in facts) and the bare forms answered totals with no queue
+  // at all. The token-set guard keeps ordinal, call-first,
+  // position and state-scoped queue asks on their own paths.
+  const wantsQueueList = meaningful.includes("queue") &&
+    !queueClientToken && queueNameMatches.length === 0 &&
+    queuePartialMatches.length === 0 &&
+    meaningful.every((t) => ["queue", "call", "list", "give",
+      "please", "kindly", "could", "would", "can", "you",
+      "once", "just", "only"].includes(t));
   // "List clients by last verified date, oldest first" wants
   // the roster in verified-date order, not the generic client
   // list plus a separate oldest headline.
@@ -2606,13 +2620,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const SMALLTALK = ["hello", "hi", "hey", "help", "capabilities", "can", "you",
     "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
     "great", "nice", "cool", "please", "kindly", "could", "would", "once"];
-  const wantsHelp =
+  const wantsHelp = !wantsQueueList && (
     meaningful.some((t) => ["hello", "hi", "hey", "help", "capabilities"].includes(t)) ||
     (meaningful.includes("can") && meaningful.includes("you")) ||
     // Pure smalltalk ("thank you", "ok", "bye") gets the capability list,
     // not a stray node/record whose text contains the word. The all-tokens
     // guard keeps "no open questions" on the questions path.
-    meaningful.every((t) => SMALLTALK.includes(t));
+    meaningful.every((t) => SMALLTALK.includes(t)));
   // "which clients are fresh?" / "show stale records" want the records in
   // that state itself; token search matched every record for "fresh" even
   // though none are fresh. Exclusive for the same reason as attention.
@@ -4201,7 +4215,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const sums = [...byTarget.entries()].map(([name, clients]) => {
         const rows = clients.map((label) => {
           const id = nodes.find((n) => String(n.label || n.id) === label)?.id;
-          return { label, count: clientFootprintById.get(id)?.[metric] || 0 };
+          return { label, id, count: clientFootprintById.get(id)?.[metric] || 0 };
         }).sort((a, b) => a.label.localeCompare(b.label));
         return { name, rows,
           sum: rows.reduce((acc, r) => acc + r.count, 0) };
@@ -4339,6 +4353,34 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const groupValue = (r) => wantsGroupAverage ? r.average : r.sum;
       const rankedSums = [...sums].sort((a, b) =>
         (groupValue(b) - groupValue(a)) || a.name.localeCompare(b.name));
+      // Group share denominator is the footprint total across
+      // ALL clients, never the sum of group sums: compliance
+      // is multi-assignment (framework sums total 908 devices
+      // against 863 real, 4 clients under 2 frameworks each),
+      // so a group-sum denominator fabricates a total and
+      // every share under it is wrong. Partition groups
+      // (city/industry/stack) sum to the same total, so their
+      // percentages do not move.
+      const groupShareTotal = [...clientFootprintById.values()]
+        .reduce((acc, r) => acc + (r[metric] || 0), 0);
+      const wantsGroupShare = !wantsGroupAverage &&
+        meaningful.some((t) => ["share", "percentage", "percent",
+          "proportion"].includes(t)) && groupShareTotal > 0;
+      const groupSharePct = (v) =>
+        `${(Math.round((v / groupShareTotal) * 1000) / 10).toFixed(1)}% of all ${metric}`;
+      // Combined slice share counts each client once: the
+      // bottom 2 compliance frameworks are the same client
+      // (CL-004, 62 devices), so "124 of 908 combined" double
+      // counted the client over a fabricated total; distinct
+      // combined is 62 of 863.
+      const combinedSlice = (groups) => {
+        const ids = new Set(groups.flatMap((r) =>
+          r.rows.map((c) => c.id).filter(Boolean)));
+        const distinct = [...ids].reduce((acc, id) =>
+          acc + (clientFootprintById.get(id)?.[metric] || 0), 0);
+        const groupSum = groups.reduce((acc, r) => acc + r.sum, 0);
+        return { distinct, overlap: distinct < groupSum };
+      };
       // Ordinal group asks ("second largest city by total
       // users?", Hinglish "dusra sabse bada sheher users ke
       // hisaab se") want that distinct level, ties named
@@ -4361,13 +4403,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           "hold", "holds"].includes(t)) && !wantsGroupAverage;
         if (wantsShare && bottomN < sums.length) {
           const bottomGroups = ascending.slice(0, bottomN);
-          const combinedSum = bottomGroups
-            .reduce((acc, r) => acc + r.sum, 0);
-          const grandTotal = sums
-            .reduce((acc, r) => acc + r.sum, 0);
-          const sharePct = grandTotal > 0
-            ? Math.round((combinedSum / grandTotal) * 1000) / 10 : 0;
-          headline = `Bottom ${bottomN} ${group.label.toLowerCase()} by ${metric} (${bottomGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${combinedSum} of ${grandTotal} ${metric} combined (${sharePct.toFixed(1)}% of all ${metric}). `;
+          const { distinct, overlap } = combinedSlice(bottomGroups);
+          headline = `Bottom ${bottomN} ${group.label.toLowerCase()} by ${metric} (${bottomGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${distinct} of ${groupShareTotal} ${metric} combined (${groupSharePct(distinct)}${overlap ? "; overlapping clients counted once" : ""}). `;
         } else {
           headline = `Bottom ${bottomN} ${group.label.toLowerCase()} by ${wantsGroupAverage ? `average ${metric} per client` : `total ${metric}`}${tieNote}: ${shown.map((r) => `${r.name} ${groupValue(r)}`).join("; ")}. `;
         }
@@ -4420,13 +4457,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           "hold", "holds"].includes(t)) && !wantsGroupAverage;
         if (wantsShare && topN < sums.length) {
           const topGroups = sums.slice(0, topN);
-          const combinedSum = topGroups
-            .reduce((acc, r) => acc + r.sum, 0);
-          const grandTotal = sums
-            .reduce((acc, r) => acc + r.sum, 0);
-          const sharePct = grandTotal > 0
-            ? Math.round((combinedSum / grandTotal) * 1000) / 10 : 0;
-          headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${combinedSum} of ${grandTotal} ${metric} combined (${sharePct.toFixed(1)}% of all ${metric}). `;
+          const { distinct, overlap } = combinedSlice(topGroups);
+          headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${distinct} of ${groupShareTotal} ${metric} combined (${groupSharePct(distinct)}${overlap ? "; overlapping clients counted once" : ""}). `;
         } else {
           const shown = rankedSums.length <= topN ? rankedSums
             : rankedSums.filter((r, i) =>
@@ -4442,7 +4474,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const leaders = rankedSums.filter((r) => groupValue(r) === edgeValue);
         headline = wantsGroupAverage
           ? `${wantsFewestSum ? "Lowest" : "Highest"} average ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeValue} ${metric} average per client${leaders.length > 1 ? " each" : `, ${leaders[0].sum} total across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `
-          : `${wantsFewestSum ? "Fewest" : "Most"} ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeValue} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}). `;
+          // Bare by-share group asks ("top stacks by share",
+          // "top compliance by share") carry the percentage in
+          // the headline like the manager form; before, stack
+          // and compliance answered devices only with no share
+          // anywhere in the answer.
+          : `${wantsFewestSum ? "Fewest" : "Most"} ${metric} by ${group.noun}: ${leaders.map((r) => r.name).join(" and ")} (${edgeValue} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].rows.length} client${leaders[0].rows.length === 1 ? "" : "s"}`}${wantsGroupShare ? `, ${groupSharePct(edgeValue)}` : ""}). `;
       }
       // Top-N group share asks ("what share of total users do
       // the top 2 cities hold?") want the combined slice of
@@ -4452,28 +4489,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         && meaningful.some((t) => ["share", "percentage", "percent",
           "proportion", "combined", "hold", "holds"].includes(t))) {
         const topGroups = sums.slice(0, topN);
-        const combinedSum = topGroups.reduce((acc, r) => acc + r.sum, 0);
-        const grandTotal = sums.reduce((acc, r) => acc + r.sum, 0);
-        const sharePct = grandTotal > 0
-          ? Math.round((combinedSum / grandTotal) * 1000) / 10 : 0;
-        headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${combinedSum} of ${grandTotal} ${metric} combined (${sharePct.toFixed(1)}% of all ${metric}). `;
+        const { distinct, overlap } = combinedSlice(topGroups);
+        headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${distinct} of ${groupShareTotal} ${metric} combined (${groupSharePct(distinct)}${overlap ? "; overlapping clients counted once" : ""}). `;
       }
-      // Share asks on a one-group-per-client partition (city,
-      // industry) carry each group's percentage of the total,
-      // like the role branch; multi-assignment groups
-      // (compliance) keep counts only, their sums would
-      // fabricate a denominator.
-      const groupShareTotal = sums.reduce((acc, r) => acc + r.sum, 0);
-      const showGroupShare = !wantsGroupAverage &&
-        meaningful.some((t) => ["share", "percentage", "percent",
-          "proportion"].includes(t)) &&
-        ["LOCATED_IN", "IN_INDUSTRY"].includes(group.type) &&
-        groupShareTotal > 0;
-      const groupSharePct = (v) =>
-        `${(Math.round((v / groupShareTotal) * 1000) / 10).toFixed(1)}% of all ${metric}`;
+      // Share asks carry each group's percentage of the
+      // all-client total, like the role branch. Stack joins
+      // city/industry (one stack per client, a partition);
+      // compliance shares use the same honest denominator
+      // with an overlap note, since a client can sit under
+      // more than one framework and the shares do not sum
+      // to 100%. Before, both answered counts only.
+      const showGroupShare = wantsGroupShare;
+      const overlapNote = showGroupShare && group.type === "SUBJECT_TO"
+        ? ` Framework shares overlap: a client can sit under more than one framework, so they do not sum to 100%.`
+        : "";
       parts.push(wantsGroupAverage
         ? `${headline}${group.label} by average ${metric} per client: ${rankedSums.map((r) => `${r.name} ${r.average} (${r.sum} total across ${r.rows.length} client${r.rows.length === 1 ? "" : "s"})`).join("; ")}.`
-        : `${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum}${showGroupShare ? ` (${groupSharePct(r.sum)})` : ""} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
+        : `${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum}${showGroupShare ? ` (${groupSharePct(r.sum)})` : ""} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.${overlapNote}`);
       continue;
     }
     const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
@@ -5427,7 +5459,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -6021,6 +6053,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         parts.push(sameAge.length === flagged.length && flagged.length > 1
           ? `Call ${positionWord}: ${pick.label}, ${positionWord} in the flagged queue (${flagged.length} flagged, all last verified ${pick.lastVerified}, ${pickAge}d ago, so the queue order is by client ID, not age).${next.length ? ` Next in queue: ${next.map((r) => r.label).join("; ")}.` : ""}`
           : `Call ${positionWord}: ${describe(pick)}, ${positionWord} of ${flagged.length} flagged records.${next.length ? ` Next in queue: ${next.map((r) => r.label).join("; ")}.` : ""}`);
+      }
+    }
+    if (wantsQueueList) {
+      const flagged = oldestFirst.filter((r) => r.flagged);
+      if (!flagged.length) {
+        parts.push("Flagged queue: nobody, no record is flagged, so there is no stale-documentation queue.");
+      } else {
+        const headAge = flagged[0].ageDays;
+        const sameAge = flagged.every((r) => r.ageDays === headAge);
+        const orderNote = sameAge && flagged.length > 1
+          ? `all last verified ${flagged[0].lastVerified}, ${headAge}d ago, so the queue order is by client ID, not age`
+          : "oldest first";
+        parts.push(`Flagged queue (${flagged.length} flagged, ${orderNote}): ${flagged.map((r, i) => `${i + 1}. ${r.label}`).join("; ")}.`);
       }
     }
     if (wantsQueuePosition) {

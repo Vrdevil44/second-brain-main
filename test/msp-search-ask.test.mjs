@@ -7235,3 +7235,50 @@ test('89) ask ek-baar/once filler + bare by-share + state slice without clients 
   assert.match(ask('what share of total devices does each manager hold').answer,
     /Kevin Nakamura 276 \(32\.0% of all devices\)/);
 });
+
+test('90) ask bare queue list + stack/compliance share denominator', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-queue-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, a bare queue ask answered totals only ("show the
+  // queue") or a generic matched-record list ("please queue
+  // dikhao", "ek baar queue dikhao"), and stack/compliance
+  // by-share carried no percentage while the compliance
+  // slice share divided by the 908 assignment sum and double
+  // counted the shared client. QA-derived from graph.json:
+  // 863 devices; stacks ARCH-02 374/43.3%, ARCH-07 4/0.5%;
+  // compliance Provincial health 334/38.7%, PCI/PIPEDA 62/7.2%
+  // each (same client CL-004); queue head CL-001, all 10
+  // flagged last verified 2026-11-24.
+  assert.match(ask('please queue dikhao').answer,
+    /Flagged queue \(10 flagged, all last verified 2026-11-24, 36d ago, so the queue order is by client ID, not age\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing; 3\. CL-003 · Rossi Foundation; 4\. CL-004 · Birchfieldline Hotel;/);
+  assert.match(ask('show the queue').answer, /10\. CL-010 · Johansson Property Management\./);
+  assert.match(ask('ek baar queue dikhao').answer, /Flagged queue \(10 flagged/);
+  assert.match(ask('could you show the queue').answer, /Flagged queue \(10 flagged/);
+  assert.doesNotMatch(ask('please queue dikhao').answer, /Matched \d+ synthetic MSP record/);
+  assert.match(ask('top stacks by share').answer,
+    /Most devices by stack archetype: Decision Record DR-ARCH-02: Appliance Continuity \(374 devices total across 3 clients, 43\.3% of all devices\)/);
+  assert.match(ask('bottom stacks by share').answer,
+    /Fewest devices by stack archetype: Decision Record DR-ARCH-07: Practical Value \(4 devices total across 1 client, 0\.5% of all devices\)/);
+  assert.match(ask('top compliance by share').answer,
+    /Most devices by compliance framework: Provincial health privacy law \(334 devices total across 2 clients, 38\.7% of all devices\)/);
+  assert.match(ask('top compliance by share').answer,
+    /Framework shares overlap: a client can sit under more than one framework, so they do not sum to 100%\./);
+  assert.match(ask('bottom 2 compliance by share').answer,
+    /hold 62 of 863 devices combined \(7\.2% of all devices; overlapping clients counted once\)/);
+  assert.match(ask('top 2 compliance by share').answer,
+    /hold 392 of 863 devices combined \(45\.4% of all devices; overlapping clients counted once\)/);
+  // Guards: partition slice and city share unchanged,
+  // call-first / position / help keep their own answers.
+  assert.match(ask('top 2 stacks by share').answer,
+    /hold 708 of 863 devices combined \(82\.0% of all devices\)/);
+  assert.match(ask('top cities by share').answer,
+    /Metro Vancouver, BC 396 \(45\.9% of all devices\)/);
+  assert.match(ask('who should I call first').answer, /Call first: CL-001/);
+  assert.match(ask('CL-007 queue mein kis number par hai').answer,
+    /CL-007 · Ahmed Medical Clinic is 7th of 10 in the flagged call queue/);
+  assert.match(ask('what can you do').answer, /Ask me about the synthetic MSP graph/);
+});
