@@ -11205,12 +11205,28 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // than 1 client") is the same group ask ranked by client
   // count; before, fleet totals answered and the ordinal or
   // threshold was dropped.
+  // Superlative by client count, English or Hinglish
+  // ("most clients", "sabse zyada clients", "sabse kam
+  // clients"); lower is raw, so both spellings are matched.
+  const countSuperlative = () => {
+    if (/\b(fewest|least|smallest)\s+clients?\b/.test(lower)
+      || /\bsabse\s+kam\s+clients?\b/.test(lower)) return "fewest";
+    if (/\b(most|largest|biggest)\s+clients?\b/.test(lower)
+      || /\bsabse\s+(zyada|jyada|adhik)\s+clients?\b/.test(lower)) {
+      return "most";
+    }
+    return null;
+  };
   const statusGroupAsk = has("status", "statuses")
     && (/\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+\d[\d,]*\s+(users?|devices?|clients?)\b/.test(lower)
       || /\b\d[\d,]*\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?|clients?)\b/.test(lower)
       || /\b(kam se kam|zyada se zyada)\s+\d[\d,]*\s+(users?|devices?|clients?)\b/.test(lower)
       || tokens.some((t) => ordinalLookup()[t])
-      || has("top"));
+      || has("top")
+      // Superlative by client count ("which status has most
+      // clients", "sabse kam clients wala status") is the
+      // same group ask; before, fleet totals answered.
+      || countSuperlative());
   const statusIntent = atRiskIntent || steadyIntent || statusGroupAsk
     || (has("status", "statuses") && (has("by", "distribution", "wise", "groups", "group",
         "share")
@@ -11450,6 +11466,28 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const ordWord = tokens.find((t) => COUNT_ORDINALS[t]);
     const ord = ordWord ? COUNT_ORDINALS[ordWord]
       : has("top") ? 1 : null;
+    // Superlative by client count ("which tier has most
+    // clients", "kis tier mein sabse zyada clients hain",
+    // "maturity with fewest clients") ranks the groups by
+    // count like the ordinal form; before, only the
+    // distribution answered (fleet totals for status, the
+    // expiry list for contract status, highest-score roster
+    // for maturity) and the superlative was dropped. The
+    // superlative must sit beside "clients" so value forms
+    // ("highest maturity clients") keep their reading.
+    const superlative = countSuperlative();
+    if (superlative && !ordWord && !has("top")) {
+      const ascending = superlative === "fewest";
+      const rows = filter ? filter.pool : groupRows;
+      const label = `${ascending ? "Fewest" : "Most"} clients per ${noun}`
+        + (filter ? ` with ${filter.phrase} ${filter.n} client${filter.n === 1 ? "" : "s"}` : "");
+      if (!rows.length) return `${label}: none. `;
+      const edge = ascending
+        ? Math.min(...rows.map((r) => r.clients))
+        : Math.max(...rows.map((r) => r.clients));
+      const picks = rows.filter((r) => r.clients === edge);
+      return `${label}: ${picks.map((r) => r.name).join(" and ")} (${edge} client${edge === 1 ? "" : "s"}${picks.length > 1 ? " each" : ""}). `;
+    }
     if (filter && !(ord && ord > 1)) {
       const shown = [...filter.pool].sort((a, b) => b.clients - a.clients);
       return `${plural} with ${filter.phrase} ${filter.n} client${filter.n === 1 ? "" : "s"} (${shown.length} of ${groupRows.length}): ${shown.length ? shown.map((r) => `${r.name} ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
@@ -11762,6 +11800,10 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const lowest = has("lowest", "least", "kam", "fewest", "minimum");
     const highest = has("highest", "most", "sabse") && !lowest;
     if ((highest || lowest) && pool.length
+      // "which maturity has most clients" ranks scores by
+      // client count, not by score value; the count headline
+      // below answers it.
+      && !countSuperlative()
       && !/\b(more than|fewer than|less than|at least|at most|over|under|above|below)\s+\d|\d+\s+se\s+(zyada|jyada|adhik|kam)\b/.test(lower)) {
       const extreme = lowest
         ? Math.min(...pool.map((r) => r.maturity))
@@ -11907,7 +11949,11 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         || /\b\d[\d,]*\s+se\s+(zyada|jyada|adhik|kam)\s+clients?\b/.test(lower)
         || /\b(kam se kam|zyada se zyada)\s+\d[\d,]*\s+clients?\b/.test(lower)
         || (!profileMetric
-          && (tokens.some((t) => ordinalLookup()[t]) || has("top"))));
+          && (tokens.some((t) => ordinalLookup()[t]) || has("top")
+            // Superlative by client count ("which contract
+            // status has most clients") is the same group
+            // ask; before, the expiry list answered.
+            || countSuperlative())));
     if ((wantsShare || (has("by") && profileMetric)
       || contractStatusGroupAsk) && !startAsk
       && !has("earliest", "pehle", "soonest", "jaldi", "next",

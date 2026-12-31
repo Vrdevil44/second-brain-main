@@ -10277,3 +10277,46 @@ test('159) ask bare profile-group ordinal and client-count threshold', (t) => {
   assert.match(ask('dusra contract status 50 se zyada devices').answer,
     /^Second distinct level by total devices per contract status: At-risk or remediation/);
 });
+
+test('160) ask profile-group superlative by client count', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-160-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json (same counts as test 159):
+  // tier Tier 2 6, Tier 3 2, Tier 1/4 1; maturity 4/5 4,
+  // 2/5 3, 3/5 2, 1/5 1; status Active and steady 8,
+  // Legacy contract 1, At-risk or remediation 1. Before,
+  // the bare superlative by client count was dropped:
+  // distribution only for tier, highest-score roster for
+  // maturity, fleet totals for status, expiry list for
+  // contract status. Scope count-threshold and ordinal
+  // beside state already answered correctly.
+  assert.match(ask('which tier has most clients').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\. Clients by tier:/);
+  assert.match(ask('kis tier mein sabse zyada clients hain').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\./);
+  assert.match(ask('tier with fewest clients').answer,
+    /^Fewest clients per tier: Tier 1 \(Foundation Care\) and Tier 4 \(Regulated Assurance\) \(1 client each\)\./);
+  assert.match(ask('which maturity has most clients').answer,
+    /^Most clients per maturity score: maturity 4\/5 \(4 clients\)\. Clients by maturity:/);
+  assert.match(ask('maturity with fewest clients').answer,
+    /^Fewest clients per maturity score: maturity 1\/5 \(1 client\)\./);
+  assert.match(ask('which status has most clients').answer,
+    /^Most clients per status: Active and steady \(8 clients\)\. Clients by status:/);
+  assert.match(ask('status sabse kam clients').answer,
+    /^Fewest clients per status: Legacy contract and At-risk or remediation \(1 client each\)\./);
+  assert.match(ask('which contract status has most clients').answer,
+    /^Most clients per contract status: Active and steady \(8 clients\)\. Clients by contract status:/);
+  // Guards: value superlative, metric superlative, manager
+  // ranking and expiry keep their readings.
+  assert.match(ask('highest maturity').answer,
+    /^Highest maturity: 4\/5 \(4 of 10\):/);
+  assert.match(ask('tier with most devices').answer,
+    /^Most devices by tier:/);
+  assert.match(ask('who manages the most clients?').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.match(ask('contract expiry sabse pehle').answer,
+    /Earliest contract expiry: CL-003/);
+});
