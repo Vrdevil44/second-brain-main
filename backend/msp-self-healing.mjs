@@ -14122,7 +14122,12 @@ export function askSyntheticRecords({
         && !explicitIds.includes(r.shortId))
       .sort((a, b) => a.at - b.at);
     const hasWord = (...words) => words.some((w) => qTokens.includes(w));
-    if (named.length === 2 && explicitIds.length === 0
+    // Two or more full names with compare intent ("Compare
+    // Ahmed Medical Clinic, Rossi Fabrication and Alder
+    // Manufacturing by users") compare those clients; before,
+    // exactly two names were required, so a three-client
+    // compare fell to the industry scope and dropped Ahmed.
+    if (named.length >= 2 && explicitIds.length === 0
       && (hasWord("vs", "versus", "compare", "comparing", "difference",
         "gap", "farak", "antar")
         || (hasWord("more", "fewer", "less")
@@ -14132,7 +14137,12 @@ export function askSyntheticRecords({
     } else if (named.length === 1 && explicitIds.length === 0
       && hasWord("percentage", "percent", "share", "proportion",
         "pratishat", "hissa")
-      && hasWord("users", "user", "devices", "device")) {
+      // Sites share beside the full name ("what share of
+      // total sites does Ahmed Medical Clinic have?") is the
+      // same footprint share; before, only users/devices
+      // claimed, so the fleet roster answered "100%".
+      && hasWord("users", "user", "devices", "device",
+        "sites", "site")) {
       explicitIds = [named[0].shortId];
     }
   }
@@ -14826,24 +14836,36 @@ export function askSyntheticRecords({
     // the side-by-side lines to subtract by eye.
     const pairMetrics = [
       ...(rawTokens.some((t) => ["users", "user"].includes(t)) ? ["users"] : []),
-      ...(rawTokens.some((t) => ["devices", "device"].includes(t)) ? ["devices"] : [])
+      ...(rawTokens.some((t) => ["devices", "device"].includes(t)) ? ["devices"] : []),
+      ...(rawTokens.some((t) => ["sites", "site"].includes(t)) ? ["sites"] : [])
     ];
+    // Ratio verdict beside the pair ("which has more devices
+    // per user, Ahmed Medical Clinic or Rossi Fabrication?",
+    // bare "Ahmed Medical Clinic vs Rossi Fabrication devices
+    // per user") wants the ratio winner stated; before, only
+    // the raw user/device gaps answered and the ratio asked
+    // for was never computed.
+    const pairRatioAsk = search.q.toLowerCase()
+      .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
     const pairDifferenceIntent = matches.length === 2 && !commonIntent
       && pairMetrics.length
       && ((rawTokens.some((t) => ["more", "fewer", "less"].includes(t))
           && (rawTokens.includes("than") || rawTokens.includes("or")))
         || rawTokens.some((t) => ["difference", "farak", "antar", "gap"].includes(t))
         || (rawTokens.includes("kitne")
-          && rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t))));
-    if (pairDifferenceIntent) {
+          && rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t)))
+        || (pairRatioAsk && pairRatioAsk[1][0] !== pairRatioAsk[2][0]));
+    if (matches.length >= 2 && !commonIntent && pairMetrics.length
+      && (pairDifferenceIntent || matches.length > 2)) {
       const footprintOf = (clientId) => {
         const node = (graph?.nodes || []).find((n) => n?.id === clientId);
         for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
           const m = String(f?.text || f || "")
-            .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+            .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices(?:\s+across\s+(\d[\d,]*)\s+site)?/);
           if (m) return {
             users: Number(m[1].replace(/,/g, "")),
-            devices: Number(m[2].replace(/,/g, ""))
+            devices: Number(m[2].replace(/,/g, "")),
+            sites: m[3] ? Number(m[3].replace(/,/g, "")) : null
           };
         }
         return null;
@@ -14852,16 +14874,54 @@ export function askSyntheticRecords({
         .map((id) => matches.find((m) =>
           String(m.label).toUpperCase().startsWith(id)))
         .filter(Boolean);
-      const pair = ordered.length === 2 ? ordered : matches;
-      const leads = pairMetrics.map((metric) => {
-        const a = footprintOf(pair[0].clientId);
-        const b = footprintOf(pair[1].clientId);
-        if (!a || !b) return null;
-        const gap = a[metric] - b[metric];
-        return gap === 0
-          ? `${pair[0].label} and ${pair[1].label} have the same number of ${metric} (${a[metric]} each).`
-          : `${pair[0].label} has ${Math.abs(gap)} ${gap > 0 ? "more" : "fewer"} ${metric} than ${pair[1].label} (${a[metric]} vs ${b[metric]} ${metric}).`;
-      }).filter(Boolean);
+      const group = ordered.length === matches.length ? ordered : matches;
+      let leads = [];
+      if (matches.length === 2) {
+        const pair = group;
+        if (pairRatioAsk && pairRatioAsk[1][0] !== pairRatioAsk[2][0]) {
+          const num = pairRatioAsk[1].startsWith("device") ? "devices" : "users";
+          const den = pairRatioAsk[2].startsWith("device") ? "devices" : "users";
+          const unit = `${num} per ${den === "users" ? "user" : "device"}`;
+          const rows = pair.map((p) => ({ label: p.label, fp: footprintOf(p.clientId) }));
+          if (rows.every((r) => r.fp && r.fp[den] > 0)) {
+            const ratioOf = (r) => r.fp[num] / r.fp[den];
+            const fmt = (r) => (Math.round(ratioOf(r) * 100) / 100).toFixed(2);
+            const [a, b] = rows;
+            const hi = ratioOf(a) >= ratioOf(b) ? a : b;
+            const lo = hi === a ? b : a;
+            leads.push(Math.abs(ratioOf(a) - ratioOf(b)) < 1e-9
+              ? `${a.label} and ${b.label} have the same ${unit} (${fmt(a)} each; ${a.fp.devices} devices, ${a.fp.users} users vs ${b.fp.devices} devices, ${b.fp.users} users).`
+              : `${hi.label} has more ${unit} than ${lo.label} (${fmt(hi)} vs ${fmt(lo)} ${unit}; ${hi.label} ${hi.fp.devices} devices, ${hi.fp.users} users vs ${lo.label} ${lo.fp.devices} devices, ${lo.fp.users} users).`);
+          }
+        }
+        leads.push(...pairMetrics.filter((metric) => metric !== "sites")
+          .map((metric) => {
+            const a = footprintOf(pair[0].clientId);
+            const b = footprintOf(pair[1].clientId);
+            if (!a || !b) return null;
+            const gap = a[metric] - b[metric];
+            return gap === 0
+              ? `${pair[0].label} and ${pair[1].label} have the same number of ${metric} (${a[metric]} each).`
+              : `${pair[0].label} has ${Math.abs(gap)} ${gap > 0 ? "more" : "fewer"} ${metric} than ${pair[1].label} (${a[metric]} vs ${b[metric]} ${metric}).`;
+          }).filter(Boolean));
+      } else {
+        // Three or more named clients ("compare Ahmed Medical
+        // Clinic, Rossi Fabrication and Alder Manufacturing
+        // by users") want the leader per asked metric stated,
+        // not only side-by-side lines to rank by eye.
+        leads = pairMetrics.map((metric) => {
+          const rows = group
+            .map((p) => ({ label: p.label, value: footprintOf(p.clientId)?.[metric] }))
+            .filter((r) => r.value !== null && r.value !== undefined)
+            .sort((x, y) => y.value - x.value);
+          if (rows.length < 2) return null;
+          const top = rows.filter((r) => r.value === rows[0].value);
+          const ranking = rows.map((r) => `${r.label} ${r.value}`).join("; ");
+          return top.length > 1
+            ? `${top.map((r) => r.label).join(" and ")} tie for most ${metric} (${rows[0].value} each; ${ranking} ${metric}).`
+            : `${rows[0].label} leads by ${metric} (${ranking} ${metric}).`;
+        }).filter(Boolean);
+      }
       if (leads.length) compareAnswer = `${leads.join(" ")} ${compareAnswer}`;
     }
   }

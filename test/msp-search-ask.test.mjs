@@ -11412,3 +11412,39 @@ test('189) ask two-group compare: compliance vs compliance', (t) => {
   assert.match(ask('tier 2 vs tier 3 devices').answer,
     /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
 });
+
+test('190) ask named-client compare: pair ratio verdict, sites share, three-client leader', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: CL-007 Ahmed Medical Clinic 187 users,
+  // 272 devices, 5 sites (1.45 devices/user, 0.69 users/device,
+  // 29.4% of 17 sites); CL-001 Rossi Fabrication 21/36/1
+  // (1.71, 0.58); CL-002 Alder Manufacturing 164/276/1.
+  // Before: pair ratio gave only raw gaps, sites share by full
+  // name answered the fleet roster at 100%, and a three-client
+  // compare fell to the Manufacturing industry scope.
+  assert.match(ask('Which has more devices per user, Ahmed Medical Clinic or Rossi Fabrication?').answer,
+    /^CL-001 · Rossi Fabrication has more devices per user than CL-007 · Ahmed Medical Clinic \(1\.71 vs 1\.45 devices per user;/);
+  assert.match(ask('Which has more users per device, Ahmed Medical Clinic or Rossi Fabrication?').answer,
+    /^CL-007 · Ahmed Medical Clinic has more users per device than CL-001 · Rossi Fabrication \(0\.69 vs 0\.58 users per device;/);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication devices per user').answer,
+    /^CL-001 · Rossi Fabrication has more devices per user/);
+  assert.match(ask('What share of total sites does Ahmed Medical Clinic have?').answer,
+    /Its 5 sites are 29\.4% of all sites \(5 of 17 sites across 10 clients\)\./);
+  assert.match(ask('What percentage of all sites does Ahmed Medical Clinic have?').answer,
+    /29\.4% of all sites/);
+  assert.match(ask('Compare Ahmed Medical Clinic, Rossi Fabrication and Alder Manufacturing by users').answer,
+    /^CL-007 · Ahmed Medical Clinic leads by users \(CL-007 · Ahmed Medical Clinic 187; CL-002 · Alder Manufacturing 164; CL-001 · Rossi Fabrication 21 users\)\./);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication vs Alder Manufacturing devices').answer,
+    /^CL-002 · Alder Manufacturing leads by devices \(CL-002 · Alder Manufacturing 276; CL-007 · Ahmed Medical Clinic 272; CL-001 · Rossi Fabrication 36 devices\)\./);
+  // Guards: two-group tier compare and Hinglish sites share
+  // keep their readings.
+  assert.match(ask('tier 2 vs tier 3 devices').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
+  assert.match(ask('Ahmed Medical Clinic ka sites mein hissa kitna hai?').answer,
+    /29\.4% of all sites/);
+});
