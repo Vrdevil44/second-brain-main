@@ -7055,3 +7055,46 @@ test('85) ask bare bottom ranks fewest, window months/year rank like days', (t) 
   assert.match(ask('top managers by devices').answer,
     /Most devices by manager: Kevin Nakamura \(276 devices/);
 });
+
+test('86) ask polite filler ranks + bare top open-questions headline', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-polite-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, please/kindly/could/would fell out of the aggregate
+  // vocabulary, so the polite form of a ranking answered a
+  // generic matched list / stray node card; bare "top managers
+  // by open questions" gave per-group rows with no Most
+  // headline (bottom headlined Fewest); and "managers by open
+  // questions" gave no per-group counts ("by" is a stopword, so
+  // its trigger was dead). QA-derived from graph.json: managers
+  // Kevin 276, Tom 272, Lucia 187, Harpreet 128 devices; open
+  // questions per manager Harpreet/Lucia 4, Kevin/Tom 1.
+  assert.match(ask('show me the bottom managers by devices please').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('please show me the bottom managers by devices').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('could you show me the top managers by devices please?').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('kindly list stale clients please').answer,
+    /Stale records \(10, oldest first\)/);
+  assert.match(ask('would you list stale clients').answer,
+    /Stale records \(10, oldest first\)/);
+  assert.match(ask('top managers by open questions').answer,
+    /Most open questions by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('managers by open questions').answer,
+    /Open questions per manager: Harpreet Gill 4 \(CL-004/);
+  assert.match(ask('open questions by manager').answer,
+    /Open questions per manager: Harpreet Gill 4 \(CL-004/);
+  // Guards: top-N slice still slices (no Most headline), bare
+  // bottom still fewest, pure polite smalltalk gets help.
+  assert.match(ask('show the top 2 managers by open questions').answer,
+    /Top 2 managers by open questions: Harpreet Gill 4; Lucia Fernandez 4\./);
+  assert.doesNotMatch(ask('show the top 2 managers by open questions').answer,
+    /Most open questions by manager/);
+  assert.match(ask('bottom managers by open questions').answer,
+    /Fewest open questions by manager: tie between Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('please').answer, /Ask me about the synthetic MSP graph/);
+});

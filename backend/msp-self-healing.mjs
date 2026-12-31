@@ -1760,7 +1760,14 @@ const AGGREGATE_VOCAB = new Set([
   // the vocabulary but week/month/year/past were not, so those
   // rankings fell out into a stray node card while the days
   // form answered direct.
-  "week", "weeks", "month", "months", "year", "years", "past"
+  "week", "weeks", "month", "months", "year", "years", "past",
+  // Polite filler ("show me the bottom managers by devices
+  // please", "could you show the top managers...?", "kindly
+  // list stale clients"): can/you/thanks were in the vocabulary
+  // but please/kindly/could/would were not, so the polite form
+  // of a ranking fell out into a generic matched list or a
+  // stray node card while the bare form answered direct.
+  "please", "kindly", "could", "would"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -2566,7 +2573,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // capability list, not a stray node whose facts contain "can".
   const SMALLTALK = ["hello", "hi", "hey", "help", "capabilities", "can", "you",
     "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
-    "great", "nice", "cool"];
+    "great", "nice", "cool", "please", "kindly", "could", "would"];
   const wantsHelp =
     meaningful.some((t) => ["hello", "hi", "hey", "help", "capabilities"].includes(t)) ||
     (meaningful.includes("can") && meaningful.includes("you")) ||
@@ -2677,8 +2684,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // each group's slice of the question pool / that rank level;
   // before, only the raw per-group counts answered (or, for
   // largest-share, no group count at all).
+  // The bare by-form ("managers by open questions", "open
+  // questions by manager") joins too: "by" is an ASK_STOPWORD,
+  // so it never reaches meaningful and the "by" trigger below
+  // was dead; read it from the pre-stopword tokens instead.
+  // Before, those answered the bare question list with no
+  // per-group counts at all.
   const wantsOpenQuestionsGroup = wantsQuestions &&
     stateGroupKinds.length === 1 &&
+    (tokens.includes("by") ||
     meaningful.some((t) => ["per", "each", "most", "fewest",
       "least", "by", "grouped", "share", "percentage", "percent",
       "top", "bottom", "last",
@@ -2687,7 +2701,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
       "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first", "thirty-second", "thirty-third", "thirty-fourth", "thirty-fifth", "thirty-sixth", "thirty-seventh", "thirty-eighth", "thirty-ninth", "fortieth", "2nd", "3rd", "4th", "5th",
       "6th", "7th", "8th", "9th", "10th", "11th", "12th", "13th", "14th", "15th", "16th",
-      "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t))
+      "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t)))
     ? stateGroupKinds[0] : null;
   if (stateGroupAsk && evaluatedRecords.length) {
     const state = aggregateStates;
@@ -5622,9 +5636,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       if (rows.length) {
         const fewest = meaningful.some((t) =>
           ["fewest", "least", "lowest"].includes(t));
+        // Bare "top" is the most direction here too ("top
+        // managers by open questions"), mirroring bare "bottom"
+        // mapping to fewest in normalizeAskTokens; before, the
+        // bottom form headlined Fewest while the top form gave
+        // only the per-group rows with no Most headline. A top-N
+        // slice still wins over this headline below.
         const ranking = meaningful.some((t) =>
           ["most", "fewest", "least", "largest", "highest",
-            "lowest"].includes(t));
+            "lowest", "top"].includes(t));
         const edge = fewest ? rows[rows.length - 1] : rows[0];
         const leaders = rows.filter((r) => r.count === edge.count);
         const leaderText = leaders.map((r) => r.name).join(" and ");
