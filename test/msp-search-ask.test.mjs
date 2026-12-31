@@ -8849,3 +8849,48 @@ test('127) ask person group-by, two-person compare, person superlative', (t) => 
   assert.match(ask('Lucia and Yuki common clients').answer,
     /Common clients of Lucia Fernandez and Yuki Tanabe \(2\): CL-001/);
 });
+
+test('128) ask verified-window scoped, unknown compliance beside person, person by stack', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-window-stack-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: every client date is 2026-11-24
+  // (37d before asOf), so a 30-day verified window holds none and
+  // a 60-day window holds all; Lucia stacks ARCH-02 x2 (CL-001,
+  // CL-006), ARCH-03 (CL-005), ARCH-08 (CL-003); HIPAA/GDPR are
+  // not recorded standards; Seattle holds only CL-001.
+  assert.match(ask('Lucia ke clients verified in last 30 days').answer,
+    /Lucia Fernandez manages 4 clients, none verified in the last 30 days\./);
+  assert.match(ask('Lucia ke clients last 30 days me verified').answer,
+    /none verified in the last 30 days\./);
+  assert.match(ask('Lucia clients verified in last 60 days').answer,
+    /4 verified in the last 60 days: CL-001/);
+  assert.match(ask('Lucia clients not verified in last 30 days').answer,
+    /4 not verified in the last 30 days: CL-001/);
+  assert.match(ask('clients in Seattle verified in last 30 days').answer,
+    /Clients in Seattle, WA verified in the last 30 days \(0 of 1\): none\./);
+  assert.match(ask('Seattle clients not verified in last 30 days').answer,
+    /Clients in Seattle, WA not verified in the last 30 days \(1 of 1\): CL-001/);
+  assert.match(ask('clients in Seattle verified').answer,
+    /Verified clients in Seattle, WA \(1 of 1\): CL-001/);
+  assert.match(ask('clients in Seattle not verified').answer,
+    /Not verified clients in Seattle, WA \(0 of 1\): none\./);
+  assert.match(ask('Lucia ke HIPAA clients').answer,
+    /Lucia Fernandez manages no clients subject to HIPAA: none\./);
+  assert.match(ask('Lu ke GDPR clients').answer,
+    /Lucia Fernandez manages no clients subject to GDPR: none\./);
+  assert.match(ask('Lucia ke clients by stack').answer,
+    /By stack: Decision Record DR-ARCH-02: Appliance Continuity 2 \(CL-001, CL-006\); Decision Record DR-ARCH-03: Lean Essentials 1 \(CL-005\); Decision Record DR-ARCH-08: Legacy Mixed 1 \(CL-003\)\./);
+  assert.match(ask('Lucia clients by architecture').answer,
+    /manages 4 clients:.*By stack:/);
+  // Guards: plain list and recorded compliance keep their paths.
+  assert.match(ask('Lucia ke clients').answer,
+    /Lucia Fernandez manages 4 clients: CL-001/);
+  assert.match(ask('Lucia ke PCI DSS clients').answer,
+    /manages no clients subject to PCI DSS card payments: none\./);
+  assert.match(ask('clients verified in last 30 days').answer,
+    /Verified in the last 30 days: 0 of 10 clients\./);
+});

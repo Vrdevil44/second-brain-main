@@ -7644,7 +7644,8 @@ function qualifierState(tokens, extra = false) {
     // pool: reading them as the verified qualifier would list
     // every dated client as if it answered the window.
     if (name === "verified" && (tokens[at - 1] === "last"
-      || tokens.slice(at + 1, at + 5).includes("last"))) continue;
+      || tokens.slice(at + 1, at + 5).includes("last")
+      || verifiedWindowAsk(tokens))) continue;
     found.push({ at, state: stateWordNegated(tokens, words)
       ? `not-${name}` : name });
   }
@@ -7656,6 +7657,29 @@ function qualifierState(tokens, extra = false) {
   const orMode = span.includes("or")
     && !span.some((t) => ["and", "but"].includes(t));
   return states.join(orMode ? "|" : "&");
+}
+// Verified-window ask inside a scoped list ("Lucia ke clients
+// verified in last 30 days", "clients in Seattle not verified in
+// last 30 days", Hinglish "last 30 days me verified"): the window
+// filters THAT list by lastVerified age, same inside rule as the
+// roster window (ageDays <= days). Before, the person/target paths
+// dropped the window words and listed every dated client as if it
+// answered the window. Returns null when no window is named.
+function verifiedWindowAsk(tokens) {
+  if (!tokens.includes("verified") || !tokens.includes("last")) return null;
+  const daysAt = tokens.findIndex((t) => /^\d+$/.test(t));
+  if (daysAt < 0) return null;
+  if (!tokens.some((t) => ["days", "day"].includes(t))) return null;
+  const negated = stateWordNegated(tokens, ["verified"]);
+  return { days: Number(tokens[daysAt]), negated };
+}
+function inVerifiedWindow(window, ev) {
+  if (!ev) return false;
+  const inside = ev.ageDays !== null && ev.ageDays <= window.days;
+  return window.negated ? !inside : inside;
+}
+function verifiedWindowLabel(window) {
+  return `${window.negated ? "not " : ""}verified in the last ${window.days} days`;
 }
 // Hinglish puts base, qualifier, and excluded group all before the
 // marker ("Metro Vancouver ke clients stale walon ke alawa"): the
@@ -8029,7 +8053,11 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     "open", "stale", "fresh", "flagged", "missing", "info",
     "incomplete", "complete", "verified", "unverified",
     "attention", "needs", "outdated", "me", "mein", "hain",
-    "hai", "wale", "wali", "kaun"];
+    "hai", "wale", "wali", "kaun", "by", "stack", "stacks",
+    "architecture", "city", "cities", "industry", "industries",
+    "location", "locations", "place", "places", "hipaa", "gdpr",
+    "nist", "cmmc", "fedramp", "hitrust", "ccpa", "sox", "soc",
+    "iso", "last", "days", "day"];
   // A fragment beside a place/industry target ("Lu ke Seattle
   // clients", "Lu ke Healthcare clients", "Lu ke Metro
   // Vancouver clients") names that person inside the target:
@@ -8042,6 +8070,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       .filter(Boolean)
       .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x])));
   const fragmentAllowed = (t) => PERSON_FRAGMENT_ALLOWED.includes(t)
+    || /^\d+$/.test(t)
     || fragmentTargetTokens.includes(t)
     || ["in", "located", "running", "subject", "to", "not",
       "outside", "or"].includes(t);
@@ -8558,7 +8587,33 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // filters the person's own list; negation ("not in Seattle",
   // "except Seattle") is the complement inside that list, never the
   // whole roster.
-  const matchedTargets = matchClientTargets(nodes, edges, tokens);
+  let matchedTargets = matchClientTargets(nodes, edges, tokens);
+  // "clients by architecture" groups by stack pattern; the word
+  // architecture alone must not match the "Engineering and
+  // architecture" industry and shrink the list to that industry.
+  if (has("by") && has("architecture") && !has("engineering")) {
+    matchedTargets = matchedTargets.filter((t) => {
+      if (t.type !== "IN_INDUSTRY") return true;
+      const labelTokens = t.label.toLowerCase().split(/[^a-z0-9-]+/)
+        .filter(Boolean);
+      return labelTokens.some((x) => x !== "architecture"
+        && tokens.includes(x));
+    });
+  }
+  // A well-known compliance standard no client is recorded under
+  // ("Lucia ke HIPAA clients", "Lu ke GDPR clients") filters this
+  // person's list to none, said scoped; before, the full name
+  // listed all her clients and the fragment fell to the unscoped
+  // roster term answer.
+  const unknownComplianceTerm = (() => {
+    if (has("soc")) return "SOC 2";
+    if (has("iso")) return "ISO 27001";
+    const hit = [["hipaa", "HIPAA"], ["gdpr", "GDPR"], ["nist", "NIST"],
+      ["cmmc", "CMMC"], ["fedramp", "FedRAMP"], ["hitrust", "HITRUST"],
+      ["ccpa", "CCPA"], ["sox", "SOX"]]
+      .find(([token]) => tokens.includes(token));
+    return hit ? hit[1] : null;
+  })();
   const side = exclusion ? exclusionSideTokens(tokens, cleanQ) : [];
   // OR-union across people / target+person ("clients managed by
   // Lucia or Harpreet", "which clients are in Seattle or managed
@@ -8742,9 +8797,16 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // pair ("except Seattle or Portland") already complements the
   // union through the per-target negation below.
   const orUnion = !negated && targetsJoinedByOr(matchedTargets, tokens);
-  const targetPhrase = matchedTargets.length
-    ? targetPhraseFor(matchedTargets, negIds, orUnion ? " or " : " and ")
-    : "";
+  const targetPhrase = [
+    matchedTargets.length
+      ? targetPhraseFor(matchedTargets, negIds, orUnion ? " or " : " and ")
+      : "",
+    unknownComplianceTerm ? `subject to ${unknownComplianceTerm}` : ""
+  ].filter(Boolean).join(" and ");
+  if (unknownComplianceTerm && !exclusion) {
+    managed = [];
+    techLead = [];
+  }
   if (matchedTargets.length) {
     const holds = (c, t) => edges.some((e) =>
       e?.type === t.type && e?.source === c.id && e?.target === t.id);
@@ -8939,6 +9001,9 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     if (has("industry", "industries")) {
       groups.push(["industry", "IN_INDUSTRY"]);
     }
+    if (has("stack", "stacks", "architecture")) {
+      groups.push(["stack", "RUNS_STACK"]);
+    }
     return groups.map(([word, type]) => {
       const buckets = new Map();
       for (const c of shown) {
@@ -8972,10 +9037,16 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const winners = shown.filter((c) => footprintOf(c.id)[metric] === extreme);
     return ` ${largest ? "Largest" : "Smallest"} client by ${metric} among those ${shown.length} clients: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
   };
+  const window = verifiedWindowAsk(tokens);
+  const applyWindow = (clients) => {
+    if (!window) return clients;
+    const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+    return clients.filter((c) => inVerifiedWindow(window, byId.get(c.id)));
+  };
   const describe = (clients, verb, before) => {
     const besidesPart = besidesFor(before);
     const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${targetPhrase ? ` ${targetPhrase}` : ""}${besidesPart}`;
-    if (!state) {
+    if (!state && !window) {
       // Bare share with no metric/state ("Lucia share kitna",
       // "Lucia clients share kitna") wants her slice of the
       // roster: clients, devices and users, same three numbers
@@ -8996,7 +9067,9 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         : "";
       return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}${openQuestionsSuffix(clients)}${bareShareSuffix}${groupSuffix(clients)}${superlativeSuffix(clients)}`;
     }
-    const filtered = inState(clients);
+    const filtered = applyWindow(inState(clients));
+    const filterLabel = [state ? stateLabel : "",
+      window ? verifiedWindowLabel(window) : ""].filter(Boolean).join(" and ");
     // Percentage ask scoped to this person: report the share of
     // their list in that state, not just the filtered list.
     const sharePart = wantsPercentageAsk(tokens) && !wantsFootprintShare
@@ -9011,14 +9084,15 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         && !wantsPersonOpenQuestions
       ? (() => {
           const poolTotal = evaluatedRecords.filter((r) =>
-            clientInStateGroup(state, r)).length;
+            (!state || clientInStateGroup(state, r))
+            && (!window || inVerifiedWindow(window, r))).length;
           return poolTotal > 0
-            ? ` That is ${sharePercent(filtered.length, poolTotal)} of all ${stateLabel} clients (${filtered.length} of ${poolTotal}).`
-            : ` That share is undefined: no ${stateLabel} clients (0 of ${evaluatedRecords.length}).`;
+            ? ` That is ${sharePercent(filtered.length, poolTotal)} of all ${filterLabel} clients (${filtered.length} of ${poolTotal}).`
+            : ` That share is undefined: no ${filterLabel} clients (0 of ${evaluatedRecords.length}).`;
         })()
       : "";
-    if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}`;
-    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}${groupSuffix(filtered)}${superlativeSuffix(filtered)}`;
+    if (!filtered.length) return `${label} ${verb} ${total}, none ${filterLabel}${sharePart}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}`;
+    return `${label} ${verb} ${total}, ${filtered.length} ${filterLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}${groupSuffix(filtered)}${superlativeSuffix(filtered)}`;
   };
   const parts = [];
   if (unknownIds.length) {
@@ -9037,8 +9111,8 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (managedWanted) {
     if (managed.length) {
       parts.push(describe(managed, "manages", managedBefore));
-      for (const c of inState(managed)) shownIds.add(String(c.label).split(" ")[0]);
-    } else if (wantsManaged || stateGroup || (matchedTargets.length && !anyShown)) {
+      for (const c of applyWindow(inState(managed))) shownIds.add(String(c.label).split(" ")[0]);
+    } else if (wantsManaged || stateGroup || unknownComplianceTerm || (matchedTargets.length && !anyShown)) {
       const besidesPart = besidesFor(managedBefore);
       parts.push(besidesPart
         ? `${label} manages no other clients${targetPart}${besidesPart}: none.`
@@ -9048,7 +9122,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (techLeadWanted) {
     if (techLead.length) {
       parts.push(describe(techLead, "is tech lead for", techLeadBefore));
-      for (const c of inState(techLead)) shownIds.add(String(c.label).split(" ")[0]);
+      for (const c of applyWindow(inState(techLead))) shownIds.add(String(c.label).split(" ")[0]);
     } else if (wantsTechLead || stateGroup || (matchedTargets.length && !anyShown && !managedWanted)) {
       const besidesPart = besidesFor(techLeadBefore);
       parts.push(besidesPart
@@ -9741,9 +9815,14 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // state, not the target: complementing the target set listed the
   // non-Seattle stale clients. Only an exclusion marker still
   // complements the target when a negated state is present.
-  const stateQualifier = qualifierState(qualifierTokensFor(tokens, cleanQ));
+  // Verified/flagged join the target qualifier too ("clients in
+  // Seattle verified", "clients in Seattle not verified"): before,
+  // verified was dropped from the wording and the not-form
+  // complemented the target, listing everyone outside Seattle.
+  const stateQualifier = qualifierState(qualifierTokensFor(tokens, cleanQ), true);
+  const window = verifiedWindowAsk(tokens);
   const negated = !negIds.size && !clientExclusion && !scopedGroup
-    && !stateGroup && !personComplement
+    && !stateGroup && !personComplement && !window
     && (hasExclusionIntent(tokens)
       || (!/(^|[&|])not-/.test(stateQualifier || "")
         && has("not", "no", "without", "outside")));
@@ -9778,10 +9857,11 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   }
   const state = stateQualifier;
   const totalForTargets = clientIds.length;
-  if (state) {
+  if (state || window) {
     const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
     clientIds = clientIds.filter((id) =>
-      clientInStateGroup(state, byId.get(id)));
+      (!state || clientInStateGroup(state, byId.get(id)))
+      && (!window || inVerifiedWindow(window, byId.get(id))));
   }
   const labels = clientIds
     .map((id) => labelById.get(id) || id)
@@ -9813,22 +9893,23 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     stateGroup ? `except ${stateGroup.phrase}` : ""
   ].filter(Boolean).join(" ");
   const stateLabel = stateGroupLabel(state);
+  const windowPart = window ? ` ${verifiedWindowLabel(window)}` : "";
   const subject = personComplement
-    ? `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${exceptPart}`
-    : `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${negated ? "not " : ""}${targetPhrase}${besidesPart}${exceptPart ? ` ${exceptPart}` : ""}`;
+    ? `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${exceptPart}${windowPart}`
+    : `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${negated ? "not " : ""}${targetPhrase}${besidesPart}${exceptPart ? ` ${exceptPart}` : ""}${windowPart}`;
   // Percentage ask scoped to this target set ("what percentage
   // of clients in Seattle are stale?"): share of the target list
   // in that state, ahead of the count it came from.
-  const countPart = state && wantsPercentageAsk(tokens)
+  const countPart = (state || window) && wantsPercentageAsk(tokens)
     ? `${sharePercent(labels.length, totalForTargets)}, ${labels.length} of ${totalForTargets}`
-    : !state && !footprintMetrics.length && wantsPercentageAsk(tokens)
+    : !state && !window && !footprintMetrics.length && wantsPercentageAsk(tokens)
       && !heldExcluded.length && !exceptPart
       // Plain target share ("what percentage of clients are in
       // Seattle?"): share of the whole roster, stated up front;
       // before, only the count and list answered.
       ? `${sharePercent(labels.length, allClientIds.length)}, ${labels.length} of ${allClientIds.length}`
-    : state || heldExcluded.length || exceptPart
-      ? `${labels.length} of ${state ? totalForTargets : targetCount}`
+    : state || window || heldExcluded.length || exceptPart
+      ? `${labels.length} of ${(state || window) ? totalForTargets : targetCount}`
       : `${labels.length}`;
   const notes = [];
   if (unknownIds.length) {
