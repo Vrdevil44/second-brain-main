@@ -10494,3 +10494,48 @@ test('164) ask profile-group superlative beside named-client exclusion', (t) => 
   assert.match(ask('which tier has most clients').answer,
     /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\./);
 });
+
+test('165) ask metric superlative beside exclusion, person and state scope', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-165-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Excluded client never answers itself: most devices without
+  // CL-002 (276) is CL-007 (272); fewest is the CL-008/CL-010
+  // tie at 4; most users without CL-001 is CL-007 (187).
+  assert.match(ask('which client has most devices except CL-002').answer,
+    /^Most devices \(excluding CL-002 · Alder Manufacturing\): CL-007 · Ahmed Medical Clinic \(272 devices, 187 users\)\./);
+  assert.match(ask('which client has fewest devices except CL-002').answer,
+    /^Fewest devices \(excluding CL-002 · Alder Manufacturing\): CL-008 · Juniper Machining \(4 devices, 2 users\); CL-010 · Johansson Property Management \(4 devices, 2 users\)\./);
+  assert.match(ask('which client has most users except CL-001').answer,
+    /^Most users \(excluding CL-001 · Rossi Fabrication\): CL-007 · Ahmed Medical Clinic \(187 users, 272 devices\)\./);
+  assert.match(ask('sabse zyada devices kis client ke paas hai CL-002 ke alawa').answer,
+    /^Most devices \(excluding CL-002 · Alder Manufacturing\): CL-007/);
+  // Unknown excluded ID is honest and subtracts nothing.
+  assert.match(ask('which client has most devices except CL-999').answer,
+    /^No client CL-999 is recorded, so nothing was excluded for that name\. Most devices: CL-002 · Alder Manufacturing \(276 devices/);
+  // Person scope: Lucia's winner by devices is CL-005 (82).
+  assert.match(ask('Lucia ke clients mein sabse zyada devices kis ke paas hai').answer,
+    /Largest client by devices among those 4 clients: CL-005 · MacLeod & Lindgren Engineering \(82 devices, 62 users\)\./);
+  assert.match(ask('which of Lucia clients has most devices').answer,
+    /Largest client by devices among those 4 clients: CL-005/);
+  assert.match(ask('Lucia ke clients mein sabse kam devices kis ke paas hai').answer,
+    /Smallest client by devices among those 4 clients: CL-003 · Rossi Foundation \(7 devices, 5 users\)\./);
+  // State scope: all 10 stale, winner CL-002 (276), scope named.
+  assert.match(ask('which stale client has most devices').answer,
+    /^Most devices \(stale clients\): CL-002 · Alder Manufacturing \(276 devices, 164 users\)\./);
+  assert.match(ask('sabse zyada devices wala stale client kaun hai').answer,
+    /^Most devices \(stale clients\): CL-002/);
+  assert.match(ask('which missing info client has fewest users').answer,
+    /^Fewest users \(missing info clients\):/);
+  // Guards: bare, BC and healthcare forms keep their paths.
+  assert.match(ask('which client has most devices').answer,
+    /Most devices: CL-002 · Alder Manufacturing \(276 devices\)/);
+  assert.match(ask('which BC client has most devices').answer,
+    /Largest client by devices among those 6 clients: CL-007/);
+  assert.match(ask('list all clients except CL-001').answer,
+    /^Clients \(9 of 10\) besides CL-001/);
+});

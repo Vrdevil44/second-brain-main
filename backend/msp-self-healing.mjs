@@ -9377,8 +9377,25 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // the biggest/smallest client was never named. Devices is
   // the default basis, said plainly; ties name every client.
   const superlativeSuffix = (shown) => {
-    const largest = has("biggest", "largest");
-    const smallest = has("smallest");
+    // Metric superlatives beside the person ("Lucia ke clients
+    // mein sabse zyada devices kis ke paas hai", "which of
+    // Lucia's clients has most devices") rank inside her list
+    // the same way; before, only biggest/largest/smallest
+    // triggered and the flat list answered with no winner.
+    const metricNamed = has("devices", "device", "users", "user");
+    // Hinglish "sabse kam" normalizes to most+fewest together;
+    // the raw "kam" is the direction, "sabse" only intensifies.
+    const hinglishFewest = /\bkam\b/i.test(cleanQ);
+    // An explicit size word wins over the metric form:
+    // "sabse chhota client devices me" carries most (sabse)
+    // beside smallest (chhota), and smallest is the ask.
+    const largest = has("biggest", "largest")
+      || (has("most") && metricNamed && !hinglishFewest
+        && !has("fewest", "least", "smallest"));
+    const smallest = has("smallest")
+      || (has("fewest", "least") && metricNamed
+        && (hinglishFewest || !has("most"))
+        && !has("biggest", "largest"));
     if ((!largest && !smallest) || !shown.length) return "";
     const metric = has("users", "user") && !has("devices", "device")
       ? "users" : "devices";
@@ -9511,6 +9528,108 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   };
 }
 
+// Bare metric superlative scoped by a state qualifier or a
+// named-client exclusion ("which stale client has most
+// devices", "sabse zyada devices wala stale client kaun hai",
+// "which client has most devices except CL-002"): the winner
+// ranks inside that scoped pool. Before, the state form
+// answered fleet totals plus the stale list with no winner,
+// and the exclusion form answered the excluded client's own
+// footprint card. Person/target/profile scopes claim earlier
+// paths, so this builder only sees the unscoped remainder;
+// group nouns, share/ratio/rank and ordinal forms keep their
+// own paths. Ties name every winner; an unknown excluded ID
+// is honest and subtracts nothing.
+function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  const metric = has("devices", "device") && !has("users", "user")
+    ? "devices"
+    : has("users", "user") && !has("devices", "device") ? "users" : null;
+  if (!metric) return null;
+  // Hinglish "sabse kam" normalizes to most+fewest together;
+  // the raw "kam" is the direction, "sabse" only intensifies.
+  const hinglishFewest = /\bkam\b/i.test(cleanQ);
+  const most = has("most") && !hinglishFewest;
+  const fewest = has("fewest", "least");
+  if (most === fewest) return null;
+  if (has("share", "percentage", "percent", "per", "rank", "ranked",
+    "ranking", "top", "second", "third", "fourth", "fifth",
+    "tier", "tiers", "city", "cities", "industry", "industries",
+    "manager", "managers", "stack", "stacks", "region", "regions",
+    "compliance", "framework", "frameworks", "province", "provinces",
+    "location", "locations", "place", "places", "standard", "standards",
+    "total", "average", "median", "compare", "versus", "vs")) return null;
+  const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
+  const exclusion = hasExclusionIntent(tokens);
+  const side = exclusion ? exclusionSideTokens(tokens, cleanQ) : [];
+  const hinglishMarker = /\b(alawa|chhod|chhodkar|bina)\b/i.test(cleanQ);
+  const lastSide = side[side.length - 1] || "";
+  const excludedIds = !exclusion ? []
+    : hinglishMarker
+      ? (/^cl-\d+$/.test(lastSide) ? [lastSide.toUpperCase()] : [])
+      : explicitIds.filter((id) => side.includes(id.toLowerCase()));
+  if (!state && !excludedIds.length) return null;
+  if (explicitIds.length && !excludedIds.length) return null;
+  const rows = nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+    .map((n) => {
+      let footprint = null;
+      for (const f of (Array.isArray(n.facts) ? n.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) {
+          footprint = {
+            users: Number(m[1].replace(/,/g, "")),
+            devices: Number(m[2].replace(/,/g, ""))
+          };
+          break;
+        }
+      }
+      return footprint
+        ? { id: n.id, label: String(n.label || n.id), ...footprint }
+        : null;
+    })
+    .filter(Boolean);
+  const knownIds = new Set(rows.map((r) =>
+    String(r.label).split(" ")[0].toUpperCase()));
+  const unknownIds = excludedIds.filter((id) => !knownIds.has(id));
+  const excluded = rows.filter((r) =>
+    excludedIds.includes(String(r.label).split(" ")[0].toUpperCase()));
+  const evById = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+  const pool = rows.filter((r) =>
+    !excludedIds.includes(String(r.label).split(" ")[0].toUpperCase())
+    && (!state || clientInStateGroup(state, evById.get(r.id))));
+  const scopeParts = [
+    state ? `${stateGroupLabel(state)} clients` : "",
+    excluded.length
+      ? `excluding ${excluded.map((r) => r.label).join(" and ")}` : ""
+  ].filter(Boolean);
+  const scope = scopeParts.length ? ` (${scopeParts.join(", ")})` : "";
+  const unknownPart = unknownIds.length
+    ? `No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name. `
+    : "";
+  const direction = most ? "Most" : "Fewest";
+  if (!pool.length) {
+    return {
+      text: `${unknownPart}${direction} ${metric}${scope}: no clients in that set to name.`,
+      clientIds: []
+    };
+  }
+  const extreme = most
+    ? Math.max(...pool.map((r) => r[metric]))
+    : Math.min(...pool.map((r) => r[metric]));
+  const winners = pool.filter((r) => r[metric] === extreme);
+  const other = metric === "devices" ? "users" : "devices";
+  const ranked = [...pool].sort((a, b) =>
+    (most ? b[metric] - a[metric] : a[metric] - b[metric])
+    || a.label.localeCompare(b.label));
+  return {
+    text: `${unknownPart}${direction} ${metric}${scope}: ${winners.map((r) => `${r.label} (${r[metric]} ${metric}, ${r[other]} ${other})`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${pool.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
+    clientIds: pool.map((r) => r.id)
+  };
+}
 // Roster exclusion without a person ("list all clients except
 // CL-001", "which clients are stale except CL-001?", Hinglish "sab
 // clients CL-001 ke alawa dikhao") wants every client MINUS the named
@@ -12703,6 +12822,17 @@ export function askSyntheticRecords({
     matches = [];
     nodeMatches = [];
   }
+  // State/exclusion-scoped metric superlative claims only when
+  // no earlier builder did, so person/target/profile winners
+  // keep their own scoped answers.
+  const metricSuperlative = (profileClients || personClients
+    || siblingClients || targetFilter || rosterExclusion || compare)
+    ? null
+    : buildMetricSuperlativeAnswer(graph, search.q, evaluatedRecords, explicitIds);
+  if (metricSuperlative) {
+    matches = [];
+    nodeMatches = [];
+  }
   // Compare + exclusion ("compare CL-001 and CL-002 except stale
   // ones", "compare CL-001, CL-002 and CL-003 except CL-003",
   // "compare CL-001 and CL-003 except those in Seattle") subtracts
@@ -13286,6 +13416,8 @@ export function askSyntheticRecords({
     answer = personClients.text;
   } else if (rosterExclusion) {
     answer = rosterExclusion.text;
+  } else if (metricSuperlative) {
+    answer = metricSuperlative.text;
   } else if (connections) {
     answer = connections.text;
   } else if (clientRelation && !explicitId) {
@@ -13318,7 +13450,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if ((aggregate?.exclusive || clientFootprintDirect) && !compare && !profileClients && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
+  if ((aggregate?.exclusive || clientFootprintDirect || metricSuperlative) && !compare && !profileClients && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
     matches = [];
     nodeMatches = [];
   }
