@@ -2218,7 +2218,10 @@ const HINGLISH_TOKENS = new Map([
   ["saal", "years"], ["saalo", "years"], ["saalon", "years"],
   ["aakhri", "last"], ["aakhiri", "last"], ["aakhir", "last"],
   ["pehla", "first"], ["pehli", "first"],
-  ["hisaab", null], ["hisab", null],
+  // "ke hisaab se" is the Hinglish by-grouping phrase
+  // ("compliance ke hisaab se clients"); dropping hisaab left
+  // no grouping cue, so only the flat list answered.
+  ["hisaab", "by"], ["hisab", "by"],
   ["har", "each"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
   // Hinglish total/count words ("kul jod", "sab mila ke kitne
@@ -8055,7 +8058,8 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     "attention", "needs", "outdated", "me", "mein", "hain",
     "hai", "wale", "wali", "kaun", "by", "stack", "stacks",
     "architecture", "city", "cities", "industry", "industries",
-    "location", "locations", "place", "places", "hipaa", "gdpr",
+    "location", "locations", "place", "places", "compliance",
+    "framework", "frameworks", "standard", "standards", "hipaa", "gdpr",
     "nist", "cmmc", "fedramp", "hitrust", "ccpa", "sox", "soc",
     "iso", "last", "days", "day"];
   // A fragment beside a place/industry target ("Lu ke Seattle
@@ -9004,16 +9008,32 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     if (has("stack", "stacks", "architecture")) {
       groups.push(["stack", "RUNS_STACK"]);
     }
+    if (has("compliance", "framework", "frameworks", "standard",
+      "standards")) {
+      groups.push(["compliance", "SUBJECT_TO"]);
+    }
     return groups.map(([word, type]) => {
       const buckets = new Map();
       for (const c of shown) {
-        const edge = edges.find((e) => e?.type === type && e?.source === c.id);
-        const key = edge ? (labelById.get(edge.target) || String(edge.target)) : "not recorded";
-        if (!buckets.has(key)) buckets.set(key, []);
-        buckets.get(key).push(c);
+        // Compliance is multi-assignment: a client can sit under
+        // several standards, and one under none must say so
+        // instead of vanishing from the grouping.
+        const keys = type === "SUBJECT_TO"
+          ? edges.filter((e) => e?.type === type && e?.source === c.id)
+            .map((e) => labelById.get(e.target) || String(e.target))
+          : [(() => {
+            const edge = edges.find((e) => e?.type === type && e?.source === c.id);
+            return edge ? (labelById.get(edge.target) || String(edge.target)) : "not recorded";
+          })()];
+        for (const key of keys.length ? keys : ["no compliance recorded"]) {
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(c);
+        }
       }
       const rows = [...buckets.entries()]
-        .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+        .sort((a, b) => (a[0] === "no compliance recorded")
+          - (b[0] === "no compliance recorded")
+          || b[1].length - a[1].length || a[0].localeCompare(b[0]))
         .map(([key, list]) =>
           `${key} ${list.length} (${list.map((c) => String(c.label).split(" ")[0]).join(", ")})`);
       return ` By ${word}: ${rows.join("; ")}.`;
@@ -9827,7 +9847,21 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       || (!/(^|[&|])not-/.test(stateQualifier || "")
         && has("not", "no", "without", "outside")));
   if (negated) clientIds = allClientIds.filter((id) => !clientIds.includes(id));
+  // A well-known compliance standard no client is recorded under
+  // beside a named target ("Seattle HIPAA clients", "GDPR
+  // clients in Seattle") filters that target list to none, said
+  // scoped; before, the standard word was dropped and the whole
+  // target list answered as if it matched.
+  const unknownComplianceTerm = !negated && !clientExclusion
+    && !matchedTargets.some((t) => t.type === "SUBJECT_TO")
+    ? (has("soc") ? "SOC 2" : has("iso") ? "ISO 27001"
+      : ([["hipaa", "HIPAA"], ["gdpr", "GDPR"], ["nist", "NIST"],
+        ["cmmc", "CMMC"], ["fedramp", "FedRAMP"],
+        ["hitrust", "HITRUST"], ["ccpa", "CCPA"], ["sox", "SOX"]]
+        .find(([token]) => tokens.includes(token)) || [])[1] || null)
+    : null;
   const targetCount = clientIds.length;
+  if (unknownComplianceTerm) clientIds = [];
   const heldExcluded = excluded.filter((c) => clientIds.includes(c.id));
   const notInTarget = excludedPerson ? []
     : excluded.filter((c) => !clientIds.includes(c.id));
@@ -9896,11 +9930,13 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const windowPart = window ? ` ${verifiedWindowLabel(window)}` : "";
   const subject = personComplement
     ? `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${exceptPart}${windowPart}`
-    : `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${negated ? "not " : ""}${targetPhrase}${besidesPart}${exceptPart ? ` ${exceptPart}` : ""}${windowPart}`;
+    : `${state ? `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} clients` : "Clients"} ${negated ? "not " : ""}${targetPhrase}${unknownComplianceTerm ? ` subject to ${unknownComplianceTerm}` : ""}${besidesPart}${exceptPart ? ` ${exceptPart}` : ""}${windowPart}`;
   // Percentage ask scoped to this target set ("what percentage
   // of clients in Seattle are stale?"): share of the target list
   // in that state, ahead of the count it came from.
-  const countPart = (state || window) && wantsPercentageAsk(tokens)
+  const countPart = unknownComplianceTerm
+    ? `0 of ${targetCount}`
+    : (state || window) && wantsPercentageAsk(tokens)
     ? `${sharePercent(labels.length, totalForTargets)}, ${labels.length} of ${totalForTargets}`
     : !state && !window && !footprintMetrics.length && wantsPercentageAsk(tokens)
       && !heldExcluded.length && !exceptPart

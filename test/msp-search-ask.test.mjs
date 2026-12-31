@@ -8894,3 +8894,40 @@ test('128) ask verified-window scoped, unknown compliance beside person, person 
   assert.match(ask('clients verified in last 30 days').answer,
     /Verified in the last 30 days: 0 of 10 clients\./);
 });
+
+test('129) ask person by compliance, unknown compliance beside target', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-compliance-group-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: Lucia CL-006 under BC PIPA +
+  // Provincial health privacy, CL-001/003/005 under none;
+  // Harpreet CL-004 PCI DSS + PIPEDA, CL-009 BC PIPA + Cyber
+  // insurance, CL-008/010 none; HIPAA/GDPR not recorded;
+  // Seattle holds only CL-001.
+  assert.match(ask('Lucia ke clients by compliance').answer,
+    /By compliance: BC PIPA privacy 1 \(CL-006\); Provincial health privacy law 1 \(CL-006\); no compliance recorded 3 \(CL-001, CL-003, CL-005\)\./);
+  assert.match(ask('Lucia clients compliance wise').answer,
+    /By compliance: BC PIPA privacy 1 \(CL-006\)/);
+  assert.match(ask('Lucia ke clients compliance ke hisaab se').answer,
+    /By compliance:.*no compliance recorded 3/);
+  assert.match(ask('Harpreet ke clients by compliance').answer,
+    /PCI DSS card payments 1 \(CL-004\); PIPEDA privacy 1 \(CL-004\); no compliance recorded 2 \(CL-008, CL-010\)\./);
+  assert.match(ask('Lu ke clients by compliance').answer,
+    /Lucia Fernandez manages 4 clients:.*By compliance:/);
+  assert.match(ask('Seattle HIPAA clients').answer,
+    /Clients in Seattle, WA subject to HIPAA \(0 of 1\): none\./);
+  assert.match(ask('HIPAA clients in Seattle').answer,
+    /subject to HIPAA \(0 of 1\): none\./);
+  assert.match(ask('Seattle GDPR clients').answer,
+    /subject to GDPR \(0 of 1\): none\./);
+  assert.match(ask('Lucia share verified in last 30 days').answer,
+    /none verified in the last 30 days\. That share is undefined/);
+  // Guards: plain lists and recorded compliance keep their paths.
+  assert.doesNotMatch(ask('Lucia ke clients').answer, /By compliance/);
+  assert.match(ask('clients in Seattle').answer,
+    /Clients in Seattle, WA \(1\): CL-001/);
+  assert.match(ask('clients subject to PCI DSS').answer, /CL-004/);
+});
