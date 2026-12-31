@@ -9552,3 +9552,51 @@ test('143) ask sites beside state names the state, empty pool says none', (t) =>
   assert.match(ask('clients by sites').answer,
     /^Sites per client: 17 sites across 10 clients:/);
 });
+
+test('144) ask devices/users beside state states metric share, sites distribution buckets', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-144-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: fleet 863 devices / 565 users /
+  // 17 sites, all 10 stale/flagged/verified, 0 fresh; BC stale
+  // 482 devices (55.9%) / 332 users (58.8%); missing-info 467
+  // devices (54.1%); sites distribution 1:7, 2:1, 3:1, 5:1.
+  // Before, a state beside devices/users share stated only the
+  // client-count percentage and the total, never the metric
+  // slice, and the bare state form answered the queue list.
+  assert.match(ask('BC stale devices share').answer,
+    /Total devices across those 6 clients: 482 .*\. That is 55\.9% of all devices \(482 of 863 devices across 10 clients\)\.$/);
+  assert.match(ask('BC stale users share').answer,
+    /That is 58\.8% of all users \(332 of 565 users across 10 clients\)\.$/);
+  assert.match(ask('BC fresh devices share').answer,
+    /Total devices across those 0 clients: 0\. That is 0% of all devices \(0 of 863 devices across 10 clients\)\.$/);
+  assert.match(ask('Seattle stale devices share').answer,
+    /^Stale clients in Seattle, WA \(100%, 1 of 1\): CL-001 .*\. That is 4\.2% of all devices \(36 of 863 devices across 10 clients\)/);
+  assert.match(ask('healthcare flagged users share').answer,
+    /That is 40\.2% of all users \(227 of 565 users across 10 clients\)/);
+  assert.match(ask('stale devices share').answer,
+    /Total devices across stale clients: 863 devices total across 10 clients .*\. That is 100% of all devices \(863 of 863 devices across 10 clients\)\./);
+  assert.match(ask('fresh devices share').answer,
+    /Total devices across fresh clients: 0 devices \(no fresh clients\)\. That is 0% of all devices \(0 of 863 devices across 10 clients\)\./);
+  assert.match(ask('missing info devices share').answer,
+    /Total devices across missing info clients: 467 devices total across 7 clients .*\. That is 54\.1% of all devices \(467 of 863 devices across 10 clients\)\./);
+  assert.match(ask('clients by sites count share').answer,
+    /\. Distribution: 1 site: 7 clients; 2 sites: 1 client; 3 sites: 1 client; 5 sites: 1 client\. That is 100% of all sites \(17 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('clients by sites count').answer,
+    /\. Distribution: 1 site: 7 clients; 2 sites: 1 client; 3 sites: 1 client; 5 sites: 1 client\.$/);
+  // Guards: no-share totals and group/person share forms keep
+  // their exact readings; plain sites list gains no buckets.
+  assert.doesNotMatch(ask('stale devices total').answer,
+    /That is 100% of all devices/);
+  assert.match(ask('what share of stale users does each manager hold?').answer,
+    /Share of users in stale clients by manager: Tom Becker 33\.1%/);
+  assert.match(ask('what percentage of stale users sit with Tom Becker clients?').answer,
+    /That is 33\.1% of all stale users \(187 of 565 stale users across 10 stale clients\)/);
+  assert.match(ask('BC sites kitne hai').answer,
+    /^Sites per client \(in BC\): 13 sites across 6 clients: .*CL-010 .* 1\.$/);
+  assert.match(ask('stale clients by tier share').answer,
+    /^Stale Clients by tier: Tier 1 \(Foundation Care\) 1, 10%/);
+});

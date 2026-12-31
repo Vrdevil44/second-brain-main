@@ -3827,12 +3827,18 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // list, neither with the summed footprint asked for.
   const stateFootprintTotalState = aggregateStates ||
     flaggedGroupState || verifiedGroupState;
+  // Share beside a bare state metric ("stale devices share",
+  // "fresh users percentage") wants that state pool's slice of
+  // the whole fleet metric, mirroring sites share; before, the
+  // share word never triggered this total and the stale/flagged
+  // queue list answered with no device/user figure at all.
+  // Group and manager forms keep their own paths above.
   const wantsStateFootprintTotal = !stateGroupFootprintAsk &&
     Boolean(stateFootprintTotalState) &&
-    footprintMetricAsk !== null && !wantsPercentage &&
+    footprintMetricAsk !== null &&
     !wantsStateDifference &&
     meaningful.some((t) => ["total", "combined", "altogether", "sum",
-      "many"].includes(t)) &&
+      "many", "share", "percentage", "percent", "proportion"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "tech", "lead", "leads"].includes(t));
   const wantsStatusList = !wantsCallFirst && !queueSlice &&
@@ -4950,9 +4956,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     const breakdown = inState.length
       ? ` (${inState.map((r) => `${r.label} ${clientFootprintById.get(r.clientId)?.[metric] || 0}`).join("; ")})`
       : "";
-    parts.push(inState.length
+    const fleetTotal = evaluatedRecords.reduce((acc, r) =>
+      acc + (clientFootprintById.get(r.clientId)?.[metric] || 0), 0);
+    const sharePart = meaningful.some((t) =>
+      ["share", "percentage", "percent", "proportion"].includes(t))
+      ? ` That is ${sharePercent(sum, fleetTotal)} of all ${metric} (${sum} of ${fleetTotal} ${metric} across ${evaluatedRecords.length} clients).`
+      : "";
+    parts.push((inState.length
       ? `Total ${metric} across ${label} clients: ${sum} ${metric} total across ${inState.length} client${inState.length === 1 ? "" : "s"}${breakdown}.`
-      : `Total ${metric} across ${label} clients: 0 ${metric} (no ${label} clients).`);
+      : `Total ${metric} across ${label} clients: 0 ${metric} (no ${label} clients).`)
+      + sharePart);
   }
   if (stateGroupFootprintAsk && evaluatedRecords.length) {
     const state = aggregateStates || flaggedGroupState ||
@@ -9992,7 +10005,15 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
                 (acc, id) => acc + footprintOf(id)[metric], 0);
               return ` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${allIds.length} clients)${breakdown}.`;
             }
-            return ` Total ${metric} across those ${regionIds.length} client${regionIds.length === 1 ? "" : "s"}: ${sum}${breakdown}.`;
+            // State beside the metric share ("BC stale devices
+            // share"): the count percentage above is clients in
+            // that state, not the devices slice asked for, so
+            // state the metric slice beside the total too,
+            // mirroring sites share.
+            const metricSharePart = regionState && bareShareAsk
+              ? ` That is ${sharePercent(sum, allIds.reduce((acc, id) => acc + footprintOf(id)[metric], 0))} of all ${metric} (${sum} of ${allIds.reduce((acc, id) => acc + footprintOf(id)[metric], 0)} ${metric} across ${allIds.length} clients).`
+              : "";
+            return ` Total ${metric} across those ${regionIds.length} client${regionIds.length === 1 ? "" : "s"}: ${sum}${breakdown}.${metricSharePart}`;
           }).join("");
         }
         return {
@@ -10385,8 +10406,12 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     };
     const wantsAverage = has("average", "mean");
     const wantsMedian = has("median");
-    const wantsShare = !state
-      && (wantsPercentageAsk(tokens) || has("share"));
+    // A state qualifier no longer suppresses the metric slice:
+    // "Seattle stale devices share" / "healthcare flagged users
+    // share" ask for devices/users share, and the count
+    // percentage above only says how many of the list sit in
+    // that state. Mirror the region and sites forms.
+    const wantsShare = wantsPercentageAsk(tokens) || has("share");
     footprintPart = footprintMetrics.map((metric) => {
       const values = clientIds.map((id) => footprintOf(id)[metric]);
       const sum = values.reduce((acc, v) => acc + v, 0);
@@ -11333,9 +11358,21 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     }
     const ordered = [...pool].sort((a, b) =>
       b.sites - a.sites || a.shortId.localeCompare(b.shortId));
+    // Grouping beside sites ("clients by sites count",
+    // "sites distribution") wants the buckets, not only the
+    // per-client list: how many clients sit at each site count.
+    const distributionPart = has("by", "count", "distribution",
+      "grouped", "wise")
+      ? ` Distribution: ${[...new Set(pool.map((r) => r.sites))]
+          .sort((a, b) => a - b)
+          .map((n) => {
+            const at = pool.filter((r) => r.sites === n).length;
+            return `${n} site${n === 1 ? "" : "s"}: ${at} client${at === 1 ? "" : "s"}`;
+          }).join("; ")}.`
+      : "";
     return finish(
       `${stateLabel}Sites per client${scopeSuffix}: ${totalSites} sites across ${pool.length} clients: `
-      + `${ordered.length ? ordered.map((r) => `${r.label} ${r.sites}`).join("; ") : "none"}.${sitesSharePart}`,
+      + `${ordered.length ? ordered.map((r) => `${r.label} ${r.sites}`).join("; ") : "none"}.${distributionPart}${sitesSharePart}`,
       ordered);
   }
 
