@@ -14227,17 +14227,27 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // before, only the fleet average/median answered and the
     // grouping asked for was dropped ("which region has
     // highest average maturity" named no region at all).
+    // Manager/tech-lead groupings are the same shape over
+    // MANAGED_BY/TECH_LEAD edges ("which manager has the
+    // highest average maturity" named no manager at all).
     const maturityGroupWord = has("region", "regions", "city", "cities")
       ? "region"
+      : has("manager", "managers") ? "manager"
+      : has("tech") && has("lead", "leads") ? "tech lead"
       : has("status", "statuses") ? "status" : null;
     if (maturityGroupWord && !profileMetric && !profileRatio
       && has("average", "avg", "mean", "median")
       && pool.length) {
-      const regionOf = new Map(edges
-        .filter((e) => e?.type === "LOCATED_IN")
-        .map((e) => [e.source, labelById.get(e.target) || e.target]));
-      const groupOf = (r) => maturityGroupWord === "region"
-        ? (regionOf.get(r.id) || "Unknown region") : r.status;
+      const edgeType = maturityGroupWord === "region" ? "LOCATED_IN"
+        : maturityGroupWord === "manager" ? "MANAGED_BY"
+        : maturityGroupWord === "tech lead" ? "TECH_LEAD" : null;
+      const edgeGroupOf = edgeType ? new Map(edges
+        .filter((e) => e?.type === edgeType)
+        .map((e) => [e.source, labelById.get(e.target) || e.target]))
+        : null;
+      const groupOf = (r) => edgeGroupOf
+        ? (edgeGroupOf.get(r.id) || `Unknown ${maturityGroupWord}`)
+        : r.status;
       const groups = [...new Set(pool.map(groupOf))];
       const statOf = (list, useMedian) => {
         const scores = list.map((r) => r.maturity)

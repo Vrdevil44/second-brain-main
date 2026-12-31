@@ -12819,3 +12819,34 @@ test('218) ask maturity by region/status + at median/average metric roster', (t)
   assert.match(ask('clients with sites above the median').answer,
     /Clients above the median in sites among those 10 \(3 of 10, median 1 sites per client\): CL-007 · Ahmed Medical Clinic 5;/);
 });
+
+test('219) ask maturity by manager/tech lead grouping', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: manager averages Lucia 3.25 (4),
+  // Harpreet 2.75 (4), Tom 3 (1), Kevin 2 (1); tech-lead
+  // medians Yuki 4, Emily 3, Marcus 2, Aisha 2, Chris 3.
+  // Before, only the fleet average/median answered.
+  assert.match(ask('average maturity by manager').answer,
+    /Lucia Fernandez 4, average maturity 3\.25\/5/);
+  assert.match(ask('average maturity by manager').answer,
+    /Harpreet Gill 4, average maturity 2\.75\/5/);
+  assert.match(ask('which manager has the highest average maturity').answer,
+    /^Highest average maturity by manager: Lucia Fernandez \(3\.25\/5 across 4 clients\)\. Clients by manager:/);
+  assert.match(ask('median maturity by tech lead').answer,
+    /Yuki Tanabe 4, median maturity 4\/5/);
+  assert.match(ask('which tech lead has the lowest median maturity').answer,
+    /^Lowest median maturity by tech lead: Marcus Whitfield and Aisha Bello \(2\/5 each\)\. Clients by tech lead:/);
+  // Scoped grouping keeps the scope.
+  assert.match(ask('average maturity by manager in BC').answer,
+    /^Clients by manager \(in BC\): Lucia Fernandez 2, average maturity 4\/5/);
+  // Guards: person scope and bare average keep readings.
+  assert.match(ask('average maturity of clients managed by Lucia').answer,
+    /^Average maturity \(Lucia Fernandez manages\): 3\.25\/5 across 4 clients\.$/);
+  assert.match(ask('average maturity').answer,
+    /^Average maturity: 2\.9\/5 across 10 clients\.$/);
+});
