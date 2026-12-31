@@ -8807,3 +8807,45 @@ test('126) ask person verified/flagged state + fragment beside target', (t) => {
   assert.match(ask('clients in Seattle').answer,
     /Clients in Seattle, WA \(1\): CL-001/);
 });
+
+test('127) ask person group-by, two-person compare, person superlative', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-person-group-compare-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Group-by words beside a person were dropped (flat list
+  // only), a two-person compare answered only the first name,
+  // and a person's biggest/smallest client was never named.
+  // QA-derived from graph.json: Lucia CL-001 Seattle/
+  // manufacturing, CL-003 Portland/nonprofit, CL-005 Fraser
+  // Valley/engineering, CL-006 Metro Vancouver/healthcare;
+  // Harpreet Metro Vancouver 2 (CL-009, CL-010); Lucia vs
+  // Harpreet tied 4 clients, Lucia ahead users 128 vs 86 (+42)
+  // and devices 187 vs 128 (+59); Lucia largest CL-005
+  // (82 devices), smallest CL-003 (7 devices).
+  assert.match(ask('Lucia ke clients city wise').answer,
+    /By city: Fraser Valley, BC 1 \(CL-005\); Metro Vancouver, BC 1 \(CL-006\); Portland, OR 1 \(CL-003\); Seattle, WA 1 \(CL-001\)\./);
+  assert.match(ask('Lucia ke clients by industry').answer,
+    /By industry: Engineering and architecture 1 \(CL-005\); Healthcare and dental 1 \(CL-006\); Manufacturing and distribution 1 \(CL-001\); Nonprofit 1 \(CL-003\)\./);
+  assert.match(ask('Harpreet ke clients city wise').answer,
+    /By city: Metro Vancouver, BC 2 \(CL-009, CL-010\); Calgary, AB 1 \(CL-004\); Fraser Valley, BC 1 \(CL-008\)\./);
+  assert.match(ask('Lucia vs Harpreet clients').answer,
+    /Lucia Fernandez vs Harpreet Gill: tied on clients \(4 each\); Lucia Fernandez ahead on users by 42 \(128 vs 86\); Lucia Fernandez ahead on devices by 59 \(187 vs 128\)\./);
+  assert.match(ask('Lucia aur Harpreet me zyada clients kiske hain').answer,
+    /tied on clients \(4 each\)/);
+  assert.match(ask('Lucia ke sabse bada client').answer,
+    /Largest client by devices among those 4 clients: CL-005 · MacLeod & Lindgren Engineering \(82 devices, 62 users\)\./);
+  assert.match(ask('Lucia ka sabse chhota client devices me').answer,
+    /Smallest client by devices among those 4 clients: CL-003 · Rossi Foundation \(7 devices, 5 users\)\./);
+  assert.match(ask('Yuki ka sabse bada client users me').answer,
+    /Largest client by users among those 4 clients: CL-002 · Alder Manufacturing \(164 users, 276 devices\)\./);
+  // Guards: plain list, target list, and common-clients form
+  // keep their own paths with no group/compare suffix.
+  assert.doesNotMatch(ask('Lucia ke clients').answer, /By city|By industry|Largest|Smallest/);
+  assert.match(ask('clients in Seattle').answer,
+    /Clients in Seattle, WA \(1\): CL-001/);
+  assert.match(ask('Lucia and Yuki common clients').answer,
+    /Common clients of Lucia Fernandez and Yuki Tanabe \(2\): CL-001/);
+});

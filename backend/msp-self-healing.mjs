@@ -8368,6 +8368,73 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           text: `${gapText}. ${sideText(firstSide)} ${sideText(secondSide)}`
         };
       }
+      // Two-person compare with no single metric ("Lucia vs
+      // Harpreet clients", Hinglish "Lucia aur Harpreet me zyada
+      // clients kiske hain?") wants both sides side by side:
+      // client count, users, devices, and who is ahead. Before,
+      // only the first person answered and the second name was
+      // silently dropped. Common/both asks keep their path below.
+      const wantsPersonCompare = !has("both", "common", "shared", "same", "all")
+        && (has("vs", "versus", "compare", "comparing", "comparison")
+          || (has("which") && has("most", "fewest")));
+      if (wantsPersonCompare) {
+        const footprintOf = (clientId) => {
+          const node = nodes.find((n) => n?.id === clientId);
+          for (const f of Array.isArray(node?.facts) ? node.facts : []) {
+            const m = String(f?.text || "")
+              .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+            if (m) return { users: Number(m[1].replace(/,/g, "")),
+              devices: Number(m[2].replace(/,/g, "")) };
+          }
+          return { users: 0, devices: 0 };
+        };
+        const segmentRole = (from, to) => {
+          const seg = tokens.slice(from, to);
+          if (seg.some((t) => ["tech", "lead", "leads", "tech-lead", "tech-led"].includes(t))) return "TECH_LEAD";
+          if (seg.some((t) => ["manages", "manage", "managed", "manager"].includes(t))) return "MANAGED_BY";
+          return null;
+        };
+        const sides = namedPeople.map((x, i) => {
+          const cue = segmentRole(x.at,
+            i === 0 ? namedPeople[1].at : tokens.length);
+          const managedClients = clientsOf("MANAGED_BY", x.person.id);
+          const techClients = clientsOf("TECH_LEAD", x.person.id);
+          const type = cue || (managedClients.length
+            ? "MANAGED_BY" : "TECH_LEAD");
+          const clients = type === "MANAGED_BY"
+            ? managedClients : techClients;
+          const sum = (metric) => clients.reduce((acc, c) =>
+            acc + footprintOf(c.id)[metric], 0);
+          return {
+            label: String(x.person.label || x.person.id),
+            verb: type === "MANAGED_BY" ? "manages" : "is tech lead for",
+            clients,
+            users: sum("users"),
+            devices: sum("devices")
+          };
+        });
+        const [firstSide, secondSide] = sides;
+        const verdict = (metric, word) => {
+          const diff = firstSide[metric] - secondSide[metric];
+          if (diff === 0) return `tied on ${word} (${firstSide[metric]} each)`;
+          const ahead = diff > 0 ? firstSide : secondSide;
+          const behind = diff > 0 ? secondSide : firstSide;
+          return `${ahead.label} ahead on ${word} by ${Math.abs(diff)} (${ahead[metric]} vs ${behind[metric]})`;
+        };
+        const countDiff = firstSide.clients.length - secondSide.clients.length;
+        const countVerdict = countDiff === 0
+          ? `tied on clients (${firstSide.clients.length} each)`
+          : `${countDiff > 0 ? firstSide.label : secondSide.label} ahead on clients by ${Math.abs(countDiff)} (${Math.max(firstSide.clients.length, secondSide.clients.length)} vs ${Math.min(firstSide.clients.length, secondSide.clients.length)})`;
+        const sideText = (s) =>
+          `${s.label} ${s.verb} ${s.clients.length} client${s.clients.length === 1 ? "" : "s"} (${s.clients.map((c) => c.label).join("; ") || "none"}), ${s.users} users, ${s.devices} devices.`;
+        return {
+          ...base,
+          state: twoState,
+          clientIds: [...firstSide.clients, ...secondSide.clients]
+            .map((c) => String(c.label).split(" ")[0]).sort(),
+          text: `${firstSide.label} vs ${secondSide.label}: ${countVerdict}; ${verdict("users", "users")}; ${verdict("devices", "devices")}. ${sideText(firstSide)} ${sideText(secondSide)}`
+        };
+      }
       if (wantsManaged && wantsTechLead) {
         // Assign each person the role whose cue sits closest to
         // their name ("managed by Lucia ... tech-led by Yuki",
@@ -8858,6 +8925,53 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       ? ` Open questions on those clients: ${mine} of ${total} open questions (${sharePercent(mine, total)} share).`
       : ` Open questions on those clients: 0 of 0 open questions, so the share is undefined.`;
   };
+  // Person group-by asks ("Lucia ke clients city wise", "Lucia's
+  // clients by industry", Hinglish "sheher wise") want her list
+  // grouped by place / industry; before the grouping words were
+  // dropped and only the flat list answered. wise normalizes to
+  // by and sheher to locations, so by + group word is the cue.
+  const groupSuffix = (shown) => {
+    if (!has("by") || !shown.length) return "";
+    const groups = [];
+    if (has("city", "cities", "location", "locations", "place", "places")) {
+      groups.push(["city", "LOCATED_IN"]);
+    }
+    if (has("industry", "industries")) {
+      groups.push(["industry", "IN_INDUSTRY"]);
+    }
+    return groups.map(([word, type]) => {
+      const buckets = new Map();
+      for (const c of shown) {
+        const edge = edges.find((e) => e?.type === type && e?.source === c.id);
+        const key = edge ? (labelById.get(edge.target) || String(edge.target)) : "not recorded";
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(c);
+      }
+      const rows = [...buckets.entries()]
+        .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+        .map(([key, list]) =>
+          `${key} ${list.length} (${list.map((c) => String(c.label).split(" ")[0]).join(", ")})`);
+      return ` By ${word}: ${rows.join("; ")}.`;
+    }).join("");
+  };
+  // Person superlative asks ("Lucia ke sabse bada client",
+  // "Lucia ka sabse chhota client devices me", "Yuki's largest
+  // client by users") want the extreme client inside that
+  // person's own list; before only the flat list answered and
+  // the biggest/smallest client was never named. Devices is
+  // the default basis, said plainly; ties name every client.
+  const superlativeSuffix = (shown) => {
+    const largest = has("biggest", "largest");
+    const smallest = has("smallest");
+    if ((!largest && !smallest) || !shown.length) return "";
+    const metric = has("users", "user") && !has("devices", "device")
+      ? "users" : "devices";
+    const other = metric === "devices" ? "users" : "devices";
+    const values = shown.map((c) => footprintOf(c.id)[metric]);
+    const extreme = largest ? Math.max(...values) : Math.min(...values);
+    const winners = shown.filter((c) => footprintOf(c.id)[metric] === extreme);
+    return ` ${largest ? "Largest" : "Smallest"} client by ${metric} among those ${shown.length} clients: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
+  };
   const describe = (clients, verb, before) => {
     const besidesPart = besidesFor(before);
     const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${targetPhrase ? ` ${targetPhrase}` : ""}${besidesPart}`;
@@ -8880,7 +8994,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             return ` That is ${sharePercent(clients.length, allIds.length)} of all clients (${clients.length} of ${allIds.length}), ${sharePercent(mine("devices"), roster("devices"))} of all devices (${mine("devices")} of ${roster("devices")}), ${sharePercent(mine("users"), roster("users"))} of all users (${mine("users")} of ${roster("users")}).`;
           })()
         : "";
-      return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}${openQuestionsSuffix(clients)}${bareShareSuffix}`;
+      return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}${openQuestionsSuffix(clients)}${bareShareSuffix}${groupSuffix(clients)}${superlativeSuffix(clients)}`;
     }
     const filtered = inState(clients);
     // Percentage ask scoped to this person: report the share of
@@ -8904,7 +9018,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         })()
       : "";
     if (!filtered.length) return `${label} ${verb} ${total}, none ${stateLabel}${sharePart}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}`;
-    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}`;
+    return `${label} ${verb} ${total}, ${filtered.length} ${stateLabel}${sharePart}: ${filtered.map((c) => c.label).join("; ")}.${footprintSuffix(filtered)}${openQuestionsSuffix(filtered)}${poolShareSuffix}${groupSuffix(filtered)}${superlativeSuffix(filtered)}`;
   };
   const parts = [];
   if (unknownIds.length) {
