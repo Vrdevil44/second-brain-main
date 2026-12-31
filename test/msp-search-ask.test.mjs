@@ -12395,3 +12395,48 @@ test('210) ask single-site roster, maturity top/bottom-N slice, lowest/highest-N
   assert.match(ask('lowest maturity').answer,
     /Lowest maturity: 1\/5 \(1 of 10\): CL-003 · Rossi Foundation\./);
 });
+
+test('211) ask maturity score threshold, Hinglish sites threshold, site-roster metric total', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Score threshold filtered nobody: distribution, exact-score
+  // roster, top-N slice or lowest level answered instead.
+  for (const q of ['clients with maturity at least 3',
+    'maturity 3 ya usse zyada wale clients kitne',
+    'maturity kam se kam 3 wale clients',
+    'clients with maturity more than 2']) {
+    assert.match(ask(q).answer,
+      /Clients with maturity (at least 3|more than 2)\/5 \(6 of 10\): CL-001 · Rossi Fabrication 4\/5; CL-005 · MacLeod & Lindgren Engineering 4\/5; CL-006 · Westbrook Wellness Clinic 4\/5; CL-008 · Juniper Machining 4\/5; CL-007 · Ahmed Medical Clinic 3\/5; CL-010 · Johansson Property Management 3\/5\./, q);
+  }
+  for (const q of ['how many clients have maturity below 3',
+    'maturity at most 2 clients']) {
+    assert.match(ask(q).answer,
+      /Clients with maturity (below 3|at most 2)\/5 \(4 of 10\): CL-002 · Alder Manufacturing 2\/5; CL-004 · Birchfieldline Hotel 2\/5; CL-009 · Clearwaterline Chartered Accountants 2\/5; CL-003 · Rossi Foundation 1\/5\./, q);
+  }
+  assert.match(ask('maturity 4 se kam wale clients').answer,
+    /Clients with maturity below 4\/5 \(6 of 10\): CL-007 · Ahmed Medical Clinic 3\/5;/);
+  // Hinglish sites threshold: roster / most-sites answered.
+  assert.match(ask('2 sites wale clients').answer,
+    /Clients with exactly 2 sites \(1 of 10\): CL-005 · MacLeod & Lindgren Engineering 2 sites\./);
+  assert.match(ask('2 se zyada sites wale clients').answer,
+    /Clients with more than 2 sites \(2 of 10\): CL-007 · Ahmed Medical Clinic 5 sites; CL-008 · Juniper Machining 3 sites\./);
+  // Metric beside a site roster states its total too.
+  assert.match(ask('total devices of multi-site clients').answer,
+    /Multi-site clients \(3 of 10\):.*Total devices across those 3 clients: 358 of 863 devices \(41\.5%\)\./);
+  assert.match(ask('single-site clients ke total users').answer,
+    /Single-site clients \(7 of 10\):.*Total users across those 7 clients: 314 of 565 users \(55\.6%\)\./);
+  // Guards: group client-count threshold, distribution and
+  // top-N slice keep their readings.
+  assert.match(ask('maturity with more than 2 clients').answer,
+    /Maturity scores with more than 2 clients \(2 of 4\)/);
+  assert.match(ask('maturity 2 se zyada clients').answer,
+    /Maturity scores with more than 2 clients \(2 of 4\)/);
+  assert.match(ask('clients by maturity').answer,
+    /Clients by maturity: 4\/5 4 \(/);
+  assert.match(ask('top 3 clients by maturity').answer,
+    /Top 3 clients by maturity \(4 shown: tie at the cutoff\)/);
+});

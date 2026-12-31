@@ -13800,6 +13800,54 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   }
 
   if (maturityIntent) {
+    // Score threshold ("clients with maturity at least 3",
+    // "how many clients have maturity below 3", "maturity at
+    // most 2 clients", Hinglish "maturity 3 ya usse zyada wale
+    // clients", "maturity 4 se kam wale clients", "maturity kam
+    // se kam 3 wale clients") filters clients by score; before,
+    // the distribution, the exact-score roster, the top-N slice
+    // ("at most 2 clients" read as most-2), or the lowest level
+    // answered and the threshold was dropped or inverted. The
+    // group forms keep their reading: "maturity with more than
+    // 2 clients" (phrase not beside maturity) and "maturity 2
+    // se zyada clients" (no "wale") are client-count thresholds.
+    const maturityThresholdEn = lower.match(
+      /\bmaturity(?:\s+score)?\s+(at least|at most|more than|greater than|over|above|below|under|less than|fewer than)\s+(\d)\b/);
+    const maturityThresholdHi = maturityThresholdEn ? null
+      : lower.match(/\bmaturity\s+(\d)\s+ya\s+usse\s+(zyada|kam)\b/)
+        || lower.match(/\bmaturity\s+(\d)\s+se\s+(kam|zyada|jyada|adhik)\s+wale\b/)
+        || lower.match(/\bmaturity\s+(kam se kam|zyada se zyada)\s+(\d)\b/);
+    const maturityThreshold = maturityThresholdEn
+      ? { phrase: maturityThresholdEn[1], n: Number(maturityThresholdEn[2]) }
+      : maturityThresholdHi
+        ? (/^\d$/.test(maturityThresholdHi[1])
+          ? { phrase: maturityThresholdHi[2] === "kam"
+              ? (lower.includes("ya usse kam") ? "at most" : "below")
+              : (lower.includes("ya usse zyada") ? "at least" : "more than"),
+              n: Number(maturityThresholdHi[1]) }
+          : { phrase: maturityThresholdHi[1] === "kam se kam"
+              ? "at least" : "at most",
+              n: Number(maturityThresholdHi[2]) })
+        : null;
+    if (maturityThreshold) {
+      const { phrase, n } = maturityThreshold;
+      const passes = phrase === "at least" ? (r) => r.maturity >= n
+        : phrase === "at most" ? (r) => r.maturity <= n
+        : ["more than", "greater than", "over", "above"].includes(phrase)
+          ? (r) => r.maturity > n
+          : (r) => r.maturity < n;
+      const shown = applyState(scoped.filter(passes))
+        .sort((a, b) => b.maturity - a.maturity
+          || a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      return finish(
+        `Clients with maturity ${phrase} ${n}/5${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${r.maturity}/5`).join("; ") : "none"}.`
+        + profileMetricSentence(shown),
+        shown);
+    }
     // "maturity 2 se zyada clients": the number is a
     // client-count threshold, not a maturity score; before,
     // the maturity 2/5 roster answered.
@@ -14367,11 +14415,26 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ranked.map((x) => x.r));
     }
     if (!sitesRoleAsk) {
-      const threshold = lower.match(
+      // Hinglish threshold beside sites ("2 sites wale
+      // clients" exact, "2 se zyada sites wale clients",
+      // "3 se kam sites wale clients") filters the same way;
+      // before, the whole per-client roster or the most-sites
+      // headline answered and the count was dropped.
+      const thresholdEn = lower.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);
+      const thresholdHi = thresholdEn ? null
+        : lower.match(/\b(\d+)\s+se\s+(zyada|jyada|adhik|kam)\s+sites?\b/)
+          || lower.match(/\b(\d+)\s+sites?\s+wale\b/);
+      const threshold = thresholdEn
+        ? { kind: thresholdEn[1], n: Number(thresholdEn[2]) }
+        : thresholdHi
+          ? { kind: thresholdHi[2] === undefined ? "exactly"
+              : thresholdHi[2] === "kam" ? "fewer than" : "more than",
+              n: Number(thresholdHi[1]) }
+          : null;
       if (threshold) {
-        const n = Number(threshold[2]);
-        const kind = threshold[1];
+        const n = threshold.n;
+        const kind = threshold.kind;
         const test = ["more than", "greater than", "over", "above"].includes(kind)
           ? (r) => r.sites > n
           : kind === "at least" ? (r) => r.sites >= n
@@ -14383,7 +14446,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           .sort((a, b) => b.sites - a.sites || a.shortId.localeCompare(b.shortId));
         return finish(
           `${stateLabel}Clients with ${kind} ${n} site${n === 1 ? "" : "s"}${scopeSuffix} (${shown.length} of ${pool.length}): `
-          + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`,
+          + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`
+          + profileMetricSentence(shown),
           shown);
       }
       if (has("fewest", "smallest", "lowest", "least")) {
@@ -14439,8 +14503,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
         : `${shown.length} of ${pool.length}`;
       return finish(
+        // A metric beside the roster ("single-site clients ke
+        // total users") states that total too; before, only
+        // the site roster answered and the metric was dropped.
         `${stateLabel}Single-site clients${scopeSuffix} (${count}): `
-        + `${shown.length ? shown.map((r) => `${r.label} 1 site`).join("; ") : "none"}.`,
+        + `${shown.length ? shown.map((r) => `${r.label} 1 site`).join("; ") : "none"}.`
+        + profileMetricSentence(shown),
         shown);
     }
     if (has("multi-site", "multisite") || (has("multiple") && has("sites", "site"))) {
@@ -14451,7 +14519,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         : `${shown.length} of ${pool.length}`;
       return finish(
         `${stateLabel}Multi-site clients${scopeSuffix} (${count}): `
-        + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`,
+        + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`
+        + profileMetricSentence(shown),
         shown);
     }
     if (!sitesRoleAsk && has("most", "sabse", "highest", "largest", "biggest")) {
