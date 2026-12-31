@@ -1567,7 +1567,14 @@ const DEVANAGARI_WORDS = new Map([
   ["हिस्सा", "hissa"],
   // Median in script ("रोसी के डिवाइस का मीडियन") dropped the
   // median line; Roman "median" already answered direct.
-  ["मीडियन", "median"]
+  ["मीडियन", "median"],
+  // Pair-verdict possessives + profile words in script
+  // ("Ahmed aur Alder mein ज़्यादा devices किसके hain",
+  // "मैच्योरिटी किसका ज़्यादा है", "टियर किसका बड़ा है"):
+  // किसके/किसका fell out, so the Devanagari verdict answered
+  // only side-by-side lines while Roman led with the winner.
+  ["किसके", "kiske"], ["किसका", "kiska"], ["किसकी", "kiski"],
+  ["टियर", "tier"], ["मैच्योरिटी", "maturity"]
 ]);
 // Punjabi in Gurmukhi script gets the same treatment onto
 // Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
@@ -14137,7 +14144,22 @@ export function askSyntheticRecords({
       // was never asked about.
       || (hasWord("most", "fewest", "least", "highest", "lowest",
           "largest", "smallest")
-        && hasWord("users", "user", "devices", "device", "sites", "site"));
+        && hasWord("users", "user", "devices", "device", "sites", "site"))
+      // Bigger-client pair verdict ("Ahmed aur Alder mein bada
+      // client kaun hai", "who is the bigger client, Ahmed or
+      // Alder") names no metric; before, the Aldercrest node
+      // card hijacked it and neither client was compared.
+      || (hasWord("biggest", "bigger", "smaller")
+        && hasWord("which", "who", "or", "client", "clients"))
+      // Maturity/tier pair verdict ("Ahmed aur Alder mein
+      // maturity kiska zyada hai", "which has higher maturity,
+      // Ahmed or Alder", "what tier are Ahmed and Alder"):
+      // before, the fleet tier/maturity grouping answered and
+      // the two named clients were never compared.
+      || (hasWord("maturity", "mature", "tier", "tiers")
+        && hasWord("kiska", "kiski", "which", "most", "fewest",
+          "higher", "lower", "more", "less", "biggest",
+          "who", "what", "give", "list", "show", "or"));
     if (compareIntent && explicitIds.length === 0) {
       // Short head-name sides ("Ahmed vs Alder devices per
       // user", "Ahmed vs Rossi Fabrication") resolve like the
@@ -14903,8 +14925,21 @@ export function askSyntheticRecords({
         || (rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t))
           && rawTokens.some((t) => ["kiske", "kis", "kaun", "ya"].includes(t)))
         || (pairRatioAsk && pairRatioAsk[1][0] !== pairRatioAsk[2][0]));
-    if (matches.length >= 2 && !commonIntent && pairMetrics.length
-      && (pairDifferenceIntent || matches.length > 2)) {
+    // Bigger-client and maturity/tier pair verdicts carry no
+    // users/devices/sites metric word, so they claim the same
+    // lead block on their own intent (see compareIntent).
+    const pairBiggerIntent = matches.length === 2 && !commonIntent
+      && rawTokens.some((t) => ["bada", "badi", "bade", "chhota",
+        "chhoti", "bigger", "smaller"].includes(t))
+      && !rawTokens.some((t) => ["maturity", "mature", "tier",
+        "tiers"].includes(t));
+    const pairProfileIntent = matches.length === 2 && !commonIntent
+      && rawTokens.some((t) => ["maturity", "mature", "tier",
+        "tiers"].includes(t));
+    if (matches.length >= 2 && !commonIntent
+      && ((pairMetrics.length
+        && (pairDifferenceIntent || matches.length > 2))
+        || pairBiggerIntent || pairProfileIntent)) {
       const footprintOf = (clientId) => {
         const node = (graph?.nodes || []).find((n) => n?.id === clientId);
         for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
@@ -14926,6 +14961,64 @@ export function askSyntheticRecords({
       let leads = [];
       if (matches.length === 2) {
         const pair = group;
+        if (pairBiggerIntent) {
+          // No single "bigger" number exists, so state the
+          // split honestly per footprint metric; a sweep on
+          // all three is the only outright bigger verdict.
+          const [a, b] = pair.map((p) => ({
+            label: p.label, fp: footprintOf(p.clientId)
+          }));
+          if (a.fp && b.fp) {
+            const parts = ["users", "devices", "sites"].map((metric) => {
+              const gap = a.fp[metric] - b.fp[metric];
+              const winner = gap > 0 ? a.label : gap < 0 ? b.label : null;
+              return { metric, gap, winner,
+                text: `${metric} ${a.fp[metric]} vs ${b.fp[metric]}${winner ? ` (${winner} leads)` : " (tied)"}` };
+            });
+            const sweeps = [a, b].find((side) =>
+              parts.every((p) => p.winner === side.label));
+            leads.push(sweeps
+              ? `${sweeps.label} is the bigger client (${parts.map((p) => p.text).join("; ")}).`
+              : `Neither is bigger on everything: ${a.label} vs ${b.label} — ${parts.map((p) => p.text).join("; ")}.`);
+          }
+        }
+        if (pairProfileIntent) {
+          const profileOf = (clientId) => {
+            const node = (graph?.nodes || [])
+              .find((n) => n?.id === clientId);
+            for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+              const text = String(f?.text || f || "");
+              const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/i);
+              const maturity = text.match(/maturity score\s+(\d+)\/5/i);
+              if (tier || maturity) return {
+                tier: tier ? Number(tier[1]) : null,
+                tierName: tier ? tier[2] : null,
+                maturity: maturity ? Number(maturity[1]) : null
+              };
+            }
+            return null;
+          };
+          const [a, b] = pair.map((p) => ({
+            label: p.label, profile: profileOf(p.clientId)
+          }));
+          if (a.profile && b.profile) {
+            if (rawTokens.some((t) => ["maturity", "mature"].includes(t))
+              && a.profile.maturity !== null
+              && b.profile.maturity !== null) {
+              const gap = a.profile.maturity - b.profile.maturity;
+              leads.push(gap === 0
+                ? `Maturity: ${a.label} and ${b.label} are tied at ${a.profile.maturity}/5.`
+                : `Maturity: ${gap > 0 ? a.label : b.label} leads (${a.label} ${a.profile.maturity}/5 vs ${b.label} ${b.profile.maturity}/5, ${Math.abs(gap)} point${Math.abs(gap) === 1 ? "" : "s"} ahead).`);
+            }
+            if (rawTokens.some((t) => ["tier", "tiers"].includes(t))
+              && a.profile.tier !== null && b.profile.tier !== null) {
+              const gap = a.profile.tier - b.profile.tier;
+              leads.push(gap === 0
+                ? `Tier: ${a.label} and ${b.label} are both Tier ${a.profile.tier} (${a.profile.tierName}) — tied.`
+                : `Tier: ${gap > 0 ? a.label : b.label} is on the higher tier (${a.label} Tier ${a.profile.tier} (${a.profile.tierName}) vs ${b.label} Tier ${b.profile.tier} (${b.profile.tierName})).`);
+            }
+          }
+        }
         if (pairRatioAsk && pairRatioAsk[1][0] !== pairRatioAsk[2][0]) {
           const num = pairRatioAsk[1].startsWith("device") ? "devices" : "users";
           const den = pairRatioAsk[2].startsWith("device") ? "devices" : "users";

@@ -11540,3 +11540,41 @@ test('192) ask Hinglish pair verdict zyada/kam kiske, short-name share guards', 
   assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
     /^Comparing CL-007 vs CL-001:/);
 });
+
+test('193) ask pair bigger-client, Devanagari verdict, maturity/tier pair', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: CL-007 Ahmed 187 users / 272 devices /
+  // 5 sites, Tier 2 (Complete Care), maturity 3/5; CL-002 Alder
+  // 164/276/1, Tier 2, maturity 2/5; CL-001 Rossi Fabrication
+  // Tier 3, maturity 4/5. Before: "bada client kaun hai" was
+  // hijacked by the Aldercrest node card, the Devanagari
+  // verdict (किसके unmapped) answered side-by-side only, and
+  // maturity/tier pair asks got the fleet grouping.
+  assert.match(ask('Ahmed aur Alder mein bada client kaun hai').answer,
+    /^Neither is bigger on everything: CL-007 · Ahmed Medical Clinic vs CL-002 · Alder Manufacturing — users 187 vs 164 \(CL-007 · Ahmed Medical Clinic leads\); devices 272 vs 276 \(CL-002 · Alder Manufacturing leads\); sites 5 vs 1 \(CL-007 · Ahmed Medical Clinic leads\)\./);
+  assert.match(ask('who is the bigger client, Ahmed or Alder').answer,
+    /^Neither is bigger on everything:/);
+  assert.match(ask('Ahmed aur Alder mein ज़्यादा devices किसके hain').answer,
+    /^CL-007 · Ahmed Medical Clinic has 4 fewer devices than CL-002 · Alder Manufacturing \(272 vs 276 devices\)\./);
+  assert.match(ask('Ahmed aur Alder mein maturity kiska zyada hai').answer,
+    /^Maturity: CL-007 · Ahmed Medical Clinic leads \(CL-007 · Ahmed Medical Clinic 3\/5 vs CL-002 · Alder Manufacturing 2\/5, 1 point ahead\)\./);
+  assert.match(ask('which has higher maturity, Ahmed or Alder').answer,
+    /^Maturity: CL-007 · Ahmed Medical Clinic leads/);
+  assert.match(ask('Ahmed aur Alder mein tier kiska bada hai').answer,
+    /^Tier: CL-007 · Ahmed Medical Clinic and CL-002 · Alder Manufacturing are both Tier 2 \(Complete Care\) — tied\./);
+  assert.match(ask('Ahmed vs Alder maturity score').answer,
+    /^Maturity: CL-007 · Ahmed Medical Clinic leads/);
+  assert.match(ask('Ahmed aur Rossi Fabrication mein maturity kiska zyada hai').answer,
+    /^Maturity: CL-001 · Rossi Fabrication leads \(CL-007 · Ahmed Medical Clinic 3\/5 vs CL-001 · Rossi Fabrication 4\/5, 1 point ahead\)\./);
+  // Guards: fleet tier/maturity groupings and plain named
+  // compare keep their readings.
+  assert.match(ask('clients by tier').answer, /Clients by tier:/);
+  assert.match(ask('clients by maturity').answer, /Clients by maturity:/);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
+    /^Comparing CL-007 vs CL-001:/);
+});
