@@ -2606,7 +2606,33 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     lastIsTail &&
     !(lastVerifiedPhrase && !meaningful.some((t) =>
       ["call", "contact"].includes(t)))) || queueBack;
-  const wantsCallFirst = queueFront || queueBack ||
+  // Queue slice forms ("top 3 clients in the queue", "queue
+  // ke top 3 client", "first 3 in the queue", Hinglish
+  // "queue ke pehle 3 client", "bottom 3 / last 3 in the
+  // queue", "queue ke aakhri 3 client") want that many
+  // records from the head/tail of the flagged queue; before,
+  // top/bottom/last-N fell to a stray decision-record card or
+  // the full client list, and first/pehle-N named only the
+  // head. Word numbers already normalize to digits ("top
+  // two" -> top 2); a last-N-days window is never a slice.
+  // Group/metric words keep their ranking paths via the same
+  // queue edge guard.
+  const queueSlice = (() => {
+    if (!queueEdgeGuard) return null;
+    for (let i = 0; i < meaningful.length - 1; i++) {
+      const dir = meaningful[i];
+      if (!["top", "first", "bottom", "last"].includes(dir)) continue;
+      if (!/^\d+$/.test(meaningful[i + 1])) continue;
+      if (dir === "last" && ["days", "day", "weeks", "week",
+        "months", "month", "years", "year"]
+        .includes(meaningful[i + 2] || "")) continue;
+      const n = Number(meaningful[i + 1]);
+      if (n < 1) continue;
+      return { fromTail: dir === "bottom" || dir === "last", n };
+    }
+    return null;
+  })();
+  const wantsCallFirst = !queueSlice && (queueFront || queueBack ||
     (meaningful.some((t) =>
         ["call", "contact"].includes(t)) ||
       // Queue-only scoped form ("complete queue mein sabse
@@ -2618,7 +2644,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       (meaningful.includes("queue") && (meaningful.some((t) =>
         ["fresh", "complete", "incomplete", "missing"].includes(t)) ||
         (Boolean(callOrdinalWord) && !queueClientToken)))) &&
-    (Boolean(callOrdinalWord) || wantsCallLast);
+    (Boolean(callOrdinalWord) || wantsCallLast));
   const callQueuePosition = !wantsCallFirst ? null
     : wantsCallLast && !callOrdinalWord
       ? Math.max(summary.openQuestions, 1)
@@ -2663,7 +2689,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "records"].includes(t));
   const wantsOldest = meaningful.includes("oldest") && !wantsVerifiedRoster;
   // "list all clients" wants the roster itself, not token matches on "all".
-  const wantsClientList = !wantsVerifiedRoster &&
+  const wantsClientList = !wantsVerifiedRoster && !queueSlice &&
     meaningful.some((t) => ["list", "all", "summary", "sort", "sorted",
       "alphabetically", "alphabetical"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
@@ -5596,7 +5622,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || Boolean(queueSlice) || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -6206,6 +6232,46 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? `all last verified ${flagged[0].lastVerified}, ${headAge}d ago, so the queue order is by client ID, not age`
           : "oldest first";
         parts.push(`Flagged queue (${flagged.length} flagged, ${orderNote}): ${flagged.map((r, i) => `${i + 1}. ${r.label}`).join("; ")}.`);
+      }
+    }
+    if (queueSlice) {
+      const flagged = oldestFirst.filter((r) => r.flagged);
+      // A state word scopes the slice like the scoped call
+      // pick ("missing queue ke top 3", "complete queue ke
+      // aakhri 2"); fresh clients hold no queue position, so
+      // a fresh slice is honestly empty. Stale/attention name
+      // the flagged queue itself.
+      const scope = meaningful.includes("fresh") &&
+          !stateWordNegated(meaningful, ["fresh"])
+        ? { label: "fresh", queue: [] }
+        : meaningful.includes("complete") &&
+            !meaningful.includes("incomplete") &&
+            !stateWordNegated(meaningful, ["complete"])
+          ? { label: "complete", queue: flagged.filter((r) =>
+              !hasMissingInfoReasons(r.reasons)) }
+          : meaningful.includes("incomplete") ||
+              (meaningful.includes("missing") &&
+                !stateWordNegated(meaningful, ["missing"]))
+            ? { label: "missing-info", queue: flagged.filter((r) =>
+                hasMissingInfoReasons(r.reasons)) }
+            : null;
+      const pool = scope ? scope.queue : flagged;
+      const dirWord = queueSlice.fromTail ? "Bottom" : "Top";
+      const scopeNote = scope ? ` among ${scope.label} clients` : "";
+      if (!pool.length) {
+        parts.push(`${dirWord} ${queueSlice.n} in the flagged queue${scopeNote}: nobody, there are 0${scope ? ` ${scope.label}` : " flagged"} clients in the queue (${flagged.length} flagged), so no client holds that place.`);
+      } else {
+        const start = queueSlice.fromTail
+          ? Math.max(pool.length - queueSlice.n, 0) : 0;
+        const shown = pool.slice(start, start + queueSlice.n);
+        const rows = shown.map((r, i) => {
+          const overall = flagged.findIndex((x) =>
+            x.clientId === r.clientId) + 1;
+          return `${start + i + 1}. ${r.label}${scope && overall !== start + i + 1 ? ` (${overall} of ${flagged.length} overall)` : ""}`;
+        }).join("; ");
+        const allNote = queueSlice.n >= pool.length
+          ? `, which is the whole ${scope ? `${scope.label} ` : ""}queue` : "";
+        parts.push(`${dirWord} ${queueSlice.n} in the flagged queue${scopeNote} (${pool.length} ${scope ? scope.label : "flagged"}${allNote}): ${rows}.`);
       }
     }
     if (wantsQueuePosition) {

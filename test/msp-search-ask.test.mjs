@@ -7566,3 +7566,55 @@ test('96) ask queue head/top/upar forms + ordinal parity', (t) => {
   assert.doesNotMatch(ask('head count in queue').answer,
     /Call first: CL-001/);
 });
+
+test('97) ask queue top/bottom-N slice forms', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-queueslice-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Queue slice without a group/metric word: before, top/
+  // bottom/last-N beside queue fell to a stray decision
+  // card or the full client list, and first/pehle-N named
+  // only the head. Top-3 CL-001..CL-003, bottom-3
+  // CL-008..CL-010 in queue order (QA-derived).
+  for (const q of ['top 3 clients in the queue', 'queue ke top 3 client dikhao',
+    'top 3 in the queue', 'first 3 in the queue',
+    'queue ke pehle 3 client']) {
+    assert.match(ask(q).answer,
+      /Top 3 in the flagged queue \(10 flagged\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing; 3\. CL-003 · Rossi Foundation\./, q);
+  }
+  for (const q of ['bottom 3 clients in the queue', 'queue ke bottom 3 client',
+    'last 3 in the queue', 'queue ke aakhri 3 client']) {
+    assert.match(ask(q).answer,
+      /Bottom 3 in the flagged queue \(10 flagged\): 8\. CL-008 · Juniper Machining; 9\. CL-009 · Clearwaterline Chartered Accountants; 10\. CL-010 · Johansson Property Management\./, q);
+  }
+  // Word numbers slice too, and an over-long slice is the
+  // whole queue, said plainly.
+  assert.match(ask('top two clients in the queue').answer,
+    /Top 2 in the flagged queue \(10 flagged\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing\./);
+  assert.match(ask('top 20 clients in the queue').answer,
+    /Top 20 in the flagged queue \(10 flagged, which is the whole queue\)/);
+  // State scope slices inside that subset (missing-info 7,
+  // complete 3 with overall places, fresh honestly empty).
+  assert.match(ask('missing queue ke top 3 client').answer,
+    /Top 3 in the flagged queue among missing-info clients \(7 missing-info\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing; 3\. CL-003 · Rossi Foundation\./);
+  assert.match(ask('complete queue ke aakhri 2 client').answer,
+    /Bottom 2 in the flagged queue among complete clients \(3 complete\): 2\. CL-006 · Westbrook Wellness Clinic \(6 of 10 overall\); 3\. CL-007 · Ahmed Medical Clinic \(7 of 10 overall\)\./);
+  assert.match(ask('fresh queue ke top 3 client').answer,
+    /Top 3 in the flagged queue among fresh clients: nobody, there are 0 fresh clients/);
+  // Guards: group slice beside queue keeps its ranking,
+  // head/tail picks and the bare queue list are unchanged,
+  // upar/neeche rankings already held.
+  assert.match(ask('queue ke top 3 manager by devices').answer,
+    /Top 3 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices; Lucia Fernandez 187 devices\./);
+  assert.match(ask('who is at the head of the queue').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('please queue dikhao').answer,
+    /Flagged queue \(10 flagged/);
+  assert.match(ask('sabse upar wala manager by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('sabse neeche wala manager by devices').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+});
