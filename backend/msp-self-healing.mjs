@@ -2072,6 +2072,15 @@ const HINGLISH_TOKENS = new Map([
   ["chhota", "smallest"], ["chhoti", "smallest"], ["chhote", "smallest"],
   ["beech", "between"], ["dusra", "second"], ["dusre", "second"],
   ["dusri", "second"], ["teesra", "third"], ["teesri", "third"],
+  // Common Roman-Hindi spelling variants of the same ordinals
+  // ("doosra sabse bada client", "panchwa client"): without these
+  // the ask fell out of the vocabulary into a generic match,
+  // while the dusra/teesra spellings answered direct.
+  ["pahla", "first"], ["doosra", "second"], ["doosre", "second"],
+  ["doosri", "second"], ["tisra", "third"], ["tisri", "third"],
+  ["choutha", "fourth"], ["panchwa", "fifth"], ["chhata", "sixth"],
+  ["satwa", "seventh"], ["athwa", "eighth"], ["nauwa", "ninth"],
+  ["daswa", "tenth"], ["gyarwa", "eleventh"],
   // Hinglish ordinals past third ("chhatha city", "dasva
   // client"): without these the ask fell out of the vocabulary
   // into a generic match, same as English sixth..tenth did.

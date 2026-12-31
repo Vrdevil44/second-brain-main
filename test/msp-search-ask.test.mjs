@@ -8596,3 +8596,28 @@ test('120) ask two-letter search, partial-name metric, full card relations', (t)
   assert.match(ask('Rossi ke devices kitne hain').answer,
     /"rossi" matches 2 clients/);
 });
+
+test('121) ask Hinglish ordinal spelling variants answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-ordinal-variants-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // "dusra/teesra sabse bada client" answered direct but the
+  // equally common spellings "doosra/tisra/panchwa..." fell into
+  // the matched list. QA-derived from graph.json users ranking:
+  // rank 1 CL-007 Ahmed 187 users, rank 2 CL-002 Alder 164,
+  // rank 3 CL-005 MacLeod 62.
+  assert.match(ask('doosra sabse bada client kaun hai?').answer,
+    /Second largest client by users: CL-002 · Alder Manufacturing \(164 users, rank 2 of 10 clients/);
+  assert.match(ask('tisra sabse bada client kaun hai?').answer,
+    /Third largest client by users: CL-005 · MacLeod & Lindgren Engineering \(62 users, rank 3 of 10 clients/);
+  for (const q of ['pahla sabse bada client', 'choutha sabse bada client',
+    'panchwa sabse bada client', 'daswa sabse bada client']) {
+    assert.equal(ask(q).aggregate.exclusive, true, q);
+  }
+  // Guard: the original spellings still answer the same.
+  assert.match(ask('dusra sabse bada client').answer,
+    /Second largest client by users: CL-002/);
+});
