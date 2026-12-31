@@ -12850,3 +12850,41 @@ test('219) ask maturity by manager/tech lead grouping', (t) => {
   assert.match(ask('average maturity').answer,
     /^Average maturity: 2\.9\/5 across 10 clients\.$/);
 });
+
+test('220) ask maturity by industry/stack grouping', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: industry averages Manufacturing 3.33
+  // (3), Healthcare 3.5 (2), Engineering 4 (1), Nonprofit 1
+  // (1); stack averages DR-ARCH-03 4 (2), DR-ARCH-02 3.33
+  // (3), DR-ARCH-08 1.5 (2). Before, only the fleet
+  // average/median answered and grouping was dropped.
+  assert.match(ask('average maturity by industry').answer,
+    /Manufacturing and distribution 3, average maturity 3\.33\/5/);
+  assert.match(ask('average maturity by industry').answer,
+    /Healthcare and dental 2, average maturity 3\.5\/5/);
+  assert.match(ask('median maturity by industry').answer,
+    /Manufacturing and distribution 3, median maturity 4\/5/);
+  assert.match(ask('which industry has the highest average maturity').answer,
+    /^Highest average maturity by industry: Engineering and architecture \(4\/5 across 1 client\)\. Clients by industry:/);
+  assert.match(ask('which industry has the lowest average maturity').answer,
+    /^Lowest average maturity by industry: Nonprofit \(1\/5 across 1 client\)\. Clients by industry:/);
+  assert.match(ask('average maturity by tech stack').answer,
+    /Decision Record DR-ARCH-03: Lean Essentials 2, average maturity 4\/5/);
+  assert.match(ask('median maturity by stack').answer,
+    /Decision Record DR-ARCH-08: Legacy Mixed 2, median maturity 1\.5\/5/);
+  assert.match(ask('which stack has the lowest median maturity').answer,
+    /^Lowest median maturity by stack: Decision Record DR-ARCH-08: Legacy Mixed \(1\.5\/5 across 2 clients\)\. Clients by stack:/);
+  // Hinglish wise forms ride the same grouping.
+  assert.match(ask('industry wise average maturity').answer,
+    /Clients by industry: Manufacturing and distribution 3, average maturity 3\.33\/5/);
+  // Guards: bare average and manager grouping keep readings.
+  assert.match(ask('average maturity').answer,
+    /^Average maturity: 2\.9\/5 across 10 clients\.$/);
+  assert.match(ask('average maturity by manager').answer,
+    /Lucia Fernandez 4, average maturity 3\.25\/5/);
+});

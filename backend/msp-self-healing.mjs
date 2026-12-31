@@ -14230,17 +14230,25 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // Manager/tech-lead groupings are the same shape over
     // MANAGED_BY/TECH_LEAD edges ("which manager has the
     // highest average maturity" named no manager at all).
+    // Industry/stack groupings ride IN_INDUSTRY/RUNS_STACK
+    // the same way ("average maturity by industry" and
+    // "median maturity by tech stack" answered only the
+    // fleet figure, grouping dropped).
     const maturityGroupWord = has("region", "regions", "city", "cities")
       ? "region"
       : has("manager", "managers") ? "manager"
       : has("tech") && has("lead", "leads") ? "tech lead"
+      : has("industry", "industries") ? "industry"
+      : has("stack", "stacks", "archetype", "archetypes") ? "stack"
       : has("status", "statuses") ? "status" : null;
     if (maturityGroupWord && !profileMetric && !profileRatio
       && has("average", "avg", "mean", "median")
       && pool.length) {
       const edgeType = maturityGroupWord === "region" ? "LOCATED_IN"
         : maturityGroupWord === "manager" ? "MANAGED_BY"
-        : maturityGroupWord === "tech lead" ? "TECH_LEAD" : null;
+        : maturityGroupWord === "tech lead" ? "TECH_LEAD"
+        : maturityGroupWord === "industry" ? "IN_INDUSTRY"
+        : maturityGroupWord === "stack" ? "RUNS_STACK" : null;
       const edgeGroupOf = edgeType ? new Map(edges
         .filter((e) => e?.type === edgeType)
         .map((e) => [e.source, labelById.get(e.target) || e.target]))
