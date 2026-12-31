@@ -9864,3 +9864,40 @@ test('149) ask scoped sites exclusion and ordinal role-group sites', (t) => {
   assert.match(ask('clients by manager sites').answer,
     /^Sites by manager: Harpreet Gill 6 sites across 4 clients \(/);
 });
+
+test('150) ask client sites ordinal, fewest and threshold', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-150-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: sites CL-007 5, CL-008 3,
+  // CL-005 2, seven clients at 1; 17 sites across 10 clients.
+  // Before, "second largest client by sites" named the top
+  // client (CL-007) via the most-sites branch, and fewest /
+  // threshold asks got the whole unfiltered per-client list.
+  assert.match(ask('second largest client by sites').answer,
+    /^Second distinct level by sites: CL-008 .* \(3 sites; top level 5 sites held by CL-007 .*; 17 sites across 10 clients\)\.$/);
+  assert.match(ask('third client by sites').answer,
+    /^Third distinct level by sites: CL-005 .* \(2 sites;/);
+  assert.match(ask('fifth client by sites').answer,
+    /^Fifth distinct level by sites: none, there are only 4 distinct levels \(5, 3, 2, 1\)\.$/);
+  assert.match(ask('which client has the fewest sites?').answer,
+    /^Fewest sites: CL-001 .*; CL-002 .* \(1 site each, 17 sites across 10 clients\)\.$/);
+  assert.match(ask('which clients have more than 3 sites?').answer,
+    /^Clients with more than 3 sites \(1 of 10\): CL-007 .* 5 sites\.$/);
+  assert.match(ask('which clients have fewer than 2 sites?').answer,
+    /^Clients with fewer than 2 sites \(7 of 10\): CL-001 .* 1 sites;/);
+  assert.match(ask('clients with at least 2 sites').answer,
+    /^Clients with at least 2 sites \(3 of 10\): CL-007 .* 5 sites; CL-008 .* 3 sites; CL-005 .* 2 sites\.$/);
+  assert.match(ask('clients with exactly 3 sites').answer,
+    /^Clients with exactly 3 sites \(1 of 10\): CL-008 .* 3 sites\.$/);
+  // Guards: most-sites, role-group ordinal and plain list
+  // keep their exact readings.
+  assert.match(ask('which client has the most sites?').answer,
+    /^Most sites: CL-007 .* \(5 sites, 17 sites across 10 clients\)\.$/);
+  assert.match(ask('second manager by sites').answer,
+    /^Second distinct level by total sites per manager:/);
+  assert.match(ask('sites per client').answer,
+    /^Sites per client: 17 sites across 10 clients:/);
+});

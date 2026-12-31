@@ -11590,6 +11590,73 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const stateLabel = state
       ? `${stateGroupLabel(state)[0].toUpperCase()}${stateGroupLabel(state).slice(1)} `
       : "";
+    // Ordinal / fewest / threshold beside sites ("second
+    // largest client by sites", "fewest sites", "clients with
+    // more than 3 sites", "at most 1 site"): rank or filter the
+    // pool itself. Before, the ordinal fell into the most-sites
+    // branch and named the top client, and threshold/fewest
+    // asks got the whole unfiltered per-client list. Role-group
+    // forms ("second manager by sites") keep their path below.
+    const sitesRoleAsk = has("manager", "managers")
+      || (has("tech") && has("lead", "leads"));
+    if (!sitesRoleAsk) {
+      const threshold = lower.match(
+        /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);
+      if (threshold) {
+        const n = Number(threshold[2]);
+        const kind = threshold[1];
+        const test = ["more than", "greater than", "over", "above"].includes(kind)
+          ? (r) => r.sites > n
+          : kind === "at least" ? (r) => r.sites >= n
+          : ["fewer than", "less than", "under", "below"].includes(kind)
+            ? (r) => r.sites < n
+            : kind === "at most" ? (r) => r.sites <= n
+            : (r) => r.sites === n;
+        const shown = pool.filter(test)
+          .sort((a, b) => b.sites - a.sites || a.shortId.localeCompare(b.shortId));
+        return finish(
+          `${stateLabel}Clients with ${kind} ${n} site${n === 1 ? "" : "s"}${scopeSuffix} (${shown.length} of ${pool.length}): `
+          + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`,
+          shown);
+      }
+      if (has("fewest", "smallest", "lowest", "least")) {
+        if (!pool.length) {
+          return finish(
+            `${stateLabel}Fewest sites${scopeSuffix}: none (0 sites across 0 clients).${sitesSharePart}`,
+            []);
+        }
+        const min = Math.min(...pool.map((r) => r.sites));
+        const shown = pool.filter((r) => r.sites === min);
+        return finish(
+          `${stateLabel}Fewest sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${min} site${min === 1 ? "" : "s"} each, ${totalSites} sites across ${pool.length} clients).`,
+          shown);
+      }
+      const CLIENT_ORDINALS = ordinalLookup();
+      const ordinalWord = tokens.find((t) => CLIENT_ORDINALS[t]);
+      const ordinal = ordinalWord ? CLIENT_ORDINALS[ordinalWord]
+        : has("top") ? 1 : null;
+      if (ordinal) {
+        const levels = [...new Set(pool.map((r) => r.sites))]
+          .sort((a, b) => b - a);
+        const word = ordinalWord
+          ? ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+            ordinalWordFor(parseInt(d, 10)))
+          : "top";
+        const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+        if (!pool.length || ordinal > levels.length) {
+          return finish(
+            `${stateLabel}${capWord} distinct level by sites${scopeSuffix}: none, there ${levels.length === 1 ? "is only 1 distinct level" : `are only ${levels.length} distinct levels`} (${levels.join(", ") || "none"}).`,
+            []);
+        }
+        const level = levels[ordinal - 1];
+        const shown = pool.filter((r) => r.sites === level);
+        const topNames = pool.filter((r) => r.sites === levels[0])
+          .map((r) => r.label).join("; ");
+        return finish(
+          `${stateLabel}${capWord} distinct level by sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${level} sites${shown.length > 1 ? " each" : ""}; top level ${levels[0]} sites held by ${topNames}; ${totalSites} sites across ${pool.length} clients).`,
+          shown);
+      }
+    }
     if (has("multi-site", "multisite") || (has("multiple") && has("sites", "site"))) {
       const shown = pool.filter((r) => r.sites > 1)
         .sort((a, b) => b.sites - a.sites || a.shortId.localeCompare(b.shortId));
