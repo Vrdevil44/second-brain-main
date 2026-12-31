@@ -9516,3 +9516,39 @@ test('142) ask sites share in every scope, named sites share', (t) => {
   assert.match(ask('Lucia BC sabse bada client').answer,
     /Largest client by devices among those 2 clients: CL-005 .* \(82 devices, 62 users\)\.$/);
 });
+
+test('143) ask sites beside state names the state, empty pool says none', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-143-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: all 10 clients stale/verified/
+  // flagged (dated 2026-11-24, 37d), 0 fresh/unverified;
+  // missing-info 7 clients / 10 sites (58.8%), complete 3 / 7
+  // (41.2%); BC stale 13 sites (76.5%). Before, the state
+  // filtered the pool but was never named, so a filtered list
+  // read like the whole scope, and an empty pool printed ": .".
+  assert.match(ask('BC stale sites share').answer,
+    /^Stale Sites per client \(in BC\): 13 sites across 6 clients: .*\. That is 76\.5% of all sites \(13 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('missing info sites share').answer,
+    /^Missing info Sites per client: 10 sites across 7 clients: CL-008 .*\. That is 58\.8% of all sites \(10 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('complete sites share').answer,
+    /^Complete Sites per client: 7 sites across 3 clients: CL-007 .*\. That is 41\.2% of all sites \(7 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('fresh sites share').answer,
+    /^Fresh Sites per client: 0 sites across 0 clients: none\. That is 0% of all sites \(0 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('BC fresh sites').answer,
+    /^Fresh Sites per client \(in BC\): 0 sites across 0 clients: none\.$/);
+  assert.match(ask('fresh most sites share').answer,
+    /^Fresh Most sites: none \(0 sites across 0 clients\)\. That is 0% of all sites \(0 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('missing info multi-site clients share').answer,
+    /^Missing info Multi-site clients \(28\.6%, 2 of 7\): CL-008 .* 3 sites; CL-005 .* 2 sites\.$/);
+  // Guards: no-state sites forms keep their exact reading.
+  assert.match(ask('BC sites share').answer,
+    /^Sites per client \(in BC\): 13 sites across 6 clients:/);
+  assert.match(ask('most sites share').answer,
+    /^Most sites: CL-007 .*\. That is 29\.4% of all sites/);
+  assert.match(ask('clients by sites').answer,
+    /^Sites per client: 17 sites across 10 clients:/);
+});

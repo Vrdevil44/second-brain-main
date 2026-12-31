@@ -11296,6 +11296,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const sitesSharePart = wantsShare
       ? ` That is ${sharePercent(totalSites, fleetSites)} of all sites (${totalSites} of ${fleetSites} sites across ${rows.length} clients).`
       : "";
+    // A state qualifier beside sites ("BC stale sites share",
+    // "missing info sites share") filters the pool like the
+    // sibling paths, but the answer never named the state, so
+    // a filtered list read exactly like the whole scope; an
+    // empty pool also printed a bare ": .". Name the state in
+    // every sites form and say "none" when the pool is empty.
+    const stateLabel = state
+      ? `${stateGroupLabel(state)[0].toUpperCase()}${stateGroupLabel(state).slice(1)} `
+      : "";
     if (has("multi-site", "multisite") || (has("multiple") && has("sites", "site"))) {
       const shown = pool.filter((r) => r.sites > 1)
         .sort((a, b) => b.sites - a.sites || a.shortId.localeCompare(b.shortId));
@@ -11303,25 +11312,30 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
         : `${shown.length} of ${pool.length}`;
       return finish(
-        `Multi-site clients${scopeSuffix} (${count}): `
+        `${stateLabel}Multi-site clients${scopeSuffix} (${count}): `
         + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`,
         shown);
     }
-    if (has("most", "sabse", "highest", "largest", "biggest") && pool.length) {
+    if (has("most", "sabse", "highest", "largest", "biggest")) {
+      if (!pool.length) {
+        return finish(
+          `${stateLabel}Most sites${scopeSuffix}: none (0 sites across 0 clients).${sitesSharePart}`,
+          []);
+      }
       const max = Math.max(...pool.map((r) => r.sites));
       const shown = pool.filter((r) => r.sites === max);
       const mostSharePart = wantsShare
         ? ` That is ${sharePercent(max * shown.length, fleetSites)} of all sites (${max * shown.length} of ${fleetSites} sites across ${rows.length} clients).`
         : "";
       return finish(
-        `Most sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${max} sites, ${totalSites} sites across ${pool.length} clients).${mostSharePart}`,
+        `${stateLabel}Most sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${max} sites, ${totalSites} sites across ${pool.length} clients).${mostSharePart}`,
         shown);
     }
     const ordered = [...pool].sort((a, b) =>
       b.sites - a.sites || a.shortId.localeCompare(b.shortId));
     return finish(
-      `Sites per client${scopeSuffix}: ${totalSites} sites across ${pool.length} clients: `
-      + `${ordered.map((r) => `${r.label} ${r.sites}`).join("; ")}.${sitesSharePart}`,
+      `${stateLabel}Sites per client${scopeSuffix}: ${totalSites} sites across ${pool.length} clients: `
+      + `${ordered.length ? ordered.map((r) => `${r.label} ${r.sites}`).join("; ") : "none"}.${sitesSharePart}`,
       ordered);
   }
 
