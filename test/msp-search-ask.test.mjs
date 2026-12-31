@@ -8994,3 +8994,51 @@ test('131) ask region share group-by + negated region unknown compliance', (t) =
   assert.match(ask('clients not in BC').answer,
     /Clients not in BC .* \(4\): CL-001/);
 });
+
+test('132) ask bare region/target share + region verified/flagged/attention', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-bare-share-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: BC CL-005..CL-010 (6 of 10),
+  // Canada 8, Seattle CL-001, healthcare CL-006/CL-007, Ontario
+  // none, not-in-BC 4; all 10 stale/flagged/dated, none fresh or
+  // unverified; BC devices 482 of 863.
+  assert.match(ask('BC share kitna hai').answer,
+    /Clients in BC \(Fraser Valley, BC; Metro Vancouver, BC\) \(60%, 6 of 10\): CL-005/);
+  assert.match(ask('what percentage in BC').answer, /\(60%, 6 of 10\)/);
+  assert.match(ask('Seattle share kitna hai').answer,
+    /Clients in Seattle, WA \(10%, 1 of 10\): CL-001/);
+  assert.match(ask('healthcare share kitna hai').answer,
+    /Clients in Healthcare and dental \(20%, 2 of 10\)/);
+  assert.match(ask('Ontario share kitna hai').answer,
+    /Clients in Ontario \(ON\) \(0%, 0 of 10\): none\./);
+  assert.match(ask('clients not in BC share').answer,
+    /Clients not in BC .* \(40%, 4 of 10\): CL-001/);
+  assert.match(ask('BC stale share').answer,
+    /Stale clients in BC .* \(100%, 6 of 6\)/);
+  assert.match(ask('BC fresh share').answer,
+    /Fresh clients in BC .* \(0%, 0 of 6\): none\./);
+  assert.match(ask('BC verified share by compliance').answer,
+    /Verified clients in BC .* \(100%, 6 of 6\):.*By compliance: BC PIPA privacy 2 \(33\.3% of 6\)/);
+  assert.match(ask('BC flagged clients').answer,
+    /Flagged clients in BC .* \(6 of 6\)/);
+  assert.match(ask('BC attention share').answer,
+    /Flagged clients in BC .* \(100%, 6 of 6\)/);
+  assert.match(ask('Seattle attention clients').answer,
+    /Flagged clients in Seattle, WA \(1 of 1\): CL-001/);
+  assert.match(ask('BC share of devices').answer,
+    /That is 55\.9% of all devices \(482 of 863 devices/);
+  // Guards: unscoped share, the queue, the sibling verb form and
+  // plain scoped lists keep their existing answers.
+  assert.match(ask('share kitna hai').answer,
+    /Synthetic MSP demo totals:/);
+  assert.match(ask('attention queue').answer, /Needs attention \(10 flagged/);
+  assert.match(ask('which clients share the same manager?').answer,
+    /Clients sharing a manager:/);
+  assert.match(ask('Seattle clients share a manager').answer,
+    /Clients in Seattle, WA \(1\): CL-001/);
+  assert.match(ask('clients in BC').answer, /Clients in BC .* \(6\): CL-005/);
+});

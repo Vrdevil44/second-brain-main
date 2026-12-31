@@ -9444,26 +9444,34 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ...(has("users", "user") ? ["users"] : []),
     ...(has("devices", "device") ? ["devices"] : [])
   ];
-  // Scoped share group-by asks ("BC share by compliance",
-  // "Seattle share by compliance") name no client noun and no
-  // metric; before, the fleet-wide compliance share answered and
-  // the named place was dropped. The share+by+group shape opens
-  // this path; a target/region still has to resolve below, so a
-  // bare "share by compliance" keeps its aggregate answer.
-  const shareGroupAsk = (has("share") || wantsPercentageAsk(tokens))
-    && has("by")
-    && has("city", "cities", "location", "locations", "industry",
-      "industries", "stack", "stacks", "architecture", "compliance",
-      "framework", "frameworks", "standard", "standards");
+  // Scoped share asks ("BC share by compliance", "Seattle share
+  // by compliance", and the bare forms "BC share kitna hai",
+  // "Seattle share", "what percentage in BC", "BC stale share")
+  // name no client noun and no metric; before, the fleet-wide
+  // totals/cards answered and the named place was dropped. The
+  // share/percentage word opens this path; a target/region still
+  // has to resolve below, so a bare "share by compliance" or
+  // "share kitna hai" keeps its aggregate answer, and the
+  // sibling verb form ("clients share a manager") is claimed by
+  // the sibling path before this one runs.
+  const shareAt = tokens.indexOf("share");
+  const bareShareAsk = wantsPercentageAsk(tokens)
+    || (shareAt >= 0
+      && !["a", "an", "the", "same"].includes(tokens[shareAt + 1]));
   if (!has("clients", "client", "records", "record")
-    && !footprintMetrics.length && !shareGroupAsk) return null;
+    && !footprintMetrics.length && !bareShareAsk) return null;
   const sideTokens = hasExclusionIntent(tokens)
     ? exclusionSideTokens(tokens, cleanQ) : [];
   const stateGroup = sideTokens.length ? detectStateGroupFor(sideTokens, cleanQ) : null;
   // Ranking / queue / changelog asks keep their own paths. A
   // verification group on the exclusion side ("except those needing
   // verification") is this path's subtraction, not the queue ask.
-  if (has("questions", "question", "attention",
+  // "attention" is not a blocker here: beside a named target or
+  // region ("Seattle attention clients", "BC attention share")
+  // it is the flagged qualifier this path already filters by;
+  // the bare queue form names no target/region and returns null
+  // below, so the attention queue keeps its own path.
+  if (has("questions", "question",
     "oldest", "newest", "most", "fewest", "least", "biggest", "largest",
     "smallest", "changed", "changelog")) return null;
   // Distribution / distinct-count asks ("distribution of clients
@@ -9606,8 +9614,12 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           && placeIds.has(e?.target)));
         let regionIds = regionNegated
           ? allIds.filter((id) => !inRegion.includes(id)) : inRegion;
+        // Verified/flagged join the region qualifier like the
+        // named-target form ("BC verified clients", "BC flagged
+        // share by compliance"); before, those words were dropped
+        // here and the plain region list answered unfiltered.
         const regionState = qualifierState(
-          qualifierTokensFor(tokens, cleanQ));
+          qualifierTokensFor(tokens, cleanQ), true);
         const regionTotal = regionIds.length;
         // A well-known compliance standard no client is recorded
         // under beside a region ("BC HIPAA clients", "Canada
@@ -9640,15 +9652,15 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           ? `${stateGroupLabel(regionState)} ` : "";
         const countPart = regionUnknownCompliance
           ? `0 of ${regionTotal}`
-          : regionState && (wantsPercentageAsk(tokens) || shareGroupAsk)
+          : regionState && bareShareAsk
           ? `${sharePercent(regionLabels.length, regionTotal)}, ${regionLabels.length} of ${regionTotal}`
           : !regionState && !footprintMetrics.length
-            && (wantsPercentageAsk(tokens) || shareGroupAsk)
+            && bareShareAsk
             ? `${sharePercent(regionLabels.length, allIds.length)}, ${regionLabels.length} of ${allIds.length}`
             : regionState
               ? `${regionLabels.length} of ${regionTotal}`
               : `${regionLabels.length}`;
-        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients ${regionNegated ? "not " : ""}in ${regionName}${placePart ? ` (${placePart})` : ""}${regionUnknownCompliance ? ` subject to ${regionUnknownCompliance}` : ""}`;
+        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) + "clients" : "Clients"} ${regionNegated ? "not " : ""}in ${regionName}${placePart ? ` (${placePart})` : ""}${regionUnknownCompliance ? ` subject to ${regionUnknownCompliance}` : ""}`;
         const listPart = regionLabels.length
           ? `${subject} (${countPart}): ${regionLabels.join("; ")}.`
           : `${subject} (${countPart}): none.`;
@@ -9672,7 +9684,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             const breakdown = regionIds.length
               ? ` (${regionIds.map((id) => `${labelById.get(id) || id} ${footprintOf(id)[metric]}`).join("; ")})`
               : "";
-            if (!regionState && wantsPercentageAsk(tokens)) {
+            if (!regionState && bareShareAsk) {
               const rosterTotal = allIds.reduce(
                 (acc, id) => acc + footprintOf(id)[metric], 0);
               return ` That is ${sharePercent(sum, rosterTotal)} of all ${metric} (${sum} of ${rosterTotal} ${metric} across ${allIds.length} clients)${breakdown}.`;
@@ -10014,10 +10026,10 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // in that state, ahead of the count it came from.
   const countPart = unknownComplianceTerm
     ? `0 of ${targetCount}`
-    : (state || window) && (wantsPercentageAsk(tokens) || shareGroupAsk)
+    : (state || window) && bareShareAsk
     ? `${sharePercent(labels.length, totalForTargets)}, ${labels.length} of ${totalForTargets}`
     : !state && !window && !footprintMetrics.length
-      && (wantsPercentageAsk(tokens) || shareGroupAsk)
+      && bareShareAsk
       && !heldExcluded.length && !exceptPart
       // Plain target share ("what percentage of clients are in
       // Seattle?"): share of the whole roster, stated up front;
