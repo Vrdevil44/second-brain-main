@@ -7801,3 +7801,54 @@ test('101) ask number beside size superlative is client slice', (t) => {
   assert.match(ask('top 3 clients by devices').answer,
     /Top 3 clients by devices: CL-002 · Alder Manufacturing 276/);
 });
+
+test('102) ask number beside size superlative is group slice', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-supergroup-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Group mirror of test 101: "teen sabse bade manager" /
+  // "three biggest managers" / "largest 3 managers" normalize
+  // to biggest+digit+noun with no most token, so the group
+  // slice parser ignored the N and only the Most headline +
+  // full roster answered. QA-derived from graph.json: managers
+  // Kevin 276, Tom 272, Lucia 187, Harpreet 128 of 863;
+  // locations Metro Vancouver 396, Calgary 338, Fraser Valley
+  // 86, Seattle 36, Portland 7; industries Healthcare 334,
+  // Manufacturing 316.
+  for (const q of ['teen sabse bade manager by devices',
+    'three biggest managers by devices',
+    'largest 3 managers by devices',
+    '3 sabse bade manager by devices']) {
+    assert.match(ask(q).answer,
+      /Top 3 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices; Lucia Fernandez 187 devices\./, q);
+    assert.doesNotMatch(ask(q).answer, /Most devices by manager:/, q);
+  }
+  for (const q of ['teen sabse chhote manager by devices',
+    'smallest 3 managers by devices']) {
+    assert.match(ask(q).answer,
+      /Bottom 3 managers by devices: Harpreet Gill 128 devices; Lucia Fernandez 187 devices; Tom Becker 272 devices\./, q);
+  }
+  assert.match(ask('teen sabse bade manager by share of total devices').answer,
+    /Top 3 managers by share of total devices: Kevin Nakamura 276 devices \(32\.0% of all devices\); Tom Becker 272 devices \(31\.5% of all devices\); Lucia Fernandez 187 devices \(21\.7% of all devices\)\./);
+  assert.match(ask('teen sabse bade sheher by devices').answer,
+    /Top 3 locations by total devices: Metro Vancouver, BC 396; Calgary, AB 338; Fraser Valley, BC 86\./);
+  assert.match(ask('teen sabse chhote sheher by devices').answer,
+    /Bottom 3 locations by total devices: Portland, OR 7; Seattle, WA 36; Fraser Valley, BC 86\./);
+  assert.match(ask('do sabse badi industry by devices').answer,
+    /Top 2 industries by total devices: Healthcare and dental 334; Manufacturing and distribution 316\./);
+  assert.match(ask('do sabse bade tech lead by devices').answer,
+    /Top 2 tech leads by devices: Yuki Tanabe 378 devices; Emily Sorensen 361 devices\./);
+  // Guards: bare superlative stays Most/Fewest headline,
+  // ordinal rank path and client slice unchanged.
+  assert.match(ask('sabse bade manager by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)\./);
+  assert.match(ask('sabse chhota manager by devices').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices total across 4 clients\)\./);
+  assert.match(ask('dusra sabse bada sheher by devices').answer,
+    /Second largest location by total devices: Calgary, AB \(338 devices total across 2 clients, rank 2 of 5 locations\)\./);
+  assert.match(ask('teen sabse chhote client by devices').answer,
+    /Smallest 3 clients by devices: CL-008 · Juniper Machining 4; CL-010 · Johansson Property Management 4; CL-003 · Rossi Foundation 7\./);
+});

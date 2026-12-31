@@ -3631,15 +3631,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const topAt = meaningful.indexOf("top");
   // Hinglish mirror of the bottom form below: "sabse zyada
   // devices wale 2 manager" normalizes sabse/zyada to most and
-  // carries the digit directly before the ranked noun.
+  // carries the digit directly before the ranked noun. A size
+  // superlative beside the digit is the same direction:
+  // "teen sabse bade manager" / "three biggest managers" /
+  // "largest 3 managers" normalize to biggest+digit+noun with
+  // no most token (the number-first reorder drops sabse), so
+  // biggest/largest count here too, and the ranked noun may
+  // be any group noun, not only manager/city/client.
+  const SLICE_NOUNS = ["manager", "managers", "city", "cities",
+    "tech", "location", "locations", "client", "clients",
+    "industry", "industries", "stack", "stacks", "standard",
+    "standards", "framework", "frameworks", "compliance",
+    "region", "regions", "province", "provinces"];
   const topN = topAt >= 0 && /^\d+$/.test(meaningful[topAt + 1] || "")
     ? Number(meaningful[topAt + 1])
-    : meaningful.includes("most")
+    : meaningful.some((t) => ["most", "biggest", "largest"].includes(t))
       ? (() => {
           const i = meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
-            ["manager", "managers", "city", "cities", "tech",
-              "location", "locations", "client", "clients"]
-              .includes(meaningful[j + 1]));
+            SLICE_NOUNS.includes(meaningful[j + 1]));
           return i >= 0 ? Number(meaningful[i]) : null;
         })()
       : null;
@@ -3666,12 +3675,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       .includes(meaningful[i + 2])));
   const bottomN = bottomAt >= 0
     ? Number(meaningful[bottomAt + 1])
-    : meaningful.some((t) => ["fewest", "least", "lowest"].includes(t))
+    // "teen sabse chhote manager" / "smallest 3 managers"
+    // normalize to smallest+digit+noun with no fewest token,
+    // mirroring biggest/largest in topN above.
+    : meaningful.some((t) => ["fewest", "least", "lowest", "smallest"].includes(t))
       ? (() => {
           const i = meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
-            ["manager", "managers", "city", "cities", "tech",
-              "location", "locations", "client", "clients"]
-              .includes(meaningful[j + 1]));
+            SLICE_NOUNS.includes(meaningful[j + 1]));
           return i >= 0 ? Number(meaningful[i]) : null;
         })()
       : null;
