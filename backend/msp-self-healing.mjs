@@ -11216,11 +11216,11 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // the superlative was dropped (distribution only for
     // tier, highest-score roster for maturity, fleet totals
     // for status, expiry list for contract status).
-    // Two state qualifiers may stack ("most stale missing
-    // info clients"); before, only one counted, so the
-    // superlative was dropped (distribution only for tier,
-    // manager roster for status).
-    const stateQ = String.raw`(?:(?:stale|fresh|flagged|attention|verified|unverified|incomplete|complete|missing(?:\s+info(?:rmation)?)?)(?:\s+and)?\s+){0,2}`;
+    // Three state qualifiers may stack ("most stale flagged
+    // missing info clients"); before, only two counted, so
+    // the superlative was dropped (distribution only for
+    // tier, manager roster for status).
+    const stateQ = String.raw`(?:(?:stale|fresh|flagged|attention|verified|unverified|incomplete|complete|missing(?:\s+info(?:rmation)?)?)(?:\s+and)?\s+){0,3}`;
     // Hinglish trailing form puts the superlative after the
     // group ("stale clients kis tier mein sabse zyada hain",
     // "clients kis status mein sabse kam hain"); before, it
@@ -11230,14 +11230,24 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const trailing = (word) => new RegExp(
       String.raw`\bclients?\b[^.]*\bsabse\s+${word}\b(?!\s+(?:devices?|users?|sites?|facts?|relations?|questions?)\b)`)
       .test(lower);
+    // English trailing form does the same ("clients in which
+    // tier are the most", "in which status are clients the
+    // fewest"); before, it was dropped (distribution only
+    // for tier, highest-score roster for maturity, fleet
+    // totals for status, expiry list for contract status).
+    const trailingEn = (words) => new RegExp(
+      String.raw`(?:\bclients?\b[^.]*\bare\s+the\s+(?:${words})\b|\bare\s+clients?\s+the\s+(?:${words})\b)(?!\s+(?:devices?|users?|sites?|facts?|relations?|questions?)\b)`)
+      .test(lower);
     if (new RegExp(String.raw`\b(fewest|least|smallest)\s+${stateQ}clients?\b`).test(lower)
       || new RegExp(String.raw`\bsabse\s+kam\s+${stateQ}clients?\b`).test(lower)
-      || trailing("kam")) {
+      || trailing("kam")
+      || trailingEn("fewest|least|smallest")) {
       return "fewest";
     }
     if (new RegExp(String.raw`\b(most|largest|biggest)\s+${stateQ}clients?\b`).test(lower)
       || new RegExp(String.raw`\bsabse\s+(zyada|jyada|adhik)\s+${stateQ}clients?\b`).test(lower)
-      || trailing("(?:zyada|jyada|adhik)")) {
+      || trailing("(?:zyada|jyada|adhik)")
+      || trailingEn("most|largest|biggest")) {
       return "most";
     }
     return null;

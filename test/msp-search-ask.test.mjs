@@ -10405,3 +10405,43 @@ test('162) ask profile-group superlative trailing Hinglish and two states', (t) 
   assert.match(ask('highest maturity').answer,
     /^Highest maturity: 4\/5 \(4 of 10\):/);
 });
+
+test('163) ask profile-group superlative trailing English and three states', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-163-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: tier Tier 2 6 / Tier 3 2 /
+  // Tier 1+4 1, maturity 4/5 4, status Active and steady 8,
+  // BC tier Tier 2 4; stale+flagged+missing pool Tier 2 4.
+  // Before, the English trailing superlative ("clients in
+  // which tier are the most") and three stacked states
+  // ("most stale flagged missing info clients") dropped the
+  // superlative: distribution only for tier, highest-score
+  // roster for maturity, fleet totals for status, expiry
+  // list for contract status.
+  assert.match(ask('clients in which tier are the most').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\. Clients by tier:/);
+  assert.match(ask('in which tier are clients the most').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\./);
+  assert.match(ask('clients in which tier are the fewest').answer,
+    /^Fewest clients per tier: Tier 1 \(Foundation Care\) and Tier 4 \(Regulated Assurance\) \(1 client each\)\./);
+  assert.match(ask('clients in which maturity are the most').answer,
+    /^Most clients per maturity score: maturity 4\/5 \(4 clients\)\. Clients by maturity:/);
+  assert.match(ask('clients in which status are the most').answer,
+    /^Most clients per status: Active and steady \(8 clients\)\. Clients by status:/);
+  assert.match(ask('clients in which contract status are the most').answer,
+    /^Most clients per contract status: Active and steady \(8 clients\)\. Clients by contract status:/);
+  assert.match(ask('BC clients in which tier are the most').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(4 clients\)\. Clients by tier \(in BC\):/);
+  assert.match(ask('which tier has most stale flagged missing info clients').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(4 clients\)\. Stale and flagged and missing info Clients by tier:/);
+  assert.match(ask('which tier has most stale and flagged and missing info clients').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(4 clients\)\./);
+  // Guards: metric and value superlatives keep their readings.
+  assert.match(ask('clients in which tier have the most devices').answer,
+    /^Most devices by tier:/);
+  assert.match(ask('highest maturity').answer,
+    /^Highest maturity: 4\/5 \(4 of 10\):/);
+});
