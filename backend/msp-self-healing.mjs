@@ -1488,7 +1488,20 @@ const DEVANAGARI_WORDS = new Map([
   ["यूकी", "yuki"], ["एमिली", "emily"],
   ["मार्कस", "marcus"], ["आयशा", "aisha"],
   ["क्रिस", "chris"], ["डोमेन", "domains"],
-  ["सूची", "list"], ["सिंक", "sync"], ["डंप", "dump"]
+  ["सूची", "list"], ["सिंक", "sync"], ["डंप", "dump"],
+  // Client/company names + search/settings/changed words in
+  // script ("रोसी के डिवाइस", "खोज कैसे करूँ", "सेटिंग कहाँ है",
+  // "क्या बदला है"): names fell out so the totals/per-client
+  // list answered, खोज/सेटिंग/बदला matched nothing.
+  ["रोसी", "rossi"], ["फैब्रिकेशन", "fabrication"],
+  ["फाउंडेशन", "foundation"], ["एल्डर", "alder"],
+  ["मैकलियोड", "macleod"], ["लिंडग्रेन", "lindgren"],
+  ["अहमद", "ahmed"], ["जुनिपर", "juniper"],
+  ["जोहानसन", "johansson"], ["वेस्टब्रुक", "westbrook"],
+  ["बर्चफील्डलाइन", "birchfieldline"],
+  ["क्लियरवाटरलाइन", "clearwaterline"],
+  ["खोज", "search"], ["सेटिंग", "settings"],
+  ["बदला", "badla"], ["बदले", "badle"]
 ]);
 // Punjabi in Gurmukhi script gets the same treatment onto
 // Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
@@ -1543,7 +1556,18 @@ const GURMUKHI_WORDS = new Map([
   ["ਮਾਰਕਸ", "marcus"], ["ਆਇਸ਼ਾ", "aisha"],
   ["ਕ੍ਰਿਸ", "chris"], ["ਡੋਮੇਨ", "domains"],
   ["ਸੂਚੀ", "list"], ["ਸਿੰਕ", "sync"],
-  ["ਡੰਪ", "dump"], ["ਕਿਵੇਂ", "kaise"]
+  ["ਡੰਪ", "dump"], ["ਕਿਵੇਂ", "kaise"],
+  // Client/company names + search/settings/changed words in
+  // script, same fall-out as Devanagari above ("ਰੋਸੀ ਦੇ
+  // ਡਿਵਾਈਸ", "ਖੋਜ ਕਿਵੇਂ ਕਰਾਂ", "ਸੈਟਿੰਗ ਕਿੱਥੇ ਹੈ", "ਕੀ ਬਦਲਿਆ
+  // ਹੈ" stray people cards / no-match).
+  ["ਰੋਸੀ", "rossi"], ["ਫੈਬਰੀਕੇਸ਼ਨ", "fabrication"],
+  ["ਫਾਊਂਡੇਸ਼ਨ", "foundation"], ["ਐਲਡਰ", "alder"],
+  ["ਮੈਕਲਿਓਡ", "macleod"], ["ਲਿੰਡਗ੍ਰੇਨ", "lindgren"],
+  ["ਅਹਿਮਦ", "ahmed"], ["ਜੂਨੀਪਰ", "juniper"],
+  ["ਜੋਹਾਨਸਨ", "johansson"], ["ਵੈਸਟਬਰੁੱਕ", "westbrook"],
+  ["ਖੋਜ", "search"], ["ਸੈਟਿੰਗ", "settings"],
+  ["ਬਦਲਿਆ", "badla"], ["ਹਾਲ", "haal"]
 ]);
 function transliterateDevanagari(text) {
   let out = text;
@@ -1937,6 +1961,7 @@ const HINGLISH_TOKENS = new Map([
   ["dikhao", "list"], ["dikha", "list"], ["batao", "give"], ["bata", "give"],
   ["kaun", "which"], ["kis", "which"], ["kiske", "which"], ["kin", "which"],
   ["kya", "what"], ["kab", "when"], ["kahan", "where"],
+  ["kitthe", "where"], ["kithe", "where"],
   ["kyun", "why"], ["kaise", "how"],
   ["sabse", "most"], ["zyada", "most"], ["jyada", "most"], ["kam", "fewest"],
   // Ahead/behind superlatives ("stale share mein sabse aage
@@ -2711,17 +2736,59 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         return queuePartialTokens.every((t) => nameTokens.includes(t));
       })
     : [];
+  // Named-client metric ask ("Rossi ke devices kitne hain",
+  // "रोसी फैब्रिकेशन के यूज़र", "Alder devices"): the name tokens
+  // fell out of the vocabulary, so Roman answered a people-card
+  // matched list and script answered totals + per-client list.
+  // Pure shape only: a users/devices metric, name words that
+  // are part of a client name, and nothing but count filler;
+  // ranking/group/state words keep their own paths. A partial
+  // name matching several clients ("Rossi") lists each one,
+  // never picks silently, same rule as the queue partial.
+  const clientNameTokensOf = (r) => String(r.label || "")
+    .split("·").pop().toLowerCase()
+    .split(/[^a-z0-9-]+/).filter(Boolean);
+  const CLIENT_METRIC_ALLOWED = ["users", "user", "devices",
+    "device", "many", "total", "count", "give", "has", "have",
+    "client", "clients", "which", "number", "footprint",
+    "both", "and", "plus", "combined"];
+  const clientMetricNameTokens = meaningful.filter((t) =>
+    !AGGREGATE_VOCAB.has(t) &&
+    evaluatedRecords.some((r) => clientNameTokensOf(r).includes(t)));
+  const clientMetricMatches = clientMetricNameTokens.length &&
+      meaningful.some((t) => ["users", "user", "devices",
+        "device", "footprint"].includes(t)) &&
+      meaningful.every((t) => CLIENT_METRIC_ALLOWED.includes(t) ||
+        clientMetricNameTokens.includes(t))
+    ? evaluatedRecords.filter((r) => clientMetricNameTokens
+        .every((t) => clientNameTokensOf(r).includes(t)))
+    : [];
+  const clientMetricAsk = clientMetricMatches.length
+    ? { matches: clientMetricMatches,
+        nameTokens: clientMetricNameTokens }
+    : null;
+  // Control how-to ("search kaise karu", "settings kahan hain",
+  // "खोज कैसे करूँ", "ਸੈਟਿੰਗ ਕਿੱਥੇ ਹੈ") joins sync/dump: pure
+  // shape only, so "search clients" stays a token search.
+  const helpControlAsk = meaningful.some((t) =>
+      ["sync", "dump", "search", "settings", "setting"].includes(t)) &&
+    meaningful.every((t) => ["sync", "dump", "search", "settings",
+      "setting", "call", "how", "karu", "karna", "use",
+      "where"].includes(t));
   if (!meaningful.length
     || !meaningful.every((t) => AGGREGATE_VOCAB.has(t)
       || /^\d+(st|nd|rd|th)?$/.test(t)
       || (t === queueClientToken && meaningful.includes("queue"))
       || queueNameTokens.has(t)
       || queuePartialTokens.includes(t)
-      // Sync/Dump how-to ("sync kaise karu"): admit its words
-      // only beside sync/dump so wantsHelp can answer, without
-      // widening the vocabulary for every how/karu ask.
-      || (meaningful.some((x) => ["sync", "dump"].includes(x)) &&
-        ["sync", "dump", "how", "karu", "karna", "use"].includes(t)))) return null;
+      || (clientMetricAsk && clientMetricNameTokens.includes(t))
+      // Sync/Dump/Search/Settings how-to: admit its words only
+      // in the pure helpControlAsk shape so wantsHelp can
+      // answer, without widening the vocabulary for every
+      // how/karu ask.
+      || (helpControlAsk && ["sync", "dump", "search", "settings",
+        "setting", "how", "karu", "karna", "use",
+        "where"].includes(t)))) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const factCount = nodes.reduce((sum, n) => sum + (Array.isArray(n?.facts) ? n.facts.length : 0), 0);
@@ -2963,15 +3030,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     "great", "nice", "cool", "please", "kindly", "could", "would", "once"];
   const wantsHelp = !wantsQueueList && (
     meaningful.some((t) => ["hello", "hi", "hey", "help", "capabilities"].includes(t)) ||
-    // Sync/Dump how-to ("sync kaise karu", "सिंक कैसे करूँ",
-    // "ਡੰਪ ਕਿਵੇਂ ਕਰਾਂ") wants the capability line that explains
-    // both controls, not a no-match / totals-only answer.
-    // karu normalizes to call and how is a stopword, so the
-    // pure how-to shape is sync/dump plus only call/how/karna/
-    // use tokens; any other token keeps it off this path.
-    (meaningful.some((t) => ["sync", "dump"].includes(t)) &&
-      meaningful.every((t) => ["sync", "dump", "call", "how",
-        "karu", "karna", "use"].includes(t))) ||
+    // Sync/Dump/Search/Settings how-to ("sync kaise karu",
+    // "सिंक कैसे करूँ", "search kaise karu", "ਸੈਟਿੰਗ ਕਿੱਥੇ ਹੈ")
+    // wants the capability line that explains the controls,
+    // not a no-match / totals-only answer. Pure shape only
+    // (helpControlAsk above); any other token keeps it off
+    // this path.
+    helpControlAsk ||
     (meaningful.includes("can") && meaningful.includes("you")) ||
     // Pure smalltalk ("thank you", "ok", "bye") gets the capability list,
     // not a stray node/record whose text contains the word. The all-tokens
@@ -5173,7 +5238,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       : meaningful.some((t) => ["ratio", "ratios"].includes(t)) ||
           wantsBareShareRanking ? "devices" : null;
   const wantsFootprintRanking = footprintMetric !== null &&
-    !wantsRegionCompare &&
+    !clientMetricAsk && !wantsRegionCompare &&
     !wantsGroupFootprint && !wantsStateFootprintTotal &&
     !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
       "question", "attention", "flagged", "verified", "unverified",
@@ -6069,14 +6134,40 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsVerifiedList || wantsBareCount || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || Boolean(queueSlice) || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsVerifiedList || wantsBareCount || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || Boolean(queueSlice) || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk || Boolean(clientMetricAsk);
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
       (ageOf(b) - ageOf(a)) || String(a.clientId).localeCompare(String(b.clientId)));
     const describe = (r) => `${r.label} (${r.ageDays === null ? "unverified" : `${r.ageDays}d since ${r.lastVerified}`}${r.reasons?.length ? `, ${r.reasons.join(", ")}` : ""})`;
     if (wantsHelp) {
-      parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Dump saves a note locally; Sync re-reads the graph and freshness summary.");
+      parts.push("Ask me about the synthetic MSP graph: a client by name or ID (Rossi, CL-001), a person or place (who is Lucia Fernandez?), totals (how many clients?), the flagged queue (what needs attention?), open questions, missing information, who manages the most clients, what changed recently, or what to do next. Search finds a client, person or place by name; Dump saves a note locally; Sync re-reads the graph and freshness summary.");
+    }
+    if (clientMetricAsk) {
+      const footprintOfClient = (clientId) => {
+        const node = nodes.find((n) => n?.id === clientId);
+        for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+          const m = String(f?.text || "").match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+          if (m) return { users: Number(m[1].replace(/,/g, "")),
+            devices: Number(m[2].replace(/,/g, "")) };
+        }
+        return { users: 0, devices: 0 };
+      };
+      const askedDevices = meaningful.some((t) =>
+        ["devices", "device"].includes(t));
+      const askedUsers = meaningful.some((t) =>
+        ["users", "user"].includes(t));
+      const rows = clientMetricAsk.matches.map((r) => {
+        const fp = footprintOfClient(r.clientId);
+        return askedDevices && !askedUsers
+          ? `${r.label}: ${fp.devices} devices (${fp.users} users)`
+          : askedUsers && !askedDevices
+            ? `${r.label}: ${fp.users} users (${fp.devices} devices)`
+            : `${r.label}: ${fp.users} users, ${fp.devices} devices`;
+      });
+      parts.push(clientMetricAsk.matches.length > 1
+        ? `"${clientMetricAsk.nameTokens.join(" ")}" matches ${clientMetricAsk.matches.length} clients: ${rows.join("; ")}.`
+        : `${rows[0]}.`);
     }
     if (wantsPercentage && !stateGroupAsk && !stateGroupFootprintAsk && !verifiedCompletenessAsk) {
       const total = summary.totalRecords || evaluatedRecords.length;

@@ -8375,3 +8375,50 @@ test('114) ask script names, domain words and sync/dump how-to answer', (t) => {
     /Yuki Tanabe is tech lead for 4 clients/);
   assert.equal(ask('ਨਮਸਕਾਰ').ok, false);
 });
+
+test('115) ask client-name metric, search/settings how-to and script changed answer', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-client-metric-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Named-client metric asks fell out of the aggregate vocabulary:
+  // Roman answered a people-card matched list, script client names
+  // answered totals + per-client list; search/settings how-to was
+  // no-match; script "what changed" matched nothing / stray cards.
+  // QA-derived from graph.json: CL-001 Rossi Fabrication 21 users /
+  // 36 devices, CL-003 Rossi Foundation 5/7 (bare Rossi is two
+  // clients, never pick one), CL-002 Alder 164/276, CL-005
+  // MacLeod 62/82; no change history in graph.json.
+  assert.match(ask('Rossi ke devices kitne hain').answer,
+    /"rossi" matches 2 clients: CL-001 · Rossi Fabrication: 36 devices \(21 users\); CL-003 · Rossi Foundation: 7 devices \(5 users\)/);
+  assert.match(ask('Rossi Fabrication ke users kitne hain').answer,
+    /CL-001 · Rossi Fabrication: 21 users \(36 devices\)/);
+  assert.match(ask('रोसी के डिवाइस कितने हैं').answer,
+    /"rossi" matches 2 clients: CL-001/);
+  assert.match(ask('ਰੋਸੀ ਫੈਬਰੀਕੇਸ਼ਨ ਦੇ ਯੂਜ਼ਰ ਕਿੰਨੇ ਹਨ').answer,
+    /CL-001 · Rossi Fabrication: 21 users/);
+  assert.match(ask('एल्डर के डिवाइस कितने हैं').answer,
+    /CL-002 · Alder Manufacturing: 276 devices \(164 users\)/);
+  assert.match(ask('मैकलियोड के डिवाइस कितने हैं').answer,
+    /CL-005 · MacLeod & Lindgren Engineering: 82 devices \(62 users\)/);
+  assert.match(ask('search kaise karu').answer,
+    /Search finds a client, person or place by name/);
+  assert.match(ask('settings kahan hain').answer,
+    /Search finds a client, person or place by name/);
+  assert.match(ask('खोज कैसे करूँ').answer,
+    /Search finds a client, person or place by name/);
+  assert.match(ask('ਸੈਟਿੰਗ ਕਿੱਥੇ ਹੈ').answer,
+    /Search finds a client, person or place by name/);
+  assert.match(ask('क्या बदला है').answer,
+    /No changes recorded yet/);
+  assert.match(ask('ਕੀ ਬਦਲਿਆ ਹੈ').answer,
+    /No changes recorded yet/);
+  assert.match(ask('हाल में क्या बदला').answer,
+    /No changes recorded yet/);
+  // Guards: ranking form and unknown script unchanged.
+  assert.match(ask('sabse zyada devices kis client ke hain').answer,
+    /Most devices: CL-002/);
+  assert.equal(ask('ਨਮਸਕਾਰ').ok, false);
+});
