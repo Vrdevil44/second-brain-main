@@ -7920,8 +7920,15 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // clients against the whole question pool; before, only her
   // node card and a matched-record list answered.
   const wantsPersonOpenQuestions = has("questions", "question");
+  // Bare person share ("Lucia share kitna", "Lu share kitna",
+  // "what share does Lucia hold") names no client/metric noun,
+  // so the gate below dropped it to her node card + matched
+  // list with no percentage at all.
+  const wantsPersonShare = has("share", "percentage", "percent",
+    "proportion", "ratio");
   if (!has("clients", "client") && !wantsManaged && !wantsTechLead
-    && !wantsPersonFootprint && !wantsPersonOpenQuestions) return null;
+    && !wantsPersonFootprint && !wantsPersonOpenQuestions
+    && !wantsPersonShare) return null;
   // Person negation and the Hinglish remaining form ("Lucia ke alawa
   // baaki clients dikhao" = show the remaining clients besides
   // Lucia) want the roster complement, not this person's list.
@@ -7964,8 +7971,9 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const parts = String(p.label || "").toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
     return parts.length > 0 && parts.some((part) => tokens.includes(part) && namePartCount.get(part) === 1);
   });
-  // Person-name fragment beside a metric/client ask ("Lu
-  // devices kitne", "Lu ke clients", "लू डिवाइस"): a 2+ letter
+  // Person-name fragment beside a metric/client/state ask
+  // ("Lu devices kitne", "Lu ke clients", "Lu ke stale
+  // clients", "लू डिवाइस"): a 2+ letter
   // fragment that starts exactly one person's name part names
   // that person, same rule as partial-name search; before it
   // fell into the generic matched list. Pure shape only:
@@ -7978,7 +7986,9 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     "number", "both", "and", "plus", "combined", "average",
     "mean", "median", "share", "percentage", "percent",
     "proportion", "ratio", "per", "questions", "question",
-    "open"];
+    "open", "stale", "fresh", "flagged", "missing", "info",
+    "incomplete", "complete", "verified", "unverified",
+    "attention", "needs", "outdated"];
   const fragmentPerson = exactPerson ? null : (() => {
     const fragments = tokens.filter((t) => t.length >= 2
       && !PERSON_FRAGMENT_ALLOWED.includes(t)
@@ -8795,7 +8805,27 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const describe = (clients, verb, before) => {
     const besidesPart = besidesFor(before);
     const total = `${clients.length} ${besidesPart ? "other " : ""}client${clients.length === 1 ? "" : "s"}${targetPhrase ? ` ${targetPhrase}` : ""}${besidesPart}`;
-    if (!state) return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}${openQuestionsSuffix(clients)}`;
+    if (!state) {
+      // Bare share with no metric/state ("Lucia share kitna",
+      // "Lucia clients share kitna") wants her slice of the
+      // roster: clients, devices and users, same three numbers
+      // the named-client share form reports. With a metric the
+      // footprint share above already answers, never twice.
+      const bareShareSuffix = wantsPersonShare && !footprintMetrics.length
+        && !wantsPersonOpenQuestions
+        ? (() => {
+            const allIds = nodes
+              .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+              .map((n) => n.id);
+            const mine = (metric) => clients
+              .reduce((acc, c) => acc + footprintOf(c.id)[metric], 0);
+            const roster = (metric) => allIds
+              .reduce((acc, id) => acc + footprintOf(id)[metric], 0);
+            return ` That is ${sharePercent(clients.length, allIds.length)} of all clients (${clients.length} of ${allIds.length}), ${sharePercent(mine("devices"), roster("devices"))} of all devices (${mine("devices")} of ${roster("devices")}), ${sharePercent(mine("users"), roster("users"))} of all users (${mine("users")} of ${roster("users")}).`;
+          })()
+        : "";
+      return `${label} ${verb} ${total}: ${clients.map((c) => c.label).join("; ")}.${footprintSuffix(clients)}${openQuestionsSuffix(clients)}${bareShareSuffix}`;
+    }
     const filtered = inState(clients);
     // Percentage ask scoped to this person: report the share of
     // their list in that state, not just the filtered list.

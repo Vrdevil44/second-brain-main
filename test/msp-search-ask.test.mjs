@@ -8722,3 +8722,43 @@ test('124) ask person metric totals + person-name fragment', (t) => {
   assert.match(ask('Rossi ke devices kitne hain').answer,
     /"rossi" matches 2 clients/);
 });
+
+test('125) ask person fragment beside state + bare person share', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-person-share-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Fragment beside a state word ("Lu ke stale clients") fell
+  // into the generic matched list: the pure-shape fragment
+  // guard allowed metric/client words but no state words,
+  // while the full name answered direct. Bare person share
+  // ("Lucia share kitna", "Lu share kitna") named no
+  // client/metric noun, so only her node card + matched list
+  // answered, no percentage. QA-derived from graph.json:
+  // Lucia 4 of 10 clients, 187 of 863 devices, 128 of 565
+  // users, all 4 stale, none fresh; Kevin 1 client, 276
+  // devices.
+  assert.match(ask('Lu ke stale clients').answer,
+    /Lucia Fernandez manages 4 clients, 4 stale:/);
+  assert.match(ask('Lu ke fresh clients').answer,
+    /Lucia Fernandez manages 4 clients, none fresh\./);
+  assert.match(ask('Lucia share kitna').answer,
+    /40% of all clients \(4 of 10\), 21\.7% of all devices \(187 of 863\), 22\.7% of all users \(128 of 565\)/);
+  assert.match(ask('Lu share kitna').answer,
+    /Lucia Fernandez manages 4 clients:.*40% of all clients/);
+  assert.match(ask('Lucia ka hissa kitna hai').answer,
+    /21\.7% of all devices \(187 of 863\)/);
+  assert.match(ask('Kevin share kitna hai').answer,
+    /10% of all clients \(1 of 10\), 32% of all devices \(276 of 863\)/);
+  // Guards: metric share keeps its single-metric form (no bare
+  // three-number suffix), client-name share and state-pool
+  // share keep their paths.
+  assert.doesNotMatch(ask('Lucia devices share kitna').answer,
+    /40% of all clients/);
+  assert.match(ask('Rossi ka share kitna hai').answer,
+    /"rossi" matches 2 clients/);
+  assert.match(ask('stale clients mein Harpreet Gill ka share kitna hai').answer,
+    /of all stale clients/);
+});
