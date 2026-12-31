@@ -9463,3 +9463,56 @@ test('141) ask status share, person region roster scope', (t) => {
   assert.match(ask('BC contract status share').answer,
     /^Clients by contract status \(in BC\): Active and steady 5, 83\.3%/);
 });
+
+test('142) ask sites share in every scope, named sites share', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-142-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: fleet 17 sites across 10
+  // clients; BC 13 (76.5%), Canada 15 (88.2%), Seattle 1
+  // (5.9%), healthcare 6 (35.3%); Lucia 5 (29.4%), Lucia BC 3
+  // (17.6%); CL-007 5 sites (29.4%), CL-001 1 (5.9%);
+  // multi-site 3 of 10 fleet, 3 of 6 in BC. Before, the share
+  // word was dropped in every sites scope (plain list only),
+  // unlike devices/users share which states the slice.
+  assert.match(ask('BC sites share').answer,
+    /^Sites per client \(in BC\): 13 sites across 6 clients: .*\. That is 76\.5% of all sites \(13 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('BC sites percentage').answer,
+    /That is 76\.5% of all sites \(13 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('Canada sites share').answer,
+    /That is 88\.2% of all sites \(15 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('Seattle sites share').answer,
+    /That is 5\.9% of all sites \(1 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('healthcare sites share').answer,
+    /That is 35\.3% of all sites \(6 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('Lucia sites share').answer,
+    /^Sites per client \(Lucia Fernandez manages\): 5 sites across 4 clients: .*\. That is 29\.4% of all sites \(5 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('Lucia BC sites share').answer,
+    /That is 17\.6% of all sites \(3 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('sites share kitna hai').answer,
+    /That is 100% of all sites \(17 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('Rossi Fabrication sites share').answer,
+    /^CL-001 · Rossi Fabrication: .*\. Its 1 site is 5\.9% of all sites \(1 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('CL-007 sites share').answer,
+    /^CL-007 · Ahmed Medical Clinic: .*\. Its 5 sites are 29\.4% of all sites \(5 of 17 sites across 10 clients\)\.$/);
+  assert.match(ask('multi-site clients share').answer,
+    /^Multi-site clients \(30%, 3 of 10\): CL-007 .* 5 sites; CL-008 .* 3 sites; CL-005 .* 2 sites\.$/);
+  assert.match(ask('BC multi-site clients share').answer,
+    /^Multi-site clients \(in BC\) \(50%, 3 of 6\):/);
+  assert.match(ask('most sites share').answer,
+    /^Most sites: CL-007 .* \(5 sites, 17 sites across 10 clients\)\. That is 29\.4% of all sites \(5 of 17 sites across 10 clients\)\.$/);
+  // Guards: plain sites forms keep the counts-only reading,
+  // and the already-correct person+region state/superlative
+  // forms from the 03:14 gaps stay scoped.
+  assert.match(ask('BC sites kitne hai').answer,
+    /^Sites per client \(in BC\): 13 sites across 6 clients: .*CL-010 .* 1\.$/);
+  assert.match(ask('multi-site clients').answer,
+    /^Multi-site clients \(3 of 10\):/);
+  assert.match(ask('Lucia BC stale share').answer,
+    /^Lucia Fernandez manages 2 clients in BC, 2 stale: CL-005 .*; CL-006 .*\. That is 20% of all stale clients \(2 of 10\)\.$/);
+  assert.match(ask('Lucia BC sabse bada client').answer,
+    /Largest client by devices among those 2 clients: CL-005 .* \(82 devices, 62 users\)\.$/);
+});

@@ -11081,6 +11081,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const statusShareClause = wantsShare && statusIntent && !contractIntent
       ? ` Status "${row.status}" holds ${rows.filter((r) => r.status === row.status).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.status === row.status).length, rows.length)}).`
       : "";
+    // Same for sites ("Rossi Fabrication sites share", "CL-007
+    // sites share"): this client's sites as a slice of all
+    // sites, mirroring the devices/users share form; before,
+    // the share word was dropped and only the profile line
+    // answered.
+    const fleetSites = rows.reduce((sum, r) => sum + (r.sites || 0), 0);
+    const sitesShareClause = wantsShare && sitesIntent
+      ? ` Its ${row.sites} site${row.sites === 1 ? "" : "s"} ${row.sites === 1 ? "is" : "are"} ${sharePercent(row.sites, fleetSites)} of all sites (${row.sites} of ${fleetSites} sites across ${rows.length} clients).`
+      : "";
     // Window beside the name ("Rossi Fabrication verified
     // last 30 days tier") states inside/outside that window
     // for this client; a bare recent/recently uses the
@@ -11101,7 +11110,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
       + `maturity ${row.maturity}/5, ${row.sites} site${row.sites === 1 ? "" : "s"}, `
       + `${row.users} users, ${row.devices} devices, `
-      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}${maturityShareClause}${contractShareClause}${statusShareClause}`,
+      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}${maturityShareClause}${contractShareClause}${statusShareClause}${sitesShareClause}`,
       [row]);
   }
 
@@ -11278,26 +11287,41 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (sitesIntent) {
     const pool = applyState(scoped);
     const totalSites = pool.reduce((sum, r) => sum + r.sites, 0);
+    // Share beside sites ("BC sites share", "Lucia sites
+    // share") states the scoped sites as a slice of all
+    // sites, mirroring devices/users share; before, the
+    // share word was dropped in every scope and only the
+    // per-client list answered.
+    const fleetSites = rows.reduce((sum, r) => sum + (r.sites || 0), 0);
+    const sitesSharePart = wantsShare
+      ? ` That is ${sharePercent(totalSites, fleetSites)} of all sites (${totalSites} of ${fleetSites} sites across ${rows.length} clients).`
+      : "";
     if (has("multi-site", "multisite") || (has("multiple") && has("sites", "site"))) {
       const shown = pool.filter((r) => r.sites > 1)
         .sort((a, b) => b.sites - a.sites || a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+        : `${shown.length} of ${pool.length}`;
       return finish(
-        `Multi-site clients${scopeSuffix} (${shown.length} of ${pool.length}): `
+        `Multi-site clients${scopeSuffix} (${count}): `
         + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`,
         shown);
     }
     if (has("most", "sabse", "highest", "largest", "biggest") && pool.length) {
       const max = Math.max(...pool.map((r) => r.sites));
       const shown = pool.filter((r) => r.sites === max);
+      const mostSharePart = wantsShare
+        ? ` That is ${sharePercent(max * shown.length, fleetSites)} of all sites (${max * shown.length} of ${fleetSites} sites across ${rows.length} clients).`
+        : "";
       return finish(
-        `Most sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${max} sites, ${totalSites} sites across ${pool.length} clients).`,
+        `Most sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${max} sites, ${totalSites} sites across ${pool.length} clients).${mostSharePart}`,
         shown);
     }
     const ordered = [...pool].sort((a, b) =>
       b.sites - a.sites || a.shortId.localeCompare(b.shortId));
     return finish(
       `Sites per client${scopeSuffix}: ${totalSites} sites across ${pool.length} clients: `
-      + `${ordered.map((r) => `${r.label} ${r.sites}`).join("; ")}.`,
+      + `${ordered.map((r) => `${r.label} ${r.sites}`).join("; ")}.${sitesSharePart}`,
       ordered);
   }
 
