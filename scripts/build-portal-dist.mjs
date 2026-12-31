@@ -6,6 +6,7 @@
 // Copies portal/ -> dist-portal/, excluding anything that must never be
 // served publicly:
 //   - knowledge-base.json  (hard privacy guard, same as serve-portal.mjs)
+//   - knowledge-base/      (internal setup docs, not a public web asset)
 //   - build-kb.mjs         (build tooling, not a web asset)
 //   - LIVE.md              (internal doc)
 // Fails loudly if the excluded file sneaks back in or the entry page /
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'portal');
 const OUT = path.join(ROOT, 'dist-portal');
-const EXCLUDED = new Set(['knowledge-base.json', 'build-kb.mjs', 'LIVE.md']);
+const EXCLUDED = new Set(['knowledge-base.json', 'knowledge-base', 'build-kb.mjs', 'LIVE.md']);
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });

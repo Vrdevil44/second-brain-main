@@ -1,0 +1,39 @@
+name: Deploy public demo to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build synthetic public demo bundle
+        run: node scripts/build-portal-dist.mjs
+      - name: Verify no private knowledge base in bundle
+        run: |
+          test ! -e dist-portal/knowledge-base.json
+          test ! -e dist-portal/knowledge-base
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-portal
+      - id: deployment
+        uses: actions/deploy-pages@v4
