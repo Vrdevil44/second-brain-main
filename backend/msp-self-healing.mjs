@@ -5339,8 +5339,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // normalizing to most/fewest) answered with no filter
       // stated. Hinglish forms parse on the raw question like
       // the client threshold patterns.
+      // Ordinal/reverse beside a threshold ("second city with
+      // more than 250 users", "dusra sheher 250 se zyada
+      // users") ranks within the passing groups only; before,
+      // the gate below dropped the threshold entirely and the
+      // unfiltered second place answered (Calgary 207 named
+      // for a >250 ask only Metro Vancouver passes).
       const groupThresholdRaw = !wantsGroupAverage && !wantsGroupMedian
-        && !groupOrdinal && !groupReverse
         ? cleanQ.toLowerCase() : "";
       const groupThresholdEn = groupThresholdRaw.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
@@ -5359,14 +5364,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             : { phrase: groupThresholdHi[1] === "kam se kam" ? "at least" : "at most",
                 value: groupThresholdHi[2], metricWord: groupThresholdHi[3] })
           : null;
-      if (groupThreshold && groupThreshold.metricWord.startsWith(metric.slice(0, -1))) {
-        const phrase = groupThreshold.phrase;
-        const n = Number(groupThreshold.value.replace(/,/g, ""));
-        const passes = (v) => phrase === "exactly" ? v === n
-          : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
-          : phrase === "at least" ? v >= n
-          : phrase === "at most" ? v <= n : v < n;
-        const shown = rankedSums.filter((r) => passes(r.sum));
+      const groupFilter = groupThreshold
+        && groupThreshold.metricWord.startsWith(metric.slice(0, -1))
+        ? (() => {
+            const phrase = groupThreshold.phrase;
+            const n = Number(groupThreshold.value.replace(/,/g, ""));
+            const passes = (v) => phrase === "exactly" ? v === n
+              : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
+              : phrase === "at least" ? v >= n
+              : phrase === "at most" ? v <= n : v < n;
+            return { phrase, n, passes,
+              pool: rankedSums.filter((r) => passes(r.sum)) };
+          })()
+        : null;
+      const groupThrNote = groupFilter
+        ? ` with ${groupFilter.phrase} ${groupFilter.n} ${metric}` : "";
+      if (groupFilter && !groupOrdinal && !groupReverse) {
+        const { phrase, n } = groupFilter;
+        const shown = groupFilter.pool;
         headline = `${group.label} with ${phrase} ${n} ${metric} (${shown.length} of ${sums.length}): ${shown.length ? shown.map((r) => `${r.name} ${r.sum}`).join("; ") : "none"}. `;
       } else if (bottomN && bottomN >= 1 && !groupReverse) {
         const ascending = [...rankedSums].reverse();
@@ -5384,22 +5399,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           headline = `Bottom ${bottomN} ${group.label.toLowerCase()} by ${wantsGroupAverage ? `average ${metric} per client` : `total ${metric}`}${tieNote}: ${shown.map((r) => `${r.name} ${groupValue(r)}`).join("; ")}. `;
         }
       } else if (groupReverse) {
-        const levels = [...new Set(rankedSums.map(groupValue))]
+        const reversePool = groupFilter ? groupFilter.pool : rankedSums;
+        const levels = [...new Set(reversePool.map(groupValue))]
           .sort((a, b) => a - b);
         const label = reverseOrdinalLabel(groupReverse);
         if (groupReverse <= levels.length) {
           const level = levels[groupReverse - 1];
-          const picks = rankedSums.filter((r) => groupValue(r) === level);
-          const bottomNames = rankedSums.filter((r) =>
+          const picks = reversePool.filter((r) => groupValue(r) === level);
+          const bottomNames = reversePool.filter((r) =>
             groupValue(r) === levels[0]).map((r) => r.name);
           headline = wantsGroupAverage
             ? `${label} ${group.noun} by average ${metric} per client: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} average per client${picks.length > 1 ? " each" : `, ${picks[0].sum} total across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"}`}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `
             : `${label} ${group.noun} by total ${metric}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total${picks.length > 1 ? " each" : ` across ${picks[0].rows.length} client${picks[0].rows.length === 1 ? "" : "s"}`}${wantsGroupShare ? `, ${groupSharePct(level)}${picks.length > 1 ? " each" : ""}` : ""}; bottom level ${levels[0]} held by ${bottomNames.join(" and ")}). `;
         } else {
-          headline = `${label} ${group.noun} by ${wantsGroupAverage ? "average " : "total "}${metric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+          headline = `${label} ${group.noun}${groupThrNote} by ${wantsGroupAverage ? "average " : "total "}${metric}: none, there ${levels.length === 1 ? "is only 1 distinct level" : `are only ${levels.length} distinct levels`} (${levels.join(", ")})${groupFilter ? ` among ${group.label.toLowerCase()}${groupThrNote}` : ""}. `;
         }
       } else if (groupOrdinal) {
-        const ranked = wantsFewestSum ? [...rankedSums].reverse() : rankedSums;
+        const ordinalPool = groupFilter ? groupFilter.pool : rankedSums;
+        const ranked = wantsFewestSum ? [...ordinalPool].reverse() : ordinalPool;
         const levels = [...new Set(ranked.map(groupValue))];
         const word = groupOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
           ordinalWordFor(parseInt(d, 10)));
@@ -5418,10 +5435,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             headline = `${capWord} distinct level by total ${metric} per ${group.noun}: ${picks.map((r) => r.name).join(" and ")} (${level} ${metric} total each${wantsGroupShare ? `, ${groupSharePct(level)} each` : ""}; top level ${levels[0]} held by ${topNames.join(" and ")}). `;
           } else {
             const pick = picks[0];
-            headline = `${capWord} ${wantsFewestSum ? "smallest" : "largest"} ${group.noun} by total ${metric}: ${pick.name} (${pick.sum} ${metric} total across ${pick.rows.length} client${pick.rows.length === 1 ? "" : "s"}${wantsGroupShare ? `, ${groupSharePct(pick.sum)}` : ""}, rank ${groupOrdinal} of ${sums.length} ${group.label.toLowerCase()}). `;
+            headline = `${capWord} ${wantsFewestSum ? "smallest" : "largest"} ${group.noun}${groupThrNote} by total ${metric}: ${pick.name} (${pick.sum} ${metric} total across ${pick.rows.length} client${pick.rows.length === 1 ? "" : "s"}${wantsGroupShare ? `, ${groupSharePct(pick.sum)}` : ""}, rank ${groupOrdinal} of ${groupFilter ? ordinalPool.length : sums.length} ${group.label.toLowerCase()}${groupThrNote}). `;
           }
         } else {
-          headline = `${capWord} distinct level by ${wantsGroupAverage ? "average " : "total "}${metric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+          headline = `${capWord} distinct level by ${wantsGroupAverage ? "average " : "total "}${metric} per ${group.noun}${groupThrNote}: none, there ${levels.length === 1 ? "is only 1 distinct level" : `are only ${levels.length} distinct levels`} (${levels.join(", ")})${groupFilter ? ` among ${group.label.toLowerCase()}${groupThrNote}` : ""}. `;
         }
       } else if (topN && topN >= 1 && !wantsFewestSum) {
         // Top-N group footprint ("top 2 cities by devices")
@@ -11636,7 +11653,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // sabse/zyada arrive as "most", kam as "fewest".
     const lowest = has("lowest", "least", "kam", "fewest", "minimum");
     const highest = has("highest", "most", "sabse") && !lowest;
-    if ((highest || lowest) && pool.length) {
+    if ((highest || lowest) && pool.length
+      && !/\b(more than|fewer than|less than|at least|at most|over|under|above|below)\s+\d|\d+\s+se\s+(zyada|jyada|adhik|kam)\b/.test(lower)) {
       const extreme = lowest
         ? Math.min(...pool.map((r) => r.maturity))
         : Math.max(...pool.map((r) => r.maturity));
@@ -11660,12 +11678,47 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const MATURITY_ORDINALS = ordinalLookup();
       const ordWord = tokens.find((t) => MATURITY_ORDINALS[t]);
       const ord = ordWord ? MATURITY_ORDINALS[ordWord] : null;
-      if (ord && ord > 1) {
-        const rows = scores.map((score) => {
-          const atScore = pool.filter((r) => r.maturity === score);
-          return { score, clients: atScore.length,
-            sum: atScore.reduce((sum, r) => sum + r[profileMetric], 0) };
-        });
+      // Threshold beside maturity ("maturity with more than
+      // 150 users", "150 se zyada users wali maturity") names
+      // the passing scores, mirroring the tier form; combined
+      // with an ordinal it ranks within the passing scores.
+      // Before, only the distribution answered.
+      const matThresholdEn = lower.match(
+        /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+      const matThresholdHi = matThresholdEn ? null
+        : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+          || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+      const matThreshold = matThresholdEn
+        ? { phrase: matThresholdEn[1], value: matThresholdEn[2], metricWord: matThresholdEn[3] }
+        : matThresholdHi
+          ? (/^\d/.test(matThresholdHi[1])
+            ? { phrase: matThresholdHi[2] === "kam" ? "fewer than" : "more than",
+                value: matThresholdHi[1], metricWord: matThresholdHi[3] }
+            : { phrase: matThresholdHi[1] === "kam se kam" ? "at least" : "at most",
+                value: matThresholdHi[2], metricWord: matThresholdHi[3] })
+          : null;
+      const matRowsAll = scores.map((score) => {
+        const atScore = pool.filter((r) => r.maturity === score);
+        return { score, clients: atScore.length,
+          sum: atScore.reduce((sum, r) => sum + r[profileMetric], 0) };
+      });
+      const matFilter = matThreshold
+        && matThreshold.metricWord.startsWith(profileMetric.slice(0, -1))
+        ? (() => {
+            const phrase = matThreshold.phrase;
+            const n = Number(matThreshold.value.replace(/,/g, ""));
+            const passes = (v) => phrase === "exactly" ? v === n
+              : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
+              : phrase === "at least" ? v >= n
+              : phrase === "at most" ? v <= n : v < n;
+            return { phrase, n, pool: matRowsAll.filter((r) => passes(r.sum)) };
+          })()
+        : null;
+      if (matFilter && !(ord && ord > 1)) {
+        const shown = [...matFilter.pool].sort((a, b) => b.sum - a.sum);
+        maturityHeadline = `Maturity scores with ${matFilter.phrase} ${matFilter.n} ${profileMetric} (${shown.length} of ${matRowsAll.length}): ${shown.length ? shown.map((r) => `maturity ${r.score}/5 ${r.sum} ${profileMetric} across ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
+      } else if (ord && ord > 1) {
+        const rows = matFilter ? matFilter.pool : matRowsAll;
         const ascending = has("fewest", "least", "lowest", "smallest", "kam")
           && !has("most", "highest", "largest", "biggest", "sabse");
         const levels = [...new Set(rows.map((r) => r.sum))]
@@ -11680,7 +11733,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             .map((r) => `maturity ${r.score}/5`);
           maturityHeadline = `${capWord} distinct level by total ${profileMetric} per maturity score: ${picks.map((r) => `maturity ${r.score}/5`).join(" and ")} (${level} ${profileMetric} total${picks.length > 1 ? " each" : ` across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}`}; ${ascending ? "bottom" : "top"} level ${levels[0]} held by ${topNames.join(" and ")}). `;
         } else {
-          maturityHeadline = `${capWord} distinct level by total ${profileMetric} per maturity score: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+          maturityHeadline = `${capWord} distinct level by total ${profileMetric} per maturity score${matFilter ? ` with ${matFilter.phrase} ${matFilter.n} ${profileMetric}` : ""}: none, there are only ${levels.length} distinct levels (${levels.join(", ")})${matFilter ? ` among maturity scores with ${matFilter.phrase} ${matFilter.n} ${profileMetric}` : ""}. `;
         }
       }
     }
@@ -12115,12 +12168,48 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const STATUS_ORDINALS = ordinalLookup();
     const ordWord = tokens.find((t) => STATUS_ORDINALS[t]);
     const ord = ordWord ? STATUS_ORDINALS[ordWord] : null;
-    if (ord && ord > 1) {
-      const rows = statuses.map((status) => {
-        const inStatus = pool.filter((r) => r.status === status);
-        return { status, clients: inStatus.length,
-          sum: inStatus.reduce((sum, r) => sum + r[profileMetric], 0) };
-      });
+    // Threshold beside status ("clients by status with more
+    // than 100 devices") names the passing statuses,
+    // mirroring tier/maturity; combined with an ordinal it
+    // ranks within the passing statuses. Before, only the
+    // distribution answered (or a client threshold hijacked
+    // the bare form).
+    const statusThresholdEn = lower.match(
+      /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+    const statusThresholdHi = statusThresholdEn ? null
+      : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+        || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+    const statusThreshold = statusThresholdEn
+      ? { phrase: statusThresholdEn[1], value: statusThresholdEn[2], metricWord: statusThresholdEn[3] }
+      : statusThresholdHi
+        ? (/^\d/.test(statusThresholdHi[1])
+          ? { phrase: statusThresholdHi[2] === "kam" ? "fewer than" : "more than",
+              value: statusThresholdHi[1], metricWord: statusThresholdHi[3] }
+          : { phrase: statusThresholdHi[1] === "kam se kam" ? "at least" : "at most",
+              value: statusThresholdHi[2], metricWord: statusThresholdHi[3] })
+        : null;
+    const statusRowsAll = statuses.map((status) => {
+      const inStatus = pool.filter((r) => r.status === status);
+      return { status, clients: inStatus.length,
+        sum: inStatus.reduce((sum, r) => sum + r[profileMetric], 0) };
+    });
+    const statusFilter = statusThreshold
+      && statusThreshold.metricWord.startsWith(profileMetric.slice(0, -1))
+      ? (() => {
+          const phrase = statusThreshold.phrase;
+          const n = Number(statusThreshold.value.replace(/,/g, ""));
+          const passes = (v) => phrase === "exactly" ? v === n
+            : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
+            : phrase === "at least" ? v >= n
+            : phrase === "at most" ? v <= n : v < n;
+          return { phrase, n, pool: statusRowsAll.filter((r) => passes(r.sum)) };
+        })()
+      : null;
+    if (statusFilter && !(ord && ord > 1)) {
+      const shown = [...statusFilter.pool].sort((a, b) => b.sum - a.sum);
+      statusHeadline = `Statuses with ${statusFilter.phrase} ${statusFilter.n} ${profileMetric} (${shown.length} of ${statusRowsAll.length}): ${shown.length ? shown.map((r) => `${r.status} ${r.sum} ${profileMetric} across ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
+    } else if (ord && ord > 1) {
+      const rows = statusFilter ? statusFilter.pool : statusRowsAll;
       const ascending = has("fewest", "least", "lowest", "smallest", "kam")
         && !has("most", "highest", "largest", "biggest", "sabse");
       const levels = [...new Set(rows.map((r) => r.sum))]
@@ -12135,7 +12224,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           .map((r) => r.status);
         statusHeadline = `${capWord} distinct level by total ${profileMetric} per status: ${picks.map((r) => r.status).join(" and ")} (${level} ${profileMetric} total${picks.length > 1 ? " each" : ` across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}`}; ${ascending ? "bottom" : "top"} level ${levels[0]} held by ${topNames.join(" and ")}). `;
       } else {
-        statusHeadline = `${capWord} distinct level by total ${profileMetric} per status: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+        statusHeadline = `${capWord} distinct level by total ${profileMetric} per status${statusFilter ? ` with ${statusFilter.phrase} ${statusFilter.n} ${profileMetric}` : ""}: none, there are only ${levels.length} distinct levels (${levels.join(", ")})${statusFilter ? ` among statuses with ${statusFilter.phrase} ${statusFilter.n} ${profileMetric}` : ""}. `;
       }
     }
   }

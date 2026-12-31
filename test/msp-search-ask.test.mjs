@@ -10145,3 +10145,40 @@ test('156) ask ordinal maturity/status by metric, Hinglish sites group threshold
   assert.match(ask('cities with more than 3 sites').answer,
     /^Cities with more than 3 sites \(2 of 5\):/);
 });
+
+test('157) ask ordinal+threshold group, maturity/status threshold', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-157-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: city users Metro Vancouver
+  // 268, Calgary 207, Fraser Valley 64, Seattle 21, Portland
+  // 5; maturity users 2/5 246, 3/5 189, 4/5 125, 1/5 5;
+  // status devices Active and steady 798, At-risk 58, Legacy
+  // 7. Before, ordinal+threshold dropped the threshold
+  // (Calgary 207 named second for a >250 ask) and
+  // maturity/status thresholds answered only the
+  // distribution.
+  assert.match(ask('second city with more than 250 users').answer,
+    /Second distinct level by total users per location with more than 250 users: none, there is only 1 distinct level \(268\) among locations with more than 250 users\./);
+  assert.match(ask('dusra sheher 200 se zyada users').answer,
+    /Second largest location with more than 200 users by total users: Calgary, AB \(207 users total across 2 clients, rank 2 of 2 locations with more than 200 users\)\./);
+  assert.match(ask('second city with fewer than 100 users').answer,
+    /Second largest location with fewer than 100 users by total users: Seattle, WA \(21 users total across 1 client, rank 2 of 3 locations with fewer than 100 users\)\./);
+  assert.match(ask('maturity with more than 150 users').answer,
+    /^Maturity scores with more than 150 users \(2 of 4\): maturity 2\/5 246 users across 3 clients; maturity 3\/5 189 users across 2 clients\. Clients by maturity:/);
+  assert.match(ask('150 se zyada users wali maturity').answer,
+    /^Maturity scores with more than 150 users \(2 of 4\):/);
+  assert.match(ask('clients by status with more than 100 devices').answer,
+    /^Statuses with more than 100 devices \(1 of 3\): Active and steady 798 devices across 8 clients\. Clients by status:/);
+  assert.match(ask('second status by devices with more than 50 devices').answer,
+    /^Second distinct level by total devices per status: At-risk or remediation \(58 devices total across 1 client; top level 798 held by Active and steady\)\./);
+  // Guards: plain ordinal and threshold forms keep readings.
+  assert.match(ask('second city by users').answer,
+    /Second largest location by total users: Calgary, AB \(207 users total across 2 clients, rank 2 of 5 locations\)\./);
+  assert.match(ask('cities with more than 100 users').answer,
+    /Locations with more than 100 users \(2 of 5\): Metro Vancouver, BC 268; Calgary, AB 207\./);
+  assert.match(ask('dusri maturity users ke hisaab se').answer,
+    /^Second distinct level by total users per maturity score: maturity 3\/5/);
+});
