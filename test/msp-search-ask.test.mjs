@@ -12348,3 +12348,50 @@ test('209) ask loaded/lightest-load + workload spread difference rank holders', 
   assert.match(ask('least busy manager').answer,
     /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
 });
+
+test('210) ask single-site roster, maturity top/bottom-N slice, lowest/highest-N slice', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Single-site forms answered with the per-client sites roster
+  // (no count) or a decision record, while multi-site and
+  // "exactly 1 site" already answered direct.
+  for (const q of [
+    'how many clients have only one site',
+    'single site clients kitne hain',
+    'ek site wale clients kitne hain',
+    'single-site clients',
+    'which clients are single-site',
+  ]) {
+    assert.match(ask(q).answer,
+      /Single-site clients \(7 of 10\): CL-001 · Rossi Fabrication 1 site; CL-002 · Alder Manufacturing 1 site; CL-003 · Rossi Foundation 1 site; CL-004 · Birchfieldline Hotel 1 site; CL-006 · Westbrook Wellness Clinic 1 site; CL-009 · Clearwaterline Chartered Accountants 1 site; CL-010 · Johansson Property Management 1 site\./, q);
+  }
+  // Top/bottom-N by maturity dropped the N: distribution or the
+  // single extreme level answered. Tie at the cutoff is shown.
+  for (const q of ['bottom 3 clients by maturity',
+    'sabse kam maturity wale 3 clients']) {
+    assert.match(ask(q).answer,
+      /Bottom 3 clients by maturity \(4 shown: tie at the cutoff\): CL-003 · Rossi Foundation 1\/5; CL-002 · Alder Manufacturing 2\/5; CL-004 · Birchfieldline Hotel 2\/5; CL-009 · Clearwaterline Chartered Accountants 2\/5\./, q);
+  }
+  assert.match(ask('top 3 clients by maturity').answer,
+    /Top 3 clients by maturity \(4 shown: tie at the cutoff\): CL-001 · Rossi Fabrication 4\/5; CL-005 · MacLeod & Lindgren Engineering 4\/5; CL-006 · Westbrook Wellness Clinic 4\/5; CL-008 · Juniper Machining 4\/5\./);
+  // Lowest/highest beside the digit is the same footprint slice
+  // as smallest/largest; before, only the edge headline answered.
+  assert.match(ask('lowest 3 clients by users').answer,
+    /Smallest 3 clients by users: CL-008 · Juniper Machining 2; CL-010 · Johansson Property Management 2; CL-003 · Rossi Foundation 5\./);
+  assert.match(ask('highest 3 clients by users').answer,
+    /Top 3 clients by users: CL-007 · Ahmed Medical Clinic 187; CL-002 · Alder Manufacturing 164; CL-005 · MacLeod & Lindgren Engineering 62\./);
+  // Guards: multi-site, exactly-1, distribution and extreme
+  // maturity paths unchanged.
+  assert.match(ask('multi-site clients kitne hain').answer,
+    /Multi-site clients \(3 of 10\): CL-007 · Ahmed Medical Clinic 5 sites; CL-008 · Juniper Machining 3 sites; CL-005 · MacLeod & Lindgren Engineering 2 sites\./);
+  assert.match(ask('clients with exactly 1 site').answer,
+    /Clients with exactly 1 site \(7 of 10\):/);
+  assert.match(ask('clients by maturity').answer,
+    /Clients by maturity: 4\/5 4 \(/);
+  assert.match(ask('lowest maturity').answer,
+    /Lowest maturity: 1\/5 \(1 of 10\): CL-003 · Rossi Foundation\./);
+});

@@ -6191,8 +6191,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
         for (let i = 0; i < meaningful.length; i += 1) {
           if (!/^\d+$/.test(meaningful[i])) continue;
           const near = [meaningful[i - 1], meaningful[i + 1]];
+          // "lowest 3 / highest 3 clients by users" is the same
+          // slice with the direction word beside the digit;
+          // before, only the fewest/most headline answered.
           if (near.some((t) => ["top", "bottom", "biggest", "largest",
-            "smallest", "fewest"].includes(t)) ||
+            "smallest", "fewest", "lowest", "highest", "least"].includes(t)) ||
               (bottomN && Number(meaningful[i]) === bottomN &&
                 near.includes("last"))) {
             sliceN = Number(meaningful[i]);
@@ -12975,7 +12978,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     || joinedAsk || ageAsk)
     && !(has("legacy") && !has("expiry", "expire", "expires", "expiring",
       "renewal", "earliest", "pehle"));
-  const sitesIntent = has("sites", "site", "multi-site", "multisite");
+  const sitesIntent = has("sites", "site", "multi-site", "multisite",
+    "single-site", "singlesite");
   const atRiskIntent = lower.includes("at-risk") || lower.includes("at risk")
     || has("remediation")
     // Bare risk beside a client ("kaun sa client sabse zyada
@@ -13840,6 +13844,36 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         `Median maturity${scopeSuffix}: ${median}/5 across ${pool.length} clients (average ${avg}/5).`,
         pool);
     }
+    // Top/bottom-N slice by score ("top 3 clients by maturity",
+    // "bottom 3 clients by maturity", Hinglish "sabse kam
+    // maturity wale 3 clients") wants that slice of clients,
+    // ties at the cutoff shown; before, the score distribution
+    // or the single extreme level answered and the N was dropped.
+    const maturitySlice = !profileMetric && !profileRatio
+      ? (lower.match(/\b(top|bottom|last|first)\s+(\d+)\b/)
+        || lower.match(/\b(lowest|highest|fewest|most|kam|zyada)\b[^?]*?\b(\d+)\s+clients?\b/)
+        || lower.match(/\b(\d+)\s+clients?\b[^?]*?\b(lowest|highest|fewest|most)\b/))
+      : null;
+    if (maturitySlice && pool.length) {
+      const dirWord = maturitySlice[1];
+      const sliceN = Number(maturitySlice[2]);
+      const ascending = ["bottom", "last", "lowest", "fewest", "kam"]
+        .includes(dirWord);
+      if (sliceN >= 1) {
+        const ranked = [...pool].sort((a, b) =>
+          (ascending ? a.maturity - b.maturity : b.maturity - a.maturity)
+          || a.shortId.localeCompare(b.shortId));
+        const shown = ranked.length <= sliceN ? ranked
+          : ranked.filter((r, i) =>
+            i < sliceN || r.maturity === ranked[sliceN - 1].maturity);
+        const tieNote = shown.length > sliceN
+          ? ` (${shown.length} shown: tie at the cutoff)` : "";
+        return finish(
+          `${ascending ? "Bottom" : "Top"} ${sliceN} clients by maturity${scopeSuffix}${tieNote}: `
+          + `${shown.map((r) => `${r.label} ${r.maturity}/5`).join("; ")}.`,
+          shown);
+      }
+    }
     // Hinglish superlatives normalize before this builder runs:
     // sabse/zyada arrive as "most", kam as "fewest".
     const lowest = has("lowest", "least", "kam", "fewest", "minimum");
@@ -14389,6 +14423,25 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           `${stateLabel}${capWord} distinct level by sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${level} sites${shown.length > 1 ? " each" : ""}; top level ${levels[0]} sites held by ${topNames}; ${totalSites} sites across ${pool.length} clients).`,
           shown);
       }
+    }
+    // Single-site mirror of multi-site below ("single-site
+    // clients", "how many clients have only one site", Hinglish
+    // "ek site wale clients kitne hain"): before, the per-client
+    // sites roster answered without the count, and the bare
+    // single-site form fell to a decision record. "More than one
+    // site" keeps the multi-site reading.
+    if (has("single-site", "singlesite")
+      || (/\b(only|just|ek|single)\s+(one\s+|1\s+)?sites?\b/.test(lower)
+        && !/\b(more|multiple|over|above)\b/.test(lower))) {
+      const shown = pool.filter((r) => r.sites === 1)
+        .sort((a, b) => a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+        : `${shown.length} of ${pool.length}`;
+      return finish(
+        `${stateLabel}Single-site clients${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} 1 site`).join("; ") : "none"}.`,
+        shown);
     }
     if (has("multi-site", "multisite") || (has("multiple") && has("sites", "site"))) {
       const shown = pool.filter((r) => r.sites > 1)
