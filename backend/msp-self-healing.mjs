@@ -6154,10 +6154,18 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
       const rawQ = ` ${cleanQ.toLowerCase()} `;
       const thresholdPatterns = [
         { op: "gt", phrase: "more than", re: /\b(?:more than|over|above|greater than|exceeding|exceeds?)\s+(\d[\d,]*)/ },
+        // Metric-in-the-middle word order ("more users than
+        // 100", "fewer devices than 60") is the same
+        // threshold; before, the whole per-client roster
+        // answered and the number was dropped. The
+        // metric-vs-metric form ("more devices than users")
+        // has no digit after "than", so it never matches.
+        { op: "gt", phrase: "more than", re: /\bmore\s+(?:users?|devices?)\s+than\s+(\d[\d,]*)/ },
         { op: "gt", phrase: "more than", re: /\b(\d[\d,]*)\s+se\s+(?:zyada|jyada|adhik)\b/ },
         { op: "gte", phrase: "at least", re: /\b(?:at least|minimum(?: of)?|kam se kam)\s+(\d[\d,]*)/ },
         { op: "gte", phrase: "at least", re: /\b(\d[\d,]*)\s+or more\b/ },
         { op: "lt", phrase: "fewer than", re: /\b(?:fewer than|less than|under|below)\s+(\d[\d,]*)/ },
+        { op: "lt", phrase: "fewer than", re: /\b(?:fewer|less)\s+(?:users?|devices?)\s+than\s+(\d[\d,]*)/ },
         { op: "lt", phrase: "fewer than", re: /\b(\d[\d,]*)\s+se\s+kam\b/ },
         { op: "lte", phrase: "at most", re: /\b(?:at most|maximum(?: of)?)\s+(\d[\d,]*)/ },
         { op: "lte", phrase: "at most", re: /\b(\d[\d,]*)\s+or (?:fewer|less)\b/ }
@@ -13158,7 +13166,16 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const gapIntent = /\bextra\s+devices?\b/.test(lower)
     || /\b(?:devices?|users?)\s+(?:exceed|exceeds|outnumber|outnumbers)\s+(?:users?|devices?)\b/.test(lower)
     || /\b(?:device[-\s]?user|devices?\s+and\s+users?)\s+gap\b/.test(lower)
-    || /\bgap\s+between\s+devices?\s+and\s+users?\b/.test(lower);
+    || /\bgap\s+between\s+devices?\s+and\s+users?\b/.test(lower)
+    // Equal-count asks ("clients with equal users and
+    // devices", "users equal devices", "same number of
+    // users and devices", Hinglish "users aur devices
+    // barabar wale clients") want the users==devices
+    // roster; before, industry topic cards or the devices
+    // roster answered and equality was dropped.
+    || (/\busers?\b/.test(lower) && /\bdevices?\b/.test(lower)
+      && (/\bequal\b/.test(lower) || /\bbarabar\b/.test(lower)
+        || /\bsame\s+(?:number|count)\b/.test(lower)));
   if (!tierIntent && !maturityIntent && !contractIntent
     && !sitesIntent && !statusIntent && !namedStateAsk
     && !gapIntent) return null;
@@ -13647,6 +13664,33 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return finish(
         `Clients with more ${usersLead ? "users than devices" : "devices than users"}${scopeSuffix} (${count}): `
         + `${shown.length ? shown.map((r) => `${r.label} (${r.users} users, ${r.devices} devices)`).join("; ") : "none"}.`,
+        shown);
+    }
+    // Equal-count roster (users == devices); when none
+    // match, name the closest-to-equal clients so the
+    // empty answer still carries the nearest evidence.
+    if (/\busers?\b/.test(lower) && /\bdevices?\b/.test(lower)
+      && (/\bequal\b/.test(lower) || /\bbarabar\b/.test(lower)
+        || /\bsame\s+(?:number|count)\b/.test(lower))) {
+      const shown = applyState(scoped.filter((r) => r.users === r.devices))
+        .sort((a, b) => a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      let closestPart = "";
+      if (!shown.length && scoped.length) {
+        const minGap = Math.min(...scoped.map((r) =>
+          Math.abs(r.devices - r.users)));
+        const closest = scoped.filter((r) =>
+          Math.abs(r.devices - r.users) === minGap)
+          .sort((a, b) => a.shortId.localeCompare(b.shortId));
+        closestPart = ` Closest to equal: ${closest.map((r) =>
+          `${r.label} (${r.users} users, ${r.devices} devices, gap ${minGap})`).join("; ")}.`;
+      }
+      return finish(
+        `Clients with equal users and devices${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} (${r.users} users, ${r.devices} devices)`).join("; ") : "none"}.`
+        + closestPart,
         shown);
     }
   }
@@ -14853,7 +14897,18 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       // before, the whole per-client roster or the most-sites
       // headline answered and the count was dropped.
       const thresholdEn = lower.match(
-        /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);
+        /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/)
+        // Metric-in-the-middle word order ("more sites
+        // than 2", "fewer sites than 2") is the same
+        // threshold; before, the most-sites headline and
+        // whole roster answered.
+        || (() => {
+          const m = lower.match(
+            /\b(more|greater|fewer|less)\s+sites?\s+than\s+(\d+)\b/);
+          return m ? [m[0],
+            m[1] === "more" || m[1] === "greater"
+              ? "more than" : "fewer than", m[2]] : null;
+        })();
       const thresholdHi = thresholdEn ? null
         : lower.match(/\b(\d+)\s+se\s+(zyada|jyada|adhik|kam)\s+sites?\b/)
           || lower.match(/\b(\d+)\s+sites?\s+wale\b/);

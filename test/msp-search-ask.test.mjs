@@ -12658,3 +12658,48 @@ test('214) ask sites between-range and bare users/devices exceed direction', (t)
   assert.match(ask('devices exceed users by at least 100').answer,
     /Clients with a device-user gap at least 100 \(1 of 10\): CL-002/);
 });
+
+test('215) ask equal users/devices roster and metric-middle thresholds', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Equal-count asks answered with industry cards / devices
+  // roster. QA: no client has users == devices (0 of 10);
+  // closest gap is 2 (CL-003, CL-008, CL-010).
+  for (const q of ['clients with equal users and devices',
+    'clients where users equal devices',
+    'same number of users and devices',
+    'users aur devices barabar wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with equal users and devices \(0 of 10\): none\. Closest to equal: CL-003 · Rossi Foundation \(5 users, 7 devices, gap 2\); CL-008 · Juniper Machining \(2 users, 4 devices, gap 2\); CL-010 · Johansson Property Management \(2 users, 4 devices, gap 2\)\./, q);
+  }
+  // Metric-in-the-middle thresholds ("more users than 100")
+  // dropped the number and answered the whole roster.
+  // QA: users>100 = CL-007 187, CL-002 164; users<40 = 5
+  // (CL-006 at exactly 40 excluded); devices>100 = CL-002
+  // 276, CL-007 272; devices<60 = 5; sites>2 = CL-007 5,
+  // CL-008 3; sites<2 = 7 (CL-005 at exactly 2 excluded).
+  assert.match(ask('more users than 100').answer,
+    /Clients with more than 100 users \(2 of 10\): CL-007 · Ahmed Medical Clinic 187; CL-002 · Alder Manufacturing 164\./);
+  assert.match(ask('fewer users than 40').answer,
+    /Clients with fewer than 40 users \(5 of 10\): CL-009 · Clearwaterline Chartered Accountants 39; CL-001 · Rossi Fabrication 21; CL-003 · Rossi Foundation 5; CL-008 · Juniper Machining 2; CL-010 · Johansson Property Management 2\./);
+  assert.match(ask('more devices than 100').answer,
+    /Clients with more than 100 devices \(2 of 10\): CL-002 · Alder Manufacturing 276; CL-007 · Ahmed Medical Clinic 272\./);
+  assert.match(ask('fewer devices than 60').answer,
+    /Clients with fewer than 60 devices \(5 of 10\): CL-009 · Clearwaterline Chartered Accountants 58;/);
+  assert.match(ask('more sites than 2').answer,
+    /Clients with more than 2 sites \(2 of 10\): CL-007 · Ahmed Medical Clinic 5 sites; CL-008 · Juniper Machining 3 sites\./);
+  assert.match(ask('fewer sites than 2').answer,
+    /Clients with fewer than 2 sites \(7 of 10\): CL-001 · Rossi Fabrication 1 sites;/);
+  // Guards: metric-vs-metric and plain threshold forms keep
+  // their readings.
+  assert.match(ask('which clients have more devices than users').answer,
+    /more devices than users \(10 of 10\)/);
+  assert.match(ask('clients with more than 100 users').answer,
+    /Clients with more than 100 users \(2 of 10\):/);
+  assert.match(ask('devices exceed users by at least 100').answer,
+    /Clients with a device-user gap at least 100 \(1 of 10\): CL-002/);
+});
