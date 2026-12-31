@@ -12294,7 +12294,7 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
 // profile words claim this path; a named person / place /
 // industry scopes the roster, and a state qualifier (stale,
 // verified, flagged) filters it like the sibling paths.
-function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
+function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = [], asOf = todayUtcDate()) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
@@ -12521,7 +12521,14 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // was dropped the same way. A metric word right after
     // the superlative ("sabse zyada devices") keeps its own
     // reading, so it is excluded here.
-    const trailing = (word) => new RegExp(
+    // Possessive direction ("kis client ki maturity sabse kam
+    // hai", "kis client ka tier sabse zyada hai") ranks the
+    // clients by their own maturity/tier value, not groups by
+    // client count; before, the trailing form claimed it and
+    // the fewest/most-clients-per-score headline answered.
+    const possessiveDirection =
+      /\bclient\s+(?:ki|ka|ke)\s+(?:maturity|tier)\b[^.]*\bsabse\s+(?:kam|zyada|jyada|adhik)\b/.test(lower);
+    const trailing = (word) => !possessiveDirection && new RegExp(
       String.raw`\bclients?\b[^.]*\bsabse\s+${word}\b(?!\s+(?:devices?|users?|sites?|facts?|relations?|questions?)\b)`)
       .test(lower);
     // English trailing form does the same ("clients in which
@@ -13061,6 +13068,37 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         : "";
       return finish(`${subject} (${count}): ${body}.${metricSentence}${sitesSentence}`, shown);
     }
+    // Tier direction ("which client is on the lowest tier",
+    // "kis client ka tier sabse kam hai", "highest tier
+    // clients") names the clients on the extreme tier,
+    // mirroring the maturity direction form; before, only the
+    // distribution answered and the direction was dropped. A
+    // metric/ratio or client-count superlative keeps its own
+    // reading below.
+    const tierDirectionLow = has("lowest", "least", "kam", "fewest",
+      "minimum");
+    const tierDirectionHigh = has("highest", "most", "sabse", "maximum")
+      && !tierDirectionLow;
+    if ((tierDirectionLow || tierDirectionHigh)
+      && !has("devices", "device", "users", "user")
+      && !/\b(devices?|users?)\s+per\s+(devices?|users?)\b/.test(lower)
+      && !countSuperlative()
+      && !/\b(more than|fewer than|less than|at least|at most|over|under|above|below)\s+\d|\d+\s+se\s+(zyada|jyada|adhik|kam)\b/.test(lower)) {
+      const pool = applyState(scoped);
+      if (pool.length) {
+        const extreme = tierDirectionLow
+          ? Math.min(...pool.map((r) => r.tier))
+          : Math.max(...pool.map((r) => r.tier));
+        const shown = pool.filter((r) => r.tier === extreme);
+        const tierName = shown[0]?.tierName
+          || rows.find((r) => r.tier === extreme)?.tierName || "";
+        return finish(
+          `${tierDirectionLow ? "Lowest" : "Highest"} tier${scopeSuffix}: `
+          + `Tier ${extreme}${tierName ? ` (${tierName})` : ""} `
+          + `(${shown.length} of ${pool.length}): ${listOf(shown)}.`,
+          shown);
+      }
+    }
     // Distribution: every tier with its clients; a metric word
     // adds that metric's total per tier. A ratio phrase
     // ("which tier has most devices per user", Hinglish "kis
@@ -13414,7 +13452,20 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
 
   if (contractIntent) {
     const pool = applyState(scoped).filter((r) => r.contractEnd);
-    const yearMatch = lower.match(/\b(20\d{2})\b/);
+    // Relative year ("agle saal kitne contracts expire honge",
+    // "next year contracts expiring", "is saal", "this year",
+    // "pichle saal", "last year") resolves against asOf like
+    // an explicit year; before, the full expiry list (or the
+    // earliest expiry for "next") answered and the year was
+    // dropped.
+    const relativeYear = /\b(agle|agla|next)\s+(saal|year)\b/.test(lower) ? 1
+      : /\b(pichle|pichla|last|previous)\s+(saal|year)\b/.test(lower) ? -1
+      : /\b(is\s+saal|this\s+year|current\s+year)\b/.test(lower) ? 0
+      : null;
+    const yearMatch = lower.match(/\b(20\d{2})\b/)
+      || (relativeYear !== null
+        ? [null, String(Number(String(asOf).slice(0, 4)) + relativeYear)]
+        : null);
     const startAsk = has("start", "starts", "starting", "started", "shuru",
       "began", "begin", "oldest", "newest", "joined", "join",
       "onboarded", "onboarding");
@@ -13493,8 +13544,11 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // mirroring the expiring-in-year form; before, the
     // most-recently-joined headline answered and the year
     // was dropped. A superlative keeps its own reading.
-    if (yearMatch && startAsk && !has("oldest", "newest", "earliest",
-      "latest", "first", "last", "pehle", "baad")) {
+    // A relative year ("pichle saal joined") normalizes to
+    // "last", which is the year word here, not a superlative.
+    if (yearMatch && startAsk && (relativeYear !== null
+      || !has("oldest", "newest", "earliest",
+        "latest", "first", "last", "pehle", "baad"))) {
       const year = yearMatch[1];
       const shown = ordered.filter((r) => r.contractStart.startsWith(year));
       const count = wantsShare
@@ -14390,7 +14444,7 @@ export function askSyntheticRecords({
   // word ("Lucia ke tier 2 clients" listed all four of hers).
   const profileClients = (compare || shortNameAmbiguity) ? null
     : buildGroupCompareAnswer(graph, search.q, explicitIds)
-      || buildClientProfileAnswer(graph, search.q, evaluatedRecords, explicitIds);
+      || buildClientProfileAnswer(graph, search.q, evaluatedRecords, explicitIds, search.asOf);
   if (profileClients) {
     matches = [];
     nodeMatches = nodeMatches.filter((n) => profileClients.nodeIds.includes(n.id));

@@ -11828,3 +11828,50 @@ test('199) ask average/median contract duration + joined-in-year', (t) => {
   assert.match(ask('average users per client').answer,
     /Average users per client: 56\.5/);
 });
+
+test('200) ask possessive maturity/tier direction + relative-year expiry', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: lowest maturity CL-003 Rossi
+  // Foundation 1/5 (also Tier 1 Foundation Care), highest
+  // maturity 4/5 x4, highest tier CL-006 Westbrook Wellness
+  // Clinic Tier 4. Before: possessive Hinglish ("kis client
+  // ki maturity sabse kam hai") answered fewest-clients-per-
+  // score, tier direction answered only the distribution,
+  // and relative years ("agle saal") answered the full
+  // expiry list.
+  assert.match(ask('kis client ki maturity sabse kam hai').answer,
+    /^Lowest maturity: 1\/5 \(1 of 10\): CL-003 · Rossi Foundation\.$/);
+  assert.match(ask('kis client ki maturity sabse zyada hai').answer,
+    /^Highest maturity: 4\/5 \(4 of 10\): CL-001 · Rossi Fabrication;/);
+  assert.match(ask('kis client ka tier sabse kam hai').answer,
+    /^Lowest tier: Tier 1 \(Foundation Care\) \(1 of 10\): CL-003 · Rossi Foundation\.$/);
+  assert.match(ask('kis client ka tier sabse zyada hai').answer,
+    /^Highest tier: Tier 4 \(Regulated Assurance\) \(1 of 10\): CL-006 · Westbrook Wellness Clinic\.$/);
+  assert.match(ask('which client is on the lowest tier').answer,
+    /^Lowest tier: Tier 1 \(Foundation Care\) \(1 of 10\): CL-003/);
+  assert.match(ask('highest tier clients').answer,
+    /^Highest tier: Tier 4 \(Regulated Assurance\) \(1 of 10\): CL-006/);
+  // Relative years resolve against asOf 2026-12-31.
+  assert.match(ask('agle saal kitne contracts expire honge').answer,
+    /^Contracts expiring in 2027 \(4 of 10\): CL-003 · Rossi Foundation 2027-05-13;/);
+  assert.match(ask('next year kitne contracts expire honge').answer,
+    /^Contracts expiring in 2027 \(4 of 10\):/);
+  assert.match(ask('is saal kitne contracts expire honge').answer,
+    /^Contracts expiring in 2026 \(0 of 10\): none\.$/);
+  assert.match(ask('pichle saal kitne clients joined hue').answer,
+    /^Clients joined in 2025 \(0 of 10\): none\.$/);
+  // Guards: group-count and metric forms keep their readings.
+  assert.match(ask('clients kis tier mein sabse zyada hain').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\./);
+  assert.match(ask('kis maturity mein sabse kam clients hain').answer,
+    /^Fewest clients per maturity score: maturity 1\/5 \(1 client\)\./);
+  assert.match(ask('which tier has the most users').answer,
+    /^Most users by tier: Tier 2 \(Complete Care\) \(460 users total across 6 clients\)\./);
+  assert.match(ask('next contract expiry kab hai').answer,
+    /Earliest contract expiry: CL-003 · Rossi Foundation 2027-05-13/);
+});
