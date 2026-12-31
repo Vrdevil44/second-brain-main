@@ -3233,11 +3233,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     && meaningful.filter((t) => ["stale", "fresh", "missing",
       "incomplete", "complete", "unverified", "verified",
       "flagged", "attention"].includes(t)).length === 1
+    // Window words beside a freshness state ("stale last 30
+    // days share", "fresh last 30 days share") keep the same
+    // share; before, they fell out of the pure shape and the
+    // status list answered with no percentage. A verified
+    // window is excluded: its share is the inside-window
+    // count, stated by the verified-window answer itself,
+    // never the dated pool.
+    && !(meaningful.includes("verified")
+      && meaningful.includes("last")
+      && meaningful.some((t) => ["days", "day"].includes(t)))
     && meaningful.every((t) => ["stale", "fresh", "missing",
       "incomplete", "complete", "unverified", "verified",
       "flagged", "attention", "info", "information", "share",
       "clients", "client", "records", "record", "not", "no",
-      "many", "much", "total", "count", "number"].includes(t));
+      "many", "much", "total", "count", "number",
+      "last", "days", "day", "within"].includes(t)
+      || /^\d+$/.test(t));
   const wantsPercentage = bareStateShare
     || meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
   // State-scoped group ranking ("which manager has the most stale
@@ -6559,6 +6571,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
     if (wantsVerifiedWindow) {
       const dated = oldestFirst.filter((r) => r.lastVerified);
+      // Share form ("verified last 30 days share kitna hai")
+      // wants the percentage beside the count; before, only
+      // "0 of 10" answered and the share word was dropped.
+      const windowShare = meaningful.includes("share")
+        || wantsPercentageAsk(meaningful);
+      const shareOf = (count) => windowShare
+        ? `${sharePercent(count, oldestFirst.length)} (${count} of ${oldestFirst.length} clients)`
+        : `${count} of ${oldestFirst.length} clients`;
       if (verifiedWindowMatch) {
         const days = Number(verifiedWindowMatch[1]);
         const inside = dated.filter((r) => r.ageDays !== null && r.ageDays <= days);
@@ -6568,10 +6588,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           // only the inside count.
           const outside = oldestFirst.filter((r) => !inside.includes(r));
           parts.push(outside.length
-            ? `Not verified in the last ${days} days: ${outside.length} of ${oldestFirst.length} clients: ${outside.map((r) => r.lastVerified ? `${r.label} ${r.lastVerified} (${r.ageDays}d ago)` : `${r.label} (no verified date)`).join("; ")}.`
+            ? `Not verified in the last ${days} days: ${shareOf(outside.length)}: ${outside.map((r) => r.lastVerified ? `${r.label} ${r.lastVerified} (${r.ageDays}d ago)` : `${r.label} (no verified date)`).join("; ")}.`
             : `Not verified in the last ${days} days: none, every client was verified inside that window.`);
         } else {
-          parts.push(`Verified in the last ${days} days: ${inside.length} of ${oldestFirst.length} clients${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified} (${r.ageDays}d ago)`).join("; ")}` : ""}. ${oldestFirst.length - inside.length} not verified in that window${dated.length && inside.length < dated.length ? ` (oldest verified ${dated[0].lastVerified}, ${dated[0].ageDays}d ago)` : ""}.`);
+          parts.push(`Verified in the last ${days} days: ${shareOf(inside.length)}${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified} (${r.ageDays}d ago)`).join("; ")}` : ""}. ${oldestFirst.length - inside.length} not verified in that window${dated.length && inside.length < dated.length ? ` (oldest verified ${dated[0].lastVerified}, ${dated[0].ageDays}d ago)` : ""}.`);
         }
       } else if (verifiedMonthMatch) {
         const [, dir, monthName, year] = verifiedMonthMatch;
@@ -6587,7 +6607,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         const phrase = dir === "in"
           ? `in ${monthName[0].toUpperCase()}${monthName.slice(1)} ${year}`
           : `${dir} ${monthName[0].toUpperCase()}${monthName.slice(1)} ${year}`;
-        parts.push(`Verified ${phrase}: ${inside.length} of ${oldestFirst.length} clients${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified}`).join("; ")}` : ""}.`);
+        parts.push(`Verified ${phrase}: ${shareOf(inside.length)}${inside.length ? `: ${inside.map((r) => `${r.label} ${r.lastVerified}`).join("; ")}` : ""}.`);
       }
     }
     if (verifiedCompletenessAsk) {
@@ -10598,7 +10618,14 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     "renewal", "renew", "renews", "sites", "site", "status", "share",
     "percentage", "percent", "proportion", "many", "much", "total",
     "count", "number", "score", "profile", "details", "detail",
-    "client", "when", "kab", "khatam", "hoga", "hai", "kya"];
+    "client", "when", "kab", "khatam", "hoga", "hai", "kya",
+    // A freshness state beside the name ("Rossi Fabrication
+    // stale tier", "MacLeod verified tier") still names that
+    // one client; before, the state word broke the pure shape
+    // and the whole fleet tier distribution answered.
+    "stale", "fresh", "verified", "unverified", "flagged",
+    "attention", "missing", "incomplete", "complete", "info",
+    "information", "not", "no"];
   const nameTokensOf = (row) => String(row.label).split("·").pop()
     .toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
     .filter((t) => !["llc", "inc", "corp", "ltd", "company"].includes(t));
@@ -10653,7 +10680,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // clients") is the state roster, not the profile status.
   if (statusIntent && !atRiskIntent && !steadyIntent
     && has("stale", "fresh", "missing", "verified", "unverified")
-    && explicitIds.length !== 1) return null;
+    && explicitIds.length !== 1 && !namedClient) return null;
 
   // Scope: one named person (manager by default, tech lead when
   // asked) and/or one named place / industry narrow the roster
@@ -10730,11 +10757,25 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const row = namedClient
       || rows.find((r) => r.shortId === explicitIds[0]);
     if (!row) return null;
+    // A named state is answered for this client, not dropped:
+    // "Rossi Fabrication stale tier" states whether it is
+    // stale beside the profile.
+    const ev = evById.get(row.id);
+    const stateLabel = state ? stateGroupLabel(state) : "";
+    const stateClause = state
+      ? ` Freshness: ${clientInStateGroup(state, ev)
+        ? stateLabel
+        : stateLabel.startsWith("not ")
+          ? stateLabel.slice(4)
+          : `not ${stateLabel}`}`
+        + `${ev && ev.ageDays !== null && ev.lastVerified
+          ? ` (${ev.ageDays}d since ${ev.lastVerified})` : ""}.`
+      : "";
     return finish(
       `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
       + `maturity ${row.maturity}/5, ${row.sites} site${row.sites === 1 ? "" : "s"}, `
       + `${row.users} users, ${row.devices} devices, `
-      + `contract ${row.contractStart} to ${row.contractEnd}.`,
+      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}`,
       [row]);
   }
 

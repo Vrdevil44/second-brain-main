@@ -9163,3 +9163,45 @@ test('134) ask bare state share + region except client + named profile', (t) => 
   assert.match(ask('managers by stale share').answer, /Share of stale clients by manager:/);
   assert.match(ask('tier 2 clients share').answer, /\(60%, 6 of 10\)/);
 });
+
+test('135) ask named profile beside state + window share percentage', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-135-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Region person exclusion already scoped (BC 6 minus Lucia's
+  // CL-005/CL-006 = 4, 40% of fleet; QA-derived from graph).
+  assert.match(ask('BC share except Lucia').answer,
+    /^Clients in BC .* besides Lucia Fernandez's clients \(40%, 4 of 10\): CL-007.*CL-010/);
+  assert.match(ask('Canada share except Lucia').answer, /\(60%, 6 of 10\)/);
+
+  // A freshness state beside a named client keeps that one
+  // client's profile and states its freshness, instead of the
+  // fleet tier distribution (all dated 2026-11-24, 37d).
+  assert.match(ask('Rossi Fabrication stale tier').answer,
+    /^CL-001 · Rossi Fabrication: Tier 3 \(Advanced Care\).*Freshness: stale \(37d since 2026-11-24\)\.$/);
+  assert.match(ask('MacLeod stale tier').answer,
+    /^CL-005 · MacLeod & Lindgren Engineering: Tier 2 .*Freshness: stale/);
+  assert.match(ask('Rossi Fabrication fresh tier').answer, /Freshness: not fresh/);
+  assert.match(ask('Rossi Fabrication stale status').answer,
+    /^CL-001 · Rossi Fabrication: .*Freshness: stale/);
+  // Guards: shared name word and roster forms keep distribution.
+  assert.match(ask('Rossi stale tier').answer, /Clients by tier/);
+  assert.match(ask('stale clients by tier').answer, /Stale Clients by tier:/);
+
+  // Window share states the percentage beside the count: the
+  // verified window is 0% inside, stale/fresh keep their
+  // fleet share with window words present.
+  assert.match(ask('verified last 30 days share').answer,
+    /Verified in the last 30 days: 0% \(0 of 10 clients\)\./);
+  assert.match(ask('verified in last 30 days share kitna hai').answer,
+    /Verified in the last 30 days: 0% \(0 of 10 clients\)\./);
+  assert.match(ask('not verified in last 30 days share').answer,
+    /Not verified in the last 30 days: 100% \(10 of 10 clients\)/);
+  assert.match(ask('stale last 30 days share').answer, /Stale: 100% \(10 of 10 records\)\./);
+  assert.match(ask('fresh last 30 days share').answer, /Fresh: 0% \(0 of 10 records\)\./);
+  // Guard: bare verified share is still the dated pool.
+  assert.match(ask('verified share kitna hai').answer, /Verified: 100% \(10 of 10 records\)\./);
+});
