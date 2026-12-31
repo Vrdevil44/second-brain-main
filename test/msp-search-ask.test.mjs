@@ -8648,3 +8648,34 @@ test('122) ask two-letter metric fragments + card relations remainder', (t) => {
     /"rossi" matches 2 clients/);
   assert.doesNotMatch(ask('search Lucia').answer, /\+\d+ more/);
 });
+
+test('123) ask bare ordinal client answers queue place direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-bare-ordinal-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Bare ordinal ("panchwa client kaun hai") fell to a generic
+  // matched list without a call/queue token, while the queue
+  // form answered direct. QA-derived from graph.json ID order:
+  // 1st CL-001 Rossi Fabrication, 2nd CL-002 Alder
+  // Manufacturing, 3rd CL-003 Rossi Foundation, 5th CL-005
+  // MacLeod & Lindgren Engineering.
+  assert.match(ask('panchwa client kaun hai').answer,
+    /Call fifth: CL-005 · MacLeod & Lindgren Engineering, fifth in the flagged queue/);
+  assert.match(ask('dusra client kaun hai').answer,
+    /Call second: CL-002 · Alder Manufacturing, second in the flagged queue/);
+  assert.match(ask('teesra client kaun hai').answer,
+    /Call third: CL-003 · Rossi Foundation, third in the flagged queue/);
+  assert.match(ask('pehla client kaun hai').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('5th client').answer,
+    /Call fifth: CL-005 · MacLeod & Lindgren Engineering/);
+  assert.equal(ask('panchwa client kaun hai').aggregate.exclusive, true);
+  // Guards: ranking ordinal and queue form keep their paths.
+  assert.match(ask('panchwa sabse bada client kaun hai').answer,
+    /Fifth largest client by users: CL-006 · Westbrook Wellness Clinic/);
+  assert.match(ask('queue mein panchwa kaun hai').answer,
+    /CL-005 · MacLeod & Lindgren Engineering/);
+});

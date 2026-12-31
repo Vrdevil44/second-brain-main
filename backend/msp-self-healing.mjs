@@ -3106,7 +3106,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     }
     return null;
   })();
+  // Bare ordinal client ask ("panchwa client kaun hai?",
+  // "dusra client kaun hai?", "5th client", "fifth client
+  // who is it?") names that place in the same flagged queue
+  // the queue-ordinal form answers; before, without a call
+  // or queue token it fell to a generic matched list. Pure
+  // shape only: one ordinal, a client noun, and nothing but
+  // which/name/number filler, so ranking forms ("panchwa
+  // sabse bada client", "fifth client by devices") and
+  // group ordinals ("second manager") keep their own paths.
+  const bareOrdinalClient = Boolean(callOrdinalWord) &&
+    meaningful.some((t) =>
+      ["client", "clients", "record", "records"].includes(t)) &&
+    meaningful.filter((t) => CALL_ORDINALS[t]).length === 1 &&
+    meaningful.every((t) => t === callOrdinalWord ||
+      ["client", "clients", "record", "records", "which",
+        "name", "number"].includes(t));
   const wantsCallFirst = !queueSlice && (queueFront || queueBack ||
+    bareOrdinalClient ||
     (meaningful.some((t) =>
         ["call", "contact"].includes(t)) ||
       // Queue-only scoped form ("complete queue mein sabse
