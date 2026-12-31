@@ -17,15 +17,25 @@
     return n;
   };
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  let demoSnap = null;
+  async function demoData(path) {
+    if (!demoSnap) { const r = await fetch('demo-snapshot.json'); demoSnap = (await r.json()).data || {}; }
+    const key = '/api/doc' + path;
+    if (key in demoSnap) return demoSnap[key];
+    const base = key.split('?')[0];
+    const hit = Object.keys(demoSnap).find((k) => k.split('?')[0] === base);
+    if (hit) return demoSnap[hit];
+    const e = new Error('offline'); e.offline = true; throw e;
+  }
   async function api(path, opts) {
     let r;
     try { r = await fetch(BASE + path, opts ? { ...opts, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opts.body) } : { cache: 'no-store' }); }
-    catch { const e = new Error('offline'); e.offline = true; throw e; }
+    catch { if (!opts) { setMode(false); return demoData(path); } const e = new Error('offline'); e.offline = true; throw e; }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.ok === false) { const e = new Error(j.error || ('HTTP ' + r.status)); e.detail = j; throw e; }
     return j;
   }
-  const setMode = (live) => { modeEl.textContent = live ? 'LIVE · synthetic · ' + new URL(BASE).host : 'BOX OFFLINE · ' + new URL(BASE).host; modeEl.className = 'dx-badge ' + (live ? 'live' : 'off'); };
+  const setMode = (live) => { modeEl.textContent = live ? 'LIVE · synthetic · ' + new URL(BASE).host : 'DEMO · synthetic snapshot'; modeEl.className = 'dx-badge ' + (live ? 'live' : 'off'); };
   const pill = (s, text) => el('span', { class: 'pill ' + s, text: text || s });
   const stPill = (s) => pill(s === 'verified' ? 'fresh' : s === 'stale' ? 'stale' : s === 'draft' || s === 'needs-review' ? 'missing' : '', s);
   const note = () => msg ? el('div', { class: 'dx-note' + (msg.err ? ' err' : ''), role: 'status', text: msg.text }) : null;
