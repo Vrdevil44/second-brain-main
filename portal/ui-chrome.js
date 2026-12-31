@@ -33,7 +33,11 @@
         el('div', 'dr-h', 'Movement, last 24 hours'),
         row('Documents born', c.born, 'kb.html#kb-sec-feed'), row('Revised', c.revised, 'kb.html#kb-sec-feed'), row('Questions answered', c.answered, 'kb.html#kb-sec-findings'), row('Notes ingested', c.dumps, 'kb.html#kb-sec-log'), row('Hands activity', c.hands, 'hands.html'),
         el('div', 'dr-h', 'Health'), ...health.map(([l, n]) => row(l, n, n ? 'kb.html#kb-sec-findings' : null, n ? 'warn' : 'ok')));
-    } catch { host.replaceChildren(el('div', 'dr-h', 'Movement and health'), el('div', 'dr-row', 'Waiting for the backend')); }
+    } catch {
+      // On the public demo there is no backend to wait for; say so, matching app.js demo wording.
+      const local = ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
+      host.replaceChildren(el('div', 'dr-h', 'Movement and health'), el('div', 'dr-row', local ? 'Waiting for the backend' : 'DEMO MODE · synthetic data — live movement runs on the local backend'));
+    }
   }
   setInterval(() => { if (document.body.classList.contains('legend-open')) refresh(); }, 15000);
   document.getElementById('toggle-legend')?.addEventListener('click', () => setTimeout(refresh, 50));

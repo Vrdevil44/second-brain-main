@@ -46,3 +46,10 @@ test('Clean chrome: icon top bar, left slide-out for domains and relations, core
   assert.match(css, /body\.legend-open \.u-left/); assert.match(css, /#vitals-strip \{/);
   assert.match(app, /Core links to the main level/);
 });
+
+test('movement panel fallback: demo host says DEMO MODE, localhost waits for backend', () => {
+  const chrome = readFileSync(new URL('../portal/ui-chrome.js', import.meta.url), 'utf8');
+  assert.match(chrome, /location\.hostname/);
+  assert.match(chrome, /DEMO MODE · synthetic data — live movement runs on the local backend/);
+  assert.match(chrome, /local \? 'Waiting for the backend'/);
+});
