@@ -8288,3 +8288,44 @@ test('112) ask Devanagari state/call/name + Punjabi Gurmukhi/Roman forms answer'
   // Guards: unknown Gurmukhi alone still honest-400s.
   assert.equal(ask('ਸਤਿ').ok, false);
 });
+
+test('113) ask queue/call/place forms in Devanagari and Gurmukhi script answer', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-queue-script-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Queue word fell out of both scripts ("कतार में पहला कौन
+  // है" totals only, "ਕਤਾਰ ਵਿੱਚ ਪਹਿਲਾ ਕਲਾਇੰਟ" matched list),
+  // Gurmukhi call form mapped to pehlan/karan tokens the call
+  // intent does not key on (stray decision card), and script
+  // place/industry names matched nothing. QA-derived from
+  // graph.json: queue head CL-001, top-3 CL-001..CL-003,
+  // Calgary 2 clients, Healthcare 2 clients.
+  assert.match(ask('कतार में पहला कौन है').answer,
+    /Call first: CL-001/);
+  assert.match(ask('कतार के पहले तीन क्लाइंट').answer,
+    /Top 3 in the flagged queue \(10 flagged\): 1\. CL-001/);
+  assert.match(ask('ਕਤਾਰ ਵਿੱਚ ਪਹਿਲਾ ਕਲਾਇੰਟ ਕੌਣ ਹੈ').answer,
+    /Call first: CL-001/);
+  assert.match(ask('ਕਤਾਰ ਦੇ ਪਹਿਲੇ ਤਿੰਨ ਕਲਾਇੰਟ').answer,
+    /Top 3 in the flagged queue \(10 flagged\): 1\. CL-001/);
+  assert.match(ask('ਕਿਹੜੇ ਕਲਾਇੰਟ ਅਧੂਰੇ ਹਨ').answer,
+    /Incomplete records \(7/);
+  assert.match(ask('ਕਿਸ ਕਲਾਇੰਟ ਨੂੰ ਪਹਿਲਾਂ ਕਾਲ ਕਰਾਂ').answer,
+    /Call first: CL-001/);
+  assert.match(ask('कैलगरी के क्लाइंट कितने हैं').answer,
+    /Clients in Calgary, AB \(2\): CL-002/);
+  assert.match(ask('ਕੈਲਗਰੀ ਦੇ ਕਲਾਇੰਟ ਕਿੰਨੇ ਹਨ').answer,
+    /Clients in Calgary, AB \(2\): CL-002/);
+  assert.match(ask('हेल्थकेयर के क्लाइंट कितने हैं').answer,
+    /Clients in Healthcare and dental \(2\): CL-006/);
+  assert.match(ask('ਹੈਲਥਕੇਅਰ ਦੇ ਕਲਾਇੰਟ ਕਿੰਨੇ ਹਨ').answer,
+    /Clients in Healthcare and dental \(2\): CL-006/);
+  // Guards: Roman queue form unchanged, unknown script alone
+  // still honest-400s.
+  assert.match(ask('who is first in the queue').answer,
+    /Call first: CL-001/);
+  assert.equal(ask('ਨਮਸਕਾਰ').ok, false);
+});

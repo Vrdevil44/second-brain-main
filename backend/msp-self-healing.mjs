@@ -1471,7 +1471,15 @@ const DEVANAGARI_WORDS = new Map([
   ["छोटे", "chhote"], ["छोटी", "chhoti"], ["कॉल", "call"],
   ["करूँ", "karu"], ["करूं", "karu"], ["करना", "karna"],
   ["केविन", "kevin"], ["टॉम", "tom"], ["लूसिया", "lucia"],
-  ["हरप्रीत", "harpreet"]
+  ["हरप्रीत", "harpreet"],
+  // Queue + word-number + place/industry names in script
+  // ("कतार में पहला कौन है", "कतार के पहले तीन क्लाइंट",
+  // "कैलगरी/हेल्थकेयर के क्लाइंट"): कतार fell out so the
+  // queue intent never fired, तीन fell out of the slice,
+  // and script place names matched nothing.
+  ["कतार", "queue"], ["तीन", "teen"], ["दो", "do"],
+  ["चार", "chaar"], ["पाँच", "paanch"], ["पांच", "paanch"],
+  ["कैलगरी", "calgary"], ["हेल्थकेयर", "healthcare"]
 ]);
 // Punjabi in Gurmukhi script gets the same treatment onto
 // Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
@@ -1500,7 +1508,7 @@ const GURMUKHI_WORDS = new Map([
   ["ਸਵਾਲ", "sawaal"], ["ਪੁਰਾਣੇ", "purane"],
   ["ਪੁਰਾਣਾ", "purana"], ["ਨਵਾਂ", "nava"],
   ["ਨਵੇਂ", "nave"], ["ਵੱਡਾ", "vadda"],
-  ["ਛੋਟਾ", "chhota"], ["ਪਹਿਲਾਂ", "pehlan"],
+  ["ਛੋਟਾ", "chhota"], ["ਪਹਿਲਾਂ", "pehle"],
   ["ਪਹਿਲੇ", "pehle"], ["ਦੂਜਾ", "dooja"],
   ["ਤੀਜਾ", "teeja"], ["ਟੈਕ", "tech"],
   ["ਲੀਡ", "lead"], ["ਇੰਡਸਟਰੀ", "industry"],
@@ -1509,8 +1517,14 @@ const GURMUKHI_WORDS = new Map([
   ["ਹੇਠਾਂ", "hethan"], ["ਨਹੀਂ", "nahi"],
   ["ਬਿਨਾਂ", "bina"], ["ਬਾਕੀ", "baaki"],
   ["ਅਗਲਾ", "agla"], ["ਕਾਲ", "call"],
-  ["ਕਰਾਂ", "karan"], ["ਕੇਵਿਨ", "kevin"],
-  ["ਹਰਪ੍ਰੀਤ", "harpreet"]
+  // ਪਹਿਲਾਂ/ਕਰਾਂ map onto the canonical pehle/karu the call
+  // intent keys on ("ਕਿਸ ਕਲਾਇੰਟ ਨੂੰ ਪਹਿਲਾਂ ਕਾਲ ਕਰਾਂ" stray
+  // decision card as pehlan/karan); queue, word-number and
+  // place/industry names in script like Devanagari above.
+  ["ਕਰਾਂ", "karu"], ["ਕੇਵਿਨ", "kevin"],
+  ["ਹਰਪ੍ਰੀਤ", "harpreet"], ["ਕਤਾਰ", "queue"],
+  ["ਪਹਿਲਾ", "pehle"], ["ਤਿੰਨ", "teen"],
+  ["ਕੈਲਗਰੀ", "calgary"], ["ਹੈਲਥਕੇਅਰ", "healthcare"]
 ]);
 function transliterateDevanagari(text) {
   let out = text;
@@ -1898,6 +1912,7 @@ const HINGLISH_TOKENS = new Map([
   ["kinne", "many"], ["kinna", "many"], ["kinni", "many"],
   ["dasso", "give"], ["dass", "give"],
   ["kehde", "which"], ["kehda", "which"], ["kehdi", "which"],
+  ["pehlan", "first"], ["karan", "call"],
   ["sab", "all"], ["saare", "all"], ["sabhi", "all"],
   ["saari", "all"], ["saara", "all"],
   ["dikhao", "list"], ["dikha", "list"], ["batao", "give"], ["bata", "give"],
