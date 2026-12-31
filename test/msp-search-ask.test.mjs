@@ -8191,3 +8191,33 @@ test('109) ask grand total / totals / total count forms answer counts exclusive'
   assert.doesNotMatch(ask('total users').answer, /Counts: 10 clients/);
   assert.doesNotMatch(ask('managers total').answer, /Counts: 10 clients/);
 });
+
+test('110) ask Hinglish jod/mila/sankhya/ginati total forms answer counts exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-hinglish-total-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // "kul jod" / "sankhya batao" / "ginati batao" answered
+  // no-match and "sab mila ke" a stray node card: jod/mila/
+  // sankhya/ginati were missing from the Hinglish token map,
+  // and the bare-count guard did not cover combined/number/
+  // give forms. QA-derived from graph.json: 10 clients, 45
+  // nodes, 81 facts, 90 relations, 7 domains.
+  for (const q of ['kul jod', 'sab mila ke', 'sab mila ke kitne clients',
+    'clients ki sankhya', 'sankhya batao', 'ginati batao',
+    'ginti batao', 'clients number', 'number of clients',
+    'count batao', 'all combined', 'combined total']) {
+    assert.match(ask(q).answer,
+      /Counts: 10 clients, 45 nodes, 81 facts, 90 relations, 7 domains \(topics 12, projects 10, people 9, patterns 5, places 5, library 3, systems 1\)\./, q);
+    assert.doesNotMatch(ask(q).answer, /Matched \d+ synthetic/, q);
+    assert.doesNotMatch(ask(q).answer, /No synthetic MSP records matched/, q);
+  }
+  // Guards: metric/group/state total forms keep their paths.
+  assert.doesNotMatch(ask('total users').answer, /Counts: 10 clients/);
+  assert.doesNotMatch(ask('combined users').answer, /Counts: 10 clients/);
+  assert.doesNotMatch(ask('managers total').answer, /Counts: 10 clients/);
+  assert.match(ask('verified clients total').answer,
+    /Verified clients total \(10 of 10/);
+});

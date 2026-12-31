@@ -1964,6 +1964,14 @@ const HINGLISH_TOKENS = new Map([
   ["hisaab", null], ["hisab", null],
   ["har", "each"], ["kul", "total"], ["ausat", "average"],
   ["ausatan", "average"], ["milakar", "combined"], ["umar", "age"],
+  // Hinglish total/count words ("kul jod", "sab mila ke kitne
+  // clients", "clients ki sankhya", "ginati batao"): jod/mila/
+  // sankhya/ginati fell out of the vocabulary into no-match or
+  // a stray node card while kul/milakar already mapped. jod is
+  // the sum/total, mila (ke) is combined like milakar, sankhya
+  // is number, ginati/ginti is count.
+  ["jod", "total"], ["mila", "combined"], ["milake", "combined"],
+  ["sankhya", "number"], ["ginati", "count"], ["ginti", "count"],
   ["farak", "difference"], ["antar", "difference"],
   ["pratishat", "percentage"], ["hissa", "share"],
   ["bilkul", "exactly"], ["dugne", "twice"], ["dugna", "twice"],
@@ -3967,11 +3975,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // grand/totals were missing from the aggregate vocabulary, so
   // they answered no-match, and total/overall/sum beside count
   // trailed the generic matched list.
+  // Combined/number forms are the same bare count ask: Hinglish
+  // "sab mila ke" / "sab mila ke kitne clients" (all+combined
+  // [+many+clients]) trailed a stray place card / client list,
+  // "ginati batao" (count+give) trailed an industry card, and
+  // "clients number" printed totals with no Counts line. The
+  // token-set guard still keeps state/group/metric forms
+  // ("total users", "managers total") on their own paths.
   const wantsBareCount =
     meaningful.some((t) => ["count", "counts", "total", "totals",
-      "grand"].includes(t)) &&
+      "grand", "combined", "number"].includes(t)) &&
     meaningful.every((t) => ["count", "counts", "total", "totals",
-      "grand", "overall", "sum", "clients", "client",
+      "grand", "overall", "sum", "combined", "together", "all",
+      "many", "number", "give", "please", "kindly", "just",
+      "only", "once", "clients", "client",
       "records", "record", "nodes", "node", "things", "thing",
       "facts", "fact", "domains", "domain"].includes(t));
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
