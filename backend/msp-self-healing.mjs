@@ -13156,7 +13156,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // devices minus users; before, the plain devices threshold
   // or node text answered and the gap was dropped.
   const gapIntent = /\bextra\s+devices?\b/.test(lower)
-    || /\bdevices?\s+(?:exceed|exceeds|outnumber|outnumbers)\s+users?\s+by\b/.test(lower)
+    || /\b(?:devices?|users?)\s+(?:exceed|exceeds|outnumber|outnumbers)\s+(?:users?|devices?)\b/.test(lower)
     || /\b(?:device[-\s]?user|devices?\s+and\s+users?)\s+gap\b/.test(lower)
     || /\bgap\s+between\s+devices?\s+and\s+users?\b/.test(lower);
   if (!tierIntent && !maturityIntent && !contractIntent
@@ -13626,6 +13626,27 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return finish(
         `Clients with a device-user gap ${phrase} ${n}${scopeSuffix} (${count}): `
         + `${shown.length ? shown.map((r) => `${r.label} gap ${gapOf(r)} (${r.devices} devices, ${r.users} users)`).join("; ") : "none"}.`,
+        shown);
+    }
+    // Bare exceed/outnumber ("clients where users exceed
+    // devices", "devices outnumber users") wants that
+    // direction's roster; before, the most-devices headline
+    // answered a users-over-devices ask.
+    const exceedMatch = lower.match(
+      /\b(devices?|users?)\s+(?:exceed|exceeds|outnumber|outnumbers)\s+(users?|devices?)\b/);
+    if (exceedMatch && exceedMatch[1][0] !== exceedMatch[2][0]) {
+      const usersLead = exceedMatch[1].startsWith("user");
+      const shown = applyState(scoped.filter((r) =>
+        usersLead ? r.users > r.devices : r.devices > r.users))
+        .sort((a, b) => Math.abs(b.devices - b.users)
+          - Math.abs(a.devices - a.users)
+          || a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      return finish(
+        `Clients with more ${usersLead ? "users than devices" : "devices than users"}${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} (${r.users} users, ${r.devices} devices)`).join("; ") : "none"}.`,
         shown);
     }
   }
@@ -14799,6 +14820,33 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ranked.map((x) => x.r));
     }
     if (!sitesRoleAsk) {
+      // Sites between-range ("clients with sites between 2
+      // and 5", "between 2 and 5 sites", Hinglish "2 se 5
+      // sites wale clients", "2-5 sites") filters the
+      // inclusive band like users/devices/maturity/tier;
+      // before, the whole per-client roster answered, and
+      // the Hinglish form was hijacked by the exact-count
+      // threshold below ("5 sites wale" = exactly 5).
+      const sitesRange = lower.match(
+        /\b(?:sites?\s+)?between\s+(\d+)\s+and\s+(\d+)(?:\s+sites?)?\b/)
+        || lower.match(/\b(\d+)\s+(?:se|aur|and|to)\s+(\d+)\s+(?:sites?\s+)?(?:ke\s+)?beech\b/)
+        || lower.match(/\b(\d+)\s+se\s+(\d+)\s+sites?\s+wale\b/)
+        || lower.match(/\b(\d+)\s*[-–]\s*(\d+)\s+sites?\b/);
+      if (sitesRange) {
+        const lo = Math.min(Number(sitesRange[1]), Number(sitesRange[2]));
+        const hi = Math.max(Number(sitesRange[1]), Number(sitesRange[2]));
+        const shown = pool.filter((r) => r.sites >= lo && r.sites <= hi)
+          .sort((a, b) => b.sites - a.sites
+            || a.shortId.localeCompare(b.shortId));
+        const count = wantsShare
+          ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+          : `${shown.length} of ${pool.length}`;
+        return finish(
+          `${stateLabel}Clients with sites between ${lo} and ${hi}${scopeSuffix} (${count}): `
+          + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`
+          + profileMetricSentence(shown),
+          shown);
+      }
       // Hinglish threshold beside sites ("2 sites wale
       // clients" exact, "2 se zyada sites wale clients",
       // "3 se kam sites wale clients") filters the same way;

@@ -12615,3 +12615,46 @@ test('213) ask contract expiry/joined window, contract duration threshold, ratio
   assert.match(ask('clients with maturity at least 4').answer,
     /Clients with maturity at least 4\/5 \(4 of 10\):/);
 });
+
+test('214) ask sites between-range and bare users/devices exceed direction', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Sites between-range was dropped (whole roster answered)
+  // and Hinglish "2 se 5 sites wale" was hijacked to exactly
+  // 5. QA: sites CL-007 5, CL-008 3, CL-005 2, rest 1, so
+  // 2-5 = 3 clients, 1-2 = 8, 6-9 = none.
+  for (const q of ['clients with sites between 2 and 5',
+    'sites between 2 and 5 clients',
+    'clients with between 2 and 5 sites',
+    '2 se 5 sites wale clients',
+    '2-5 sites clients']) {
+    assert.match(ask(q).answer,
+      /Clients with sites between 2 and 5 \(3 of 10\): CL-007 · Ahmed Medical Clinic 5 sites; CL-008 · Juniper Machining 3 sites; CL-005 · MacLeod & Lindgren Engineering 2 sites\./, q);
+  }
+  assert.match(ask('clients with sites between 1 and 2').answer,
+    /Clients with sites between 1 and 2 \(8 of 10\): CL-005 · MacLeod & Lindgren Engineering 2 sites;/);
+  assert.match(ask('sites between 6 and 9 clients').answer,
+    /Clients with sites between 6 and 9 \(0 of 10\): none\./);
+  // Bare exceed direction was dropped: most-devices headline
+  // answered a users-over-devices ask. QA: every client has
+  // more devices than users, so users-lead is none.
+  assert.match(ask('clients where users exceed devices').answer,
+    /Clients with more users than devices \(0 of 10\): none\./);
+  assert.match(ask('devices outnumber users clients').answer,
+    /Clients with more devices than users \(10 of 10\): CL-002 · Alder Manufacturing \(164 users, 276 devices\);/);
+  // Guards: exact/threshold/roster/group/gap forms keep readings.
+  assert.match(ask('clients with exactly 1 site').answer,
+    /Clients with exactly 1 site \(7 of 10\):/);
+  assert.match(ask('2 sites wale clients').answer,
+    /Clients with exactly 2 sites \(1 of 10\): CL-005/);
+  assert.match(ask('sites per client').answer,
+    /Sites per client: 17 sites across 10 clients:/);
+  assert.match(ask('which tier has the most sites').answer,
+    /Most sites per tier: Tier 2 \(Complete Care\) \(13 sites total\)/);
+  assert.match(ask('devices exceed users by at least 100').answer,
+    /Clients with a device-user gap at least 100 \(1 of 10\): CL-002/);
+});
