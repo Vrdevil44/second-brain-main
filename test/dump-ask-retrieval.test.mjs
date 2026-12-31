@@ -43,6 +43,7 @@ test("Dump note is immediately retrievable through both GET /api/msp/ask and POS
       ...process.env,
       PORT: String(port),
       BRAIN_SYNTHETIC_ONLY: "1",
+      BRAIN_AUTH_FILE: path.join(tmp, "no-auth.json"),
       BRAIN_SYNTHETIC_STATE_FILE: path.join(tmp, "state.json"),
       BRAIN_SYNTHETIC_CHANGELOG_FILE: path.join(tmp, "changelog.jsonl"),
       BRAIN_SYNTHETIC_DUMPS_FILE: path.join(tmp, "dumps.jsonl"),
