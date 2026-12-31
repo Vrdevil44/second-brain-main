@@ -10363,3 +10363,45 @@ test('161) ask profile-group superlative beside state qualifier', (t) => {
   assert.match(ask('tier with most devices').answer,
     /^Most devices by tier:/);
 });
+
+test('162) ask profile-group superlative trailing Hinglish and two states', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-162-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: all 10 clients stale (dated
+  // 2026-11-24, 37d), tier Tier 2 6 / Tier 3 2 / Tier 1+4 1,
+  // maturity 4/5 4, status Active and steady 8; stale and
+  // missing-info pool 7 (Tier 2 4, status Active 5). Before,
+  // the Hinglish trailing superlative ("clients kis tier
+  // mein sabse zyada hain") and two stacked states ("most
+  // stale missing info clients") dropped the superlative:
+  // distribution only for tier, highest-score roster for
+  // maturity, fleet totals or manager roster for status.
+  assert.match(ask('clients kis tier mein sabse zyada hain').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\. Clients by tier:/);
+  assert.match(ask('stale clients kis tier mein sabse zyada hain').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\. Stale Clients by tier:/);
+  assert.match(ask('stale clients kis tier mein sabse kam hain').answer,
+    /^Fewest clients per tier: Tier 1 \(Foundation Care\) and Tier 4 \(Regulated Assurance\) \(1 client each\)\./);
+  assert.match(ask('clients kis maturity mein sabse zyada hain').answer,
+    /^Most clients per maturity score: maturity 4\/5 \(4 clients\)\. Clients by maturity:/);
+  assert.match(ask('clients kis status mein sabse zyada hain').answer,
+    /^Most clients per status: Active and steady \(8 clients\)\. Clients by status:/);
+  assert.match(ask('stale clients kis status mein sabse zyada hain').answer,
+    /^Most clients per status: Active and steady \(8 clients\)\./);
+  assert.match(ask('clients kis contract status mein sabse zyada hain').answer,
+    /^Most clients per contract status: Active and steady \(8 clients\)\./);
+  assert.match(ask('which tier has most stale missing info clients').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(4 clients\)\. Stale and missing info Clients by tier:/);
+  assert.match(ask('which tier has most missing info stale clients').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(4 clients\)\./);
+  assert.match(ask('which status has most stale missing info clients').answer,
+    /^Most clients per status: Active and steady \(5 clients\)\. Clients by status:/);
+  // Guards: metric and value superlatives keep their readings.
+  assert.match(ask('clients kis tier mein sabse zyada devices hain').answer,
+    /^Most devices by tier:/);
+  assert.match(ask('highest maturity').answer,
+    /^Highest maturity: 4\/5 \(4 of 10\):/);
+});

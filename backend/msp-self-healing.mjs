@@ -11216,13 +11216,28 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // the superlative was dropped (distribution only for
     // tier, highest-score roster for maturity, fleet totals
     // for status, expiry list for contract status).
-    const stateQ = String.raw`(?:(?:stale|fresh|flagged|attention|verified|unverified|incomplete|complete|missing(?:\s+info(?:rmation)?)?)\s+)?`;
+    // Two state qualifiers may stack ("most stale missing
+    // info clients"); before, only one counted, so the
+    // superlative was dropped (distribution only for tier,
+    // manager roster for status).
+    const stateQ = String.raw`(?:(?:stale|fresh|flagged|attention|verified|unverified|incomplete|complete|missing(?:\s+info(?:rmation)?)?)(?:\s+and)?\s+){0,2}`;
+    // Hinglish trailing form puts the superlative after the
+    // group ("stale clients kis tier mein sabse zyada hain",
+    // "clients kis status mein sabse kam hain"); before, it
+    // was dropped the same way. A metric word right after
+    // the superlative ("sabse zyada devices") keeps its own
+    // reading, so it is excluded here.
+    const trailing = (word) => new RegExp(
+      String.raw`\bclients?\b[^.]*\bsabse\s+${word}\b(?!\s+(?:devices?|users?|sites?|facts?|relations?|questions?)\b)`)
+      .test(lower);
     if (new RegExp(String.raw`\b(fewest|least|smallest)\s+${stateQ}clients?\b`).test(lower)
-      || new RegExp(String.raw`\bsabse\s+kam\s+${stateQ}clients?\b`).test(lower)) {
+      || new RegExp(String.raw`\bsabse\s+kam\s+${stateQ}clients?\b`).test(lower)
+      || trailing("kam")) {
       return "fewest";
     }
     if (new RegExp(String.raw`\b(most|largest|biggest)\s+${stateQ}clients?\b`).test(lower)
-      || new RegExp(String.raw`\bsabse\s+(zyada|jyada|adhik)\s+${stateQ}clients?\b`).test(lower)) {
+      || new RegExp(String.raw`\bsabse\s+(zyada|jyada|adhik)\s+${stateQ}clients?\b`).test(lower)
+      || trailing("(?:zyada|jyada|adhik)")) {
       return "most";
     }
     return null;
