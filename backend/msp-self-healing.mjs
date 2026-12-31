@@ -9533,14 +9533,76 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
     && !(stateGroup?.state || "").split(/[&|]/).includes("needs-verification")
     && !((stateGroup?.state || "").split(/[&|]/).includes("fresh")
       && side.includes("verification"))) return null;
-  if (!excludedPerson && has("manager", "managers", "manages", "managed",
+  // Scoped exclusion stat ("BC average sites except CL-007",
+  // "healthcare median sites except CL-007", "Lucia average
+  // sites except CL-005"): a region, industry/place target or
+  // person named OUTSIDE the exclusion scopes the pool first,
+  // then the exclusion subtracts inside it, mirroring the
+  // devices/users scoped form the target path already answers.
+  // Before, sites reached this roster path and the scope word
+  // was dropped, so the whole fleet minus the excluded client
+  // answered (or, with a person scope, matched-record noise).
+  const outsideTokens = hasExclusionIntent(tokens) && !negationRole
+    ? exclusionOutsideTokens(tokens, cleanQ) : [];
+  let scopeIds = null;
+  const scopePhrases = [];
+  if (wantsExclusionTotal && outsideTokens.length) {
+    const narrow = (ids, phrase) => {
+      scopeIds = scopeIds === null
+        ? new Set(ids)
+        : new Set([...scopeIds].filter((id) => ids.has(id)));
+      scopePhrases.push(phrase);
+    };
+    const scopePerson = !excludedPerson
+      ? resolveExcludedPerson(nodes, edges, outsideTokens, roleHint)
+      : null;
+    if (scopePerson) {
+      narrow(new Set(scopePerson.clients.map((c) => c.id)),
+        `among ${scopePerson.label}'s clients`);
+    }
+    for (const target of matchClientTargets(nodes, edges, outsideTokens)) {
+      narrow(new Set(edges
+        .filter((e) => e?.type === target.type && e?.target === target.id
+          && typeof e?.source === "string" && e.source.startsWith("client-"))
+        .map((e) => e.source)), `among clients in ${target.label}`);
+    }
+    const REGION_SUFFIXES = [
+      ["BC", ["bc"], ["BC"]], ["Alberta (AB)", ["alberta", "ab"], ["AB"]],
+      ["Washington (WA)", ["washington", "wa"], ["WA"]],
+      ["Oregon (OR)", ["oregon"], ["OR"]],
+      ["Ontario (ON)", ["ontario"], ["ON"]],
+      ["Manitoba (MB)", ["manitoba"], ["MB"]],
+      ["Saskatchewan (SK)", ["saskatchewan"], ["SK"]],
+      ["Quebec (QC)", ["quebec"], ["QC"]],
+      ["California (CA)", ["california"], ["CA"]],
+      ["Texas (TX)", ["texas"], ["TX"]],
+      ["Canada", ["canada", "canadian"], ["BC", "AB", "ON", "MB", "SK", "QC"]],
+      ["USA", ["usa", "america", "american"], ["WA", "OR", "CA", "TX"]]
+    ];
+    const region = REGION_SUFFIXES.find(([, words]) =>
+      words.some((w) => outsideTokens.includes(w))
+      || (words.includes("bc")
+        && ` ${outsideTokens.join(" ")} `.includes(" british columbia ")));
+    if (region) {
+      const placeIds = new Set(nodes
+        .filter((n) => n?.domain === "places"
+          && region[2].some((s) => String(n.label || "").endsWith(`, ${s}`)))
+        .map((n) => n.id));
+      narrow(new Set(edges
+        .filter((e) => e?.type === "LOCATED_IN" && placeIds.has(e.target)
+          && typeof e?.source === "string" && e.source.startsWith("client-"))
+        .map((e) => e.source)), `among clients in ${region[0]}`);
+    }
+  }
+  const hasScope = scopeIds !== null;
+  if (!excludedPerson && !hasScope && has("manager", "managers", "manages", "managed",
     "tech", "lead", "leads")) return null;
   const personNamed = nodes
     .filter((n) => n?.domain === "people")
     .some((p) => String(p.label || "").toLowerCase()
       .split(/[^a-z0-9-]+/).filter(Boolean)
       .some((part) => tokens.includes(part)));
-  if (personNamed && !excludedPerson) return null;
+  if (personNamed && !excludedPerson && !hasScope) return null;
   const clients = nodes
     .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
     .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
@@ -9561,7 +9623,9 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
     .sort((a, b) => a.label.localeCompare(b.label));
   if (!excluded.length && !unknownIds.length && !stateGroup) return null;
   const excludedIds = new Set(excluded.map((c) => c.id));
-  const remaining = clients.filter((c) => !excludedIds.has(c.id));
+  const poolClients = hasScope && wantsExclusionTotal
+    ? clients.filter((c) => scopeIds.has(c.id)) : clients;
+  const remaining = poolClients.filter((c) => !excludedIds.has(c.id));
   if (wantsExclusionTotal && excluded.length) {
     const footprintOf = (clientId) => {
       const node = nodes.find((n) => n?.id === clientId);
@@ -9577,13 +9641,15 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
     const metric = exclusionMetric;
     const remainingSum = remaining.reduce((acc, c) =>
       acc + footprintOf(c.id)[metric], 0);
-    const grandSum = clients.reduce((acc, c) =>
+    const grandSum = poolClients.reduce((acc, c) =>
       acc + footprintOf(c.id)[metric], 0);
     const excludedSum = grandSum - remainingSum;
     const unknownPart = unknownIds.length
       ? ` No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name.`
       : "";
     const excludedNames = excluded.map((c) => c.label).join(" and ");
+    const scopePart = hasScope
+      ? ` ${scopePhrases.join(" and ")}` : "";
     let statText;
     if ((wantsExclusionAverage || wantsExclusionMedian) && remaining.length) {
       const values = remaining.map((c) => footprintOf(c.id)[metric])
@@ -9593,14 +9659,14 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
         ? values[(remaining.length - 1) / 2]
         : (values[remaining.length / 2 - 1] + values[remaining.length / 2]) / 2;
       statText = wantsExclusionAverage && wantsExclusionMedian
-        ? `Average ${metric} excluding ${excludedNames}: ${average} ${metric} per client, median ${median}, across the remaining ${remaining.length} of ${clients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`
+        ? `Average ${metric}${scopePart} excluding ${excludedNames}: ${average} ${metric} per client, median ${median}, across the remaining ${remaining.length} of ${poolClients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`
         : wantsExclusionAverage
-          ? `Average ${metric} excluding ${excludedNames}: ${average} ${metric} per client across the remaining ${remaining.length} of ${clients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`
-          : `Median ${metric} excluding ${excludedNames}: ${median} ${metric} per client across the remaining ${remaining.length} of ${clients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`;
+          ? `Average ${metric}${scopePart} excluding ${excludedNames}: ${average} ${metric} per client across the remaining ${remaining.length} of ${poolClients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`
+          : `Median ${metric}${scopePart} excluding ${excludedNames}: ${median} ${metric} per client across the remaining ${remaining.length} of ${poolClients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`;
     } else if (wantsExclusionAverage || wantsExclusionMedian) {
-      statText = `No ${wantsExclusionAverage ? "average" : "median"} ${metric} to report excluding ${excludedNames}: no clients remain.`;
+      statText = `No ${wantsExclusionAverage ? "average" : "median"} ${metric}${scopePart} to report excluding ${excludedNames}: no clients remain.`;
     } else {
-      statText = `Total ${metric} excluding ${excludedNames}: ${remainingSum} ${metric} across the remaining ${remaining.length} of ${clients.length} clients (${grandSum} ${metric} total minus ${excludedSum} excluded).`;
+      statText = `Total ${metric}${scopePart} excluding ${excludedNames}: ${remainingSum} ${metric} across the remaining ${remaining.length} of ${poolClients.length} clients (${grandSum} ${metric} total minus ${excludedSum} excluded).`;
     }
     return {
       excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
@@ -11610,6 +11676,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         byHolder.get(holder).push(pool.find((r) => r.id === e.source));
       }
       if (byHolder.size) {
+        // Rank by the stat asked for, like the devices/users
+        // role form: an average/median ask lists holders in
+        // that stat's order, not total order, and an ordinal
+        // ask ("second manager by median sites", "top tech
+        // lead by average sites") singles out that distinct
+        // level, ties named together. Before, the ordinal was
+        // dropped and total order answered every stat form.
+        const rankStat = wantsSitesMedian && !wantsSitesAverage
+          ? "median" : wantsSitesAverage ? "average" : "total";
         const holders = [...byHolder.entries()].map(([holder, list]) => {
           const total = list.reduce((sum, r) => sum + r.sites, 0);
           const values = list.map((r) => r.sites).sort((a, b) => a - b);
@@ -11621,11 +11696,39 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             ? `, average ${average} sites per client, median ${median}`
             : wantsSitesAverage ? `, average ${average} sites per client`
             : wantsSitesMedian ? `, median ${median} sites per client` : "";
-          return { holder, list, total, stat };
-        }).sort((a, b) => (b.total - a.total)
+          const rankValue = rankStat === "median" ? median
+            : rankStat === "average" ? Number(average) : total;
+          return { holder, list, total, stat, rankValue };
+        }).sort((a, b) => (b.rankValue - a.rankValue)
+          || (b.total - a.total)
           || a.holder.localeCompare(b.holder));
+        const SITES_ORDINALS = ordinalLookup();
+        const ordinalWord = tokens.find((t) => SITES_ORDINALS[t]);
+        const ordinal = ordinalWord ? SITES_ORDINALS[ordinalWord]
+          : has("top") ? 1 : null;
+        let ordinalPart = "";
+        if (ordinal) {
+          const levels = [...new Set(holders.map((h) => h.rankValue))];
+          const word = ordinalWord
+            ? ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+              ordinalWordFor(parseInt(d, 10)))
+            : "top";
+          const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+          const unit = rankStat === "total"
+            ? "total sites" : `${rankStat} sites per client`;
+          if (ordinal > levels.length) {
+            ordinalPart = `${capWord} distinct level by ${unit} per ${roleGroup.noun}: none, there ${levels.length === 1 ? "is only 1 distinct level" : `are only ${levels.length} distinct levels`} (${levels.join(", ")}). `;
+          } else {
+            const level = levels[ordinal - 1];
+            const picks = holders.filter((h) => h.rankValue === level);
+            const topNames = holders
+              .filter((h) => h.rankValue === levels[0])
+              .map((h) => h.holder).join(" and ");
+            ordinalPart = `${capWord} distinct level by ${unit} per ${roleGroup.noun}: ${picks.map((h) => h.holder).join(" and ")} (${level} ${rankStat === "total" ? "sites total" : "sites per client"}${picks.length > 1 ? " each" : ""}; top level ${levels[0]} held by ${topNames}). `;
+          }
+        }
         return finish(
-          `${stateLabel}Sites by ${roleGroup.noun}${scopeSuffix}: `
+          `${ordinalPart}${stateLabel}Sites by ${roleGroup.noun}${scopeSuffix}: `
           + `${holders.map((h) => `${h.holder} ${h.total} sites across ${h.list.length} client${h.list.length === 1 ? "" : "s"}${h.stat} (${h.list.map((r) => `${r.label} ${r.sites}`).join("; ")})`).join("; ")}.`,
           pool);
       }

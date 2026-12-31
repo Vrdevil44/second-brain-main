@@ -9798,14 +9798,69 @@ test('148) ask sites exclusion stat, sites benchmark subset, manager-group sites
     /Clients above average in sites among those 6 \(2 of 6, average 2\.2 sites per client\): CL-007 .* 5; CL-008 .* 3\./);
   assert.match(ask('Lucia clients above average sites').answer,
     /Clients above average in sites among those 4 \(1 of 4, average 1\.3 sites per client\): CL-005 .* 2\./);
+  // Ranked by the stat asked for since test 149 (average
+  // order Tom 5.0, Harpreet 1.5, Lucia 1.3, Kevin 1.0; median
+  // order Tom 5 first), mirroring the devices role form.
   assert.match(ask('clients by manager average sites').answer,
-    /Sites by manager: Harpreet Gill 6 sites across 4 clients, average 1\.5 sites per client .*; Lucia Fernandez 5 sites across 4 clients, average 1\.3 sites per client .*; Tom Becker 5 sites across 1 client, average 5\.0 sites per client .*; Kevin Nakamura 1 sites across 1 client, average 1\.0 sites per client/);
+    /Sites by manager: Tom Becker 5 sites across 1 client, average 5\.0 sites per client .*; Harpreet Gill 6 sites across 4 clients, average 1\.5 sites per client .*; Lucia Fernandez 5 sites across 4 clients, average 1\.3 sites per client .*; Kevin Nakamura 1 sites across 1 client, average 1\.0 sites per client/);
   assert.match(ask('clients by manager median sites').answer,
-    /Sites by manager: Harpreet Gill 6 sites across 4 clients, median 1 sites per client .*; Tom Becker 5 sites across 1 client, median 5 sites per client/);
+    /Sites by manager: Tom Becker 5 sites across 1 client, median 5 sites per client .*; Harpreet Gill 6 sites across 4 clients, median 1 sites per client/);
   // Guards: plain sites list, person-scoped average and
   // devices exclusion keep their exact readings.
   assert.doesNotMatch(ask('sites per client').answer, /among those|Sites by manager/);
   assert.doesNotMatch(ask('Lucia average sites').answer, /Sites by manager/);
   assert.match(ask('average devices except CL-007').answer,
     /^Average devices excluding CL-007 .* 65\.7 devices per client/);
+});
+
+test('149) ask scoped sites exclusion and ordinal role-group sites', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-149-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: BC 6 clients, 13 sites; minus
+  // CL-007 (5) leaves 8 / 5, average 1.6, median 1. Healthcare
+  // 2 clients, 6 sites; minus CL-007 leaves CL-006, 1.0.
+  // Lucia 4 clients, 5 sites; minus CL-005 (2) leaves 3 / 3,
+  // average 1.0. Alberta 2 clients, 2 sites; minus CL-002
+  // leaves 1.0. Manager median sites: Tom 5, then Harpreet,
+  // Lucia and Kevin tied at 1; average sites Tom 5.0,
+  // Harpreet 1.5, Lucia 1.3, Kevin 1.0; total sites Harpreet
+  // 6, Lucia and Tom tied at 5. Tech lead average sites:
+  // Emily 2.7 top. Before, scoped sites exclusion dropped the
+  // scope and answered the fleet minus the excluded client
+  // (person scope fell into matched-record noise), and the
+  // ordinal beside role-group sites was dropped with holders
+  // listed in total order for every stat form.
+  assert.match(ask('BC average sites except CL-007').answer,
+    /^Average sites among clients in BC excluding CL-007 .* 1\.6 sites per client across the remaining 5 of 6 clients \(8 sites total; 13 total minus 5 excluded\)\.$/);
+  assert.match(ask('BC median sites except CL-007').answer,
+    /^Median sites among clients in BC excluding CL-007 .* 1 sites per client across the remaining 5 of 6 clients/);
+  assert.match(ask('BC total sites except CL-007').answer,
+    /^Total sites among clients in BC excluding CL-007 .* 8 sites across the remaining 5 of 6 clients/);
+  assert.match(ask('healthcare average sites except CL-007').answer,
+    /^Average sites among clients in Healthcare and dental excluding CL-007 .* 1\.0 sites per client across the remaining 1 of 2 clients/);
+  assert.match(ask('Lucia average sites except CL-005').answer,
+    /^Average sites among Lucia Fernandez's clients excluding CL-005 .* 1\.0 sites per client across the remaining 3 of 4 clients \(3 sites total; 5 total minus 2 excluded\)\.$/);
+  assert.match(ask('Alberta average sites except CL-002').answer,
+    /^Average sites among clients in Alberta \(AB\) excluding CL-002 .* 1\.0 sites per client across the remaining 1 of 2 clients/);
+  assert.match(ask('second manager by median sites').answer,
+    /^Second distinct level by median sites per client per manager: Harpreet Gill and Lucia Fernandez and Kevin Nakamura \(1 sites per client each; top level 5 held by Tom Becker\)\. Sites by manager: Tom Becker/);
+  assert.match(ask('third manager by average sites').answer,
+    /^Third distinct level by average sites per client per manager: Lucia Fernandez \(1\.3 sites per client; top level 5 held by Tom Becker\)\./);
+  assert.match(ask('top tech lead by average sites').answer,
+    /^Top distinct level by average sites per client per tech lead: Emily Sorensen \(2\.7 sites per client/);
+  assert.match(ask('second manager by sites').answer,
+    /^Second distinct level by total sites per manager: Lucia Fernandez and Tom Becker \(5 sites total each; top level 6 held by Harpreet Gill\)\./);
+  assert.match(ask('fifth manager by median sites').answer,
+    /^Fifth distinct level by median sites per client per manager: none, there are only 2 distinct levels \(5, 1\)\./);
+  // Guards: bare exclusion, scoped devices exclusion and the
+  // plain role-group sites list keep their exact readings.
+  assert.match(ask('average sites except CL-007').answer,
+    /^Average sites excluding CL-007 .* 1\.3 sites per client across the remaining 9 of 10 clients/);
+  assert.match(ask('BC average devices except CL-007').answer,
+    /Average devices across those 5 clients: 42\.0 per client\.$/);
+  assert.match(ask('clients by manager sites').answer,
+    /^Sites by manager: Harpreet Gill 6 sites across 4 clients \(/);
 });
