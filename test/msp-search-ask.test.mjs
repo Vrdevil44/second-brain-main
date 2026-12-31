@@ -12219,3 +12219,74 @@ test('207) ask busy/light/heavy workload superlatives rank holders', (t) => {
   assert.match(ask('har bande ka workload kitna hai').answer,
     /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\. Clients per manager:/);
 });
+
+test('208) ask capacity/free/work/load/balance and next-client assignment rank holders', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Capacity words were outside the aggregate vocabulary,
+  // so these fell to matched-record noise or a no-match
+  // while "busiest person" answered direct. Person forms
+  // rank every holder across both roles.
+  for (const q of [
+    'who is overloaded',
+    'overloaded kaun hai',
+    'who is overworked',
+    'who has the most work',
+    'sabse zyada kaam kiske paas hai',
+    'sabse zyada load kiske upar hai',
+    'load kis par sabse zyada hai',
+    'team mein sabse busy kaun hai',
+  ]) {
+    assert.match(ask(q).answer,
+      /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe \(4 each, managed \+ tech-led combined\)\./, q);
+  }
+  for (const q of [
+    'who has the most free time',
+    'sabse zyada free kaun hai',
+    'who has spare capacity',
+    'capacity kis ke paas hai',
+    'who is underutilized',
+    'who has the least work',
+    'sabse kam kaam kiske paas hai',
+  ]) {
+    assert.match(ask(q).answer,
+      /Fewest clients overall: Aisha Bello, Chris Petrakis, Kevin Nakamura, Marcus Whitfield and Tom Becker \(1 each, managed \+ tech-led combined\)\./, q);
+  }
+  // Role forms keep their own ranking.
+  assert.match(ask('manageron mein sabse busy kaun hai').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('tech leads mein sabse free kaun hai').answer,
+    /Fewest clients: Aisha Bello and Chris Petrakis and Marcus Whitfield \(1 each\)\./);
+  // Assignment asks land on the fewest-clients managers
+  // with the roster, not one invented winner: Kevin and
+  // Tom hold 1 client each but the heaviest user loads.
+  for (const q of [
+    'who should get the next client',
+    'who can take another client',
+    'naya client kisko dein',
+  ]) {
+    assert.match(ask(q).answer,
+      /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\. Clients per manager:/, q);
+  }
+  // Balance asks show the workload roster.
+  for (const q of [
+    'workload balance kaisa hai',
+    'is workload balanced',
+    'kaam barabar banta hai kya',
+  ]) {
+    assert.match(ask(q).answer,
+      /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\. Clients per manager:/, q);
+  }
+  // Guards: newest-client, team-size and holder paths keep
+  // their answers.
+  assert.match(ask('who has the most clients').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('team size Ahmed ka kitna hai').answer,
+    /CL-007 · Ahmed Medical Clinic: 187 users/);
+  assert.match(ask('busiest person').answer,
+    /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe/);
+});

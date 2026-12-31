@@ -2312,6 +2312,10 @@ const HINGLISH_TOKENS = new Map([
   ["toh", null], ["karo", null], ["kar", null], ["dena", null],
   ["de", null], ["wala", null], ["wale", null], ["wali", null],
   ["paas", null], ["aaj", null], ["abhi", null],
+  // "workload balance kaisa hai" / "workload kaisa hai":
+  // kaisa is filler ("how is it"), unmapped it fell out of
+  // the vocabulary into a no-match.
+  ["kaisa", null], ["kaisi", null], ["kaise", null],
   // "roster" is the list ask ("tech lead roster", "manager
   // roster", "clients roster"): unmapped, it matched the
   // "master roster" words inside a node fact and that card
@@ -2463,6 +2467,17 @@ function normalizeAskTokens(cleanQ) {
     // list as "compliance frameworks" ("compliance labels
     // kaun se hain" fell to matched-record noise).
     .replace(/\bteam\s+size\b/g, "users")
+    // Assignment asks ("who should get the next client",
+    // "who can take another client", "naya client kisko
+    // dein") ask who has spare capacity; they fell to a
+    // decision-record card or matched-record noise. Land
+    // them on the fewest-clients manager ranking, whose
+    // workload totals show the count-vs-users trade-off
+    // instead of naming one winner the data does not have.
+    .replace(/\bwho (?:should get|should take|can take|gets) (?:the )?(?:next|another|new) client\b/g,
+      "fewest busy manager")
+    .replace(/\bnaya client kisko (?:dein|dena|de)\b/g,
+      "fewest busy manager")
     .replace(/\bcompliance\s+labels?\b/g, "compliance frameworks")
     .replace(/\bup[-\s]to[-\s]date\b/g, "fresh")
     // Compound ordinals ("twenty first city") collapse onto the
@@ -2852,6 +2867,85 @@ function normalizeAskTokens(cleanQ) {
       sliced.push("busy");
       continue;
     }
+    // Capacity words are the same workload direction in
+    // plain words: overloaded/overworked is the most-busy
+    // end, underutilized and spare capacity the fewest
+    // end, "sabse zyada free" / "most free time" / bare
+    // "who is free" the lightest load, most/least work
+    // (sabse zyada/kam kaam) and load (sabse zyada load
+    // kiske upar) rank holders, and balance/barabar asks
+    // want the workload roster. All fell to matched-record
+    // noise or a no-match while "busiest person" answered
+    // direct. Normalize onto most/fewest + busy (or the
+    // workload roster) like the busy forms above.
+    if (t === "overloaded" || t === "overworked") {
+      sliced.push("most", "busy");
+      continue;
+    }
+    if (t === "underutilized" || t === "underworked" ||
+        t === "capacity") {
+      sliced.push("fewest", "busy");
+      continue;
+    }
+    if (t === "spare") continue;
+    if (t === "free" &&
+        ["zyada", "jyada"].includes(sliced[sliced.length - 1])) {
+      sliced.pop();
+      if (sliced[sliced.length - 1] === "sabse") sliced.pop();
+      sliced.push("fewest", "busy");
+      continue;
+    }
+    if (t === "free" && expanded.some((x) =>
+        ["who", "kaun", "manager", "managers", "tech"].includes(x))) {
+      sliced.push("fewest", "busy");
+      continue;
+    }
+    if (t === "time" && expanded[i - 1] === "free") continue;
+    if ((t === "work" || t === "kaam") &&
+        expanded[i + 1] === "barabar") {
+      continue;
+    }
+    if (t === "work" || t === "kaam") {
+      const prev = sliced[sliced.length - 1];
+      if (prev === "least") {
+        sliced[sliced.length - 1] = "fewest";
+        sliced.push("busy");
+        continue;
+      }
+      if (prev === "kam") {
+        sliced.pop();
+        if (sliced[sliced.length - 1] === "sabse") sliced.pop();
+        sliced.push("fewest", "busy");
+        continue;
+      }
+      if (["most", "sabse", "zyada", "jyada", "fewest"]
+          .includes(prev)) {
+        sliced.push("busy");
+        continue;
+      }
+    }
+    if (t === "load") {
+      const light = expanded.some((x) =>
+        ["kam", "least", "fewest"].includes(x));
+      sliced.push(light ? "fewest" : "most", "busy");
+      continue;
+    }
+    if (t === "balance" || t === "balanced" || t === "barabar") {
+      sliced.push("workload");
+      continue;
+    }
+    if (t === "banta" || t === "banti") continue;
+    // "team mein sabse busy kaun hai" ranks the people;
+    // "manageron mein sabse busy" is the managers plural.
+    // Both words fell out of the vocabulary into no-match.
+    if (t === "team") {
+      sliced.push("person");
+      continue;
+    }
+    if (t === "manageron") {
+      sliced.push("managers");
+      continue;
+    }
     // Bare "bottom" with no slice N ("bottom managers by
     // devices", "bottom cities by stale clients") is the
     // fewest direction, mirroring bare "top" answering Most;
@@ -2865,7 +2959,16 @@ function normalizeAskTokens(cleanQ) {
     }
     sliced.push(t);
   }
-  return sliced
+  // "who has the most work" / "who has spare capacity"
+  // normalize to who+has+most/fewest+busy, and the has
+  // kept the holder ranking from firing (matched-record
+  // noise answered) while "most work" and "who is
+  // overloaded" answered direct. Has is filler beside the
+  // busy marker; drop it there only.
+  const cleaned = sliced.includes("busy")
+    ? sliced.filter((t) => t !== "has" && t !== "have")
+    : sliced;
+  return cleaned
     .map((t) => (HINGLISH_TOKENS.has(t) ? HINGLISH_TOKENS.get(t) : t))
     .filter(Boolean);
 }
