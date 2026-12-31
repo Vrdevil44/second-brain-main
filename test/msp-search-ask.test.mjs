@@ -11356,3 +11356,31 @@ test('187) ask two-group compare: maturity score vs maturity score', (t) => {
   assert.match(ask('tier 2 vs tier 3 devices').answer,
     /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
 });
+
+test('188) ask two-group compare: stack vs stack', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json RUNS_STACK: ARCH-02 Appliance Continuity
+  // = 3 clients, 225 users, 374 devices, 3 sites; ARCH-01
+  // Harbour Standard = 2 clients, 230 users, 334 devices,
+  // 6 sites; ARCH-03 = 86 devices, ARCH-08 = 65 devices.
+  // Before, both stacks intersected into zero clients.
+  assert.match(ask('How many more devices do ARCH-02 clients have than ARCH-01 clients?').answer,
+    /^ARCH-02 \(Appliance Continuity\) clients have 40 more devices than ARCH-01 \(Harbour Standard\) clients \(ARCH-02 \(Appliance Continuity\) clients 374 vs ARCH-01 \(Harbour Standard\) clients 334\)\./);
+  assert.match(ask('Compare Appliance Continuity and Harbour Standard clients by users').answer,
+    /^ARCH-01 \(Harbour Standard\) clients have 5 more users than ARCH-02 \(Appliance Continuity\) clients/);
+  assert.match(ask('arch-03 vs arch-08 devices').answer,
+    /^ARCH-03 \(Lean Essentials\) clients have 21 more devices than ARCH-08 \(Legacy Mixed\) clients/);
+  assert.match(ask('Which stack has more clients, ARCH-02 or ARCH-01?').answer,
+    /^ARCH-02 \(Appliance Continuity\) clients have 1 more client than ARCH-01 \(Harbour Standard\) clients/);
+  // Guards: single-stack roster and tier compare keep their
+  // own readings.
+  assert.match(ask('ARCH-02 clients').answer,
+    /^Clients running Decision Record DR-ARCH-02: Appliance Continuity \(3\):/);
+  assert.match(ask('tier 2 vs tier 3 devices').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
+});

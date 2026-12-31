@@ -12006,8 +12006,12 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
 // answered only the first side. Maturity score vs maturity
 // score ("how many more devices do maturity 2 clients have
 // than maturity 4 clients?") is the same shape: before, only
-// the first score's roster answered. Manager vs manager stays
-// with the existing person-compare path.
+// the first score's roster answered. Stack vs stack ("how
+// many more devices do ARCH-02 clients have than ARCH-01
+// clients?", "compare Appliance Continuity and Harbour
+// Standard clients by users") is the same shape: before,
+// both stacks intersected into zero clients. Manager vs
+// manager stays with the existing person-compare path.
 function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   if (explicitIds.length) return null;
   const tokens = normalizeAskTokens(cleanQ);
@@ -12026,9 +12030,11 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
   const placeOf = new Map();
   const industryOf = new Map();
+  const stackOf = new Map();
   for (const e of edges) {
     if (e?.type === "LOCATED_IN") placeOf.set(e.source, labelById.get(e.target) || "");
     if (e?.type === "IN_INDUSTRY") industryOf.set(e.source, labelById.get(e.target) || "");
+    if (e?.type === "RUNS_STACK") stackOf.set(e.source, labelById.get(e.target) || "");
   }
   const rows = nodes
     .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
@@ -12036,8 +12042,15 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
       const row = {
         id: n.id, label: String(n.label || n.id),
         place: placeOf.get(n.id) || "",
-        industry: industryOf.get(n.id) || ""
+        industry: industryOf.get(n.id) || "",
+        stack: stackOf.get(n.id) || ""
       };
+      // "Decision Record DR-ARCH-02: Appliance Continuity"
+      const stackMatch = row.stack.match(/(ARCH-\d+):\s*(.+)$/i);
+      if (stackMatch) {
+        row.stackCode = stackMatch[1].toUpperCase();
+        row.stackName = stackMatch[2].trim();
+      }
       row.shortId = row.label.split(" ")[0].toUpperCase();
       row.region = (row.place.match(/,\s*([A-Z]{2})$/) || [])[1] || "";
       for (const f of Array.isArray(n.facts) ? n.facts : []) {
@@ -12105,6 +12118,29 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
       label: d.label,
       members: rows.filter((r) => d.codes.includes(r.region))
     }));
+  }
+  if (!sides && !tierNums.length && !maturityNums.length) {
+    // Stack groups, derived from RUNS_STACK labels. A stack is
+    // named by its code ("ARCH-02") or its full name
+    // ("Appliance Continuity"), in the order named.
+    const stacks = [...new Map(rows.filter((r) => r.stackCode)
+      .map((r) => [r.stackCode, r])).values()]
+      .map((r) => {
+        const codeAt = lower.search(new RegExp(
+          `\\b${r.stackCode.replace("-", "[- ]?")}\\b`, "i"));
+        const nameAt = lower.indexOf(r.stackName.toLowerCase());
+        const at = Math.min(...[codeAt, nameAt]
+          .filter((i) => i >= 0), Number.MAX_SAFE_INTEGER);
+        return { code: r.stackCode, name: r.stackName, at };
+      })
+      .filter((s) => s.at !== Number.MAX_SAFE_INTEGER)
+      .sort((a, b) => a.at - b.at);
+    if (stacks.length === 2) {
+      sides = stacks.map((s) => ({
+        label: `${s.code} (${s.name}) clients`,
+        members: rows.filter((r) => r.stackCode === s.code)
+      }));
+    }
   }
   if (!sides && !tierNums.length) {
     // Industry / status groups, derived from the data so new
