@@ -1745,7 +1745,7 @@ const AGGREGATE_VOCAB = new Set([
   // Queue-position-by-client asks ("what position is CL-007 in
   // the call queue?") also need position; the CL-id token itself
   // is admitted only beside queue (see buildAggregateAnswer).
-  "queue", "position", "front",
+  "queue", "position", "front", "back", "end", "tail",
   // Group-share asks phrased as sitting under a group ("what
   // share of stale users sit under each compliance framework?"):
   // without sit/sits the ask fell out of the vocabulary into a
@@ -2569,8 +2569,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "leads", "share", "percentage", "percent", "proportion",
       "users", "user", "devices", "device", "questions",
       "question"].includes(t));
+  // English/Hinglish tail words beside queue ("back of the
+  // queue", "who is at the end of the queue?", "queue tail
+  // kaun hai?", "last in the queue", "queue ka last client")
+  // name the same tail; before, back/end/tail fell out of the
+  // vocabulary (no-match or stray node cards) and bare last
+  // beside queue answered a generic matched list because
+  // wantsCallFirst never opened without a call token. The
+  // last-verified date phrase and "last N days" windows keep
+  // their own paths (lastIsTail already excludes windows).
   const queueBack = queueEdgeGuard &&
-    meaningful.includes("fewest");
+    (meaningful.includes("fewest") ||
+      meaningful.some((t) => ["back", "end", "tail"].includes(t)) ||
+      (lastIsTail && !lastVerifiedPhrase));
   const queueFront = queueEdgeGuard && !queueBack &&
     (meaningful.includes("front") ||
       meaningful.includes("most"));

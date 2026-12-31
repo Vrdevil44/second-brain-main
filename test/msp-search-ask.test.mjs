@@ -7486,3 +7486,39 @@ test('94) ask bare by-state group form, queue front/back, Hinglish call-first ka
   assert.match(ask('managers by attention share').answer,
     /Share of flagged clients by manager: Harpreet Gill 40\.0% \(4 of 10\)/);
 });
+
+test('95) ask queue tail back/end/tail/last forms', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-queuetail-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Queue tail without peeche/call token: before, back/end/
+  // tail fell out of the vocabulary (no-match, stray node
+  // cards) and bare last beside queue answered a generic
+  // matched list. Tail is CL-010 in id order (QA-derived).
+  for (const q of ['who is at the back of the queue', 'back of the queue',
+    'who is at the end of the queue', 'end of the queue',
+    'queue ke end par kaun hai', 'queue tail kaun hai',
+    'last in the queue', 'who is last in the queue',
+    'queue ka last client kaun hai', 'queue ke last mein kaun hai']) {
+    assert.match(ask(q).answer,
+      /Call last: CL-010 · Johansson Property Management, last in the flagged queue/, q);
+  }
+  // State-scoped tail keeps the scoped pick (missing-info
+  // tail is also CL-010, 7th of 7 missing-info).
+  assert.match(ask('missing queue ke last mein kaun hai').answer,
+    /Call last among missing-info clients: CL-010 · Johansson Property Management, 7th of 7/);
+  // Guards: last-verified date phrase and front forms keep
+  // their own paths; bare by-footprint keeps its leaders
+  // (users Tom Becker 187, devices Kevin Nakamura 276).
+  assert.match(ask('last verified queue').answer,
+    /Last verified: every dated client was last verified on the same date, 2026-11-24/);
+  assert.match(ask('first in the queue').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('managers by users').answer,
+    /Most users by manager: Tom Becker \(187 users/);
+  assert.match(ask('managers by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+});
