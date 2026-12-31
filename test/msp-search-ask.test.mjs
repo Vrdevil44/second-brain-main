@@ -10104,3 +10104,44 @@ test('155) ask Hinglish group/tier threshold and ordinal tier by metric', (t) =>
   assert.match(ask('users by tier').answer,
     /^Clients by tier: Tier 1 \(Foundation Care\) 1, 5 users/);
 });
+
+test('156) ask ordinal maturity/status by metric, Hinglish sites group threshold', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-156-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: maturity users 2/5 246, 3/5
+  // 189, 4/5 125, 1/5 5; status devices Active and steady
+  // 798, At-risk or remediation 58, Legacy contract 7; sites
+  // by city Metro Vancouver 8, Fraser Valley 5, Calgary 2,
+  // Portland 1, Seattle 1; by manager Harpreet Gill 6, Lucia
+  // Fernandez 5, Tom Becker 5, Kevin Nakamura 1. Before,
+  // ordinal maturity/status answered only the distribution
+  // and Hinglish sites thresholds dropped to a most headline.
+  assert.match(ask('second maturity by users').answer,
+    /^Second distinct level by total users per maturity score: maturity 3\/5 \(189 users total across 2 clients; top level 246 held by maturity 2\/5\)\. Clients by maturity:/);
+  assert.match(ask('third maturity by users').answer,
+    /^Third distinct level by total users per maturity score: maturity 4\/5 \(125 users total across 4 clients; top level 246 held by maturity 2\/5\)\./);
+  assert.match(ask('fifth maturity by users').answer,
+    /^Fifth distinct level by total users per maturity score: none, there are only 4 distinct levels \(246, 189, 125, 5\)\./);
+  assert.match(ask('second status by devices').answer,
+    /^Second distinct level by total devices per status: At-risk or remediation \(58 devices total across 1 client; top level 798 held by Active and steady\)\. Clients by status:/);
+  assert.match(ask('fourth status by devices').answer,
+    /^Fourth distinct level by total devices per status: none, there are only 3 distinct levels \(798, 58, 7\)\./);
+  assert.match(ask('3 se zyada sites wale sheher').answer,
+    /^Cities with more than 3 sites \(2 of 5\): Metro Vancouver, BC 8 sites across 4 clients; Fraser Valley, BC 5 sites across 2 clients\./);
+  assert.match(ask('3 se zyada sites wale managers').answer,
+    /^Managers with more than 3 sites \(3 of 4\): Harpreet Gill 6 sites across 4 clients; Lucia Fernandez 5 sites across 4 clients; Tom Becker 5 sites across 1 client\./);
+  assert.match(ask('2 se kam sites wale sheher').answer,
+    /^Cities with fewer than 2 sites \(2 of 5\): Portland, OR 1 sites across 1 client; Seattle, WA 1 sites across 1 client\./);
+  assert.match(ask('kam se kam 5 sites wale sheher').answer,
+    /^Cities with at least 5 sites \(2 of 5\): Metro Vancouver, BC 8 sites across 4 clients; Fraser Valley, BC 5 sites across 2 clients\./);
+  // Guards: bare distributions and English threshold keep readings.
+  assert.match(ask('clients by maturity').answer,
+    /^Clients by maturity: 4\/5 4/);
+  assert.match(ask('clients by status').answer,
+    /^Clients by status: Active and steady 8/);
+  assert.match(ask('cities with more than 3 sites').answer,
+    /^Cities with more than 3 sites \(2 of 5\):/);
+});
