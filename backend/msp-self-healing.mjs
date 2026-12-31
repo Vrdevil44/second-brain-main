@@ -13269,6 +13269,102 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       || has("industry", "industries")
       || has("stack", "stacks", "archetype", "archetypes")
       || has("tier", "tiers");
+    // Ratio beside sites ("devices per site by tier",
+    // "which tier has the most devices per site", "users per
+    // site by manager") ranks aggregate metric/sites per
+    // group, or per client when no group word is present;
+    // before, the sites list answered and the metric word
+    // was dropped, so a devices-per-site ask got site counts.
+    const perSiteMatch = lower.match(/\b(devices?|users?)\s+per\s+sites?\b/);
+    if (perSiteMatch) {
+      const metric = perSiteMatch[1].startsWith("device") ? "devices" : "users";
+      const ratioOf = (list) => {
+        const sites = list.reduce((sum, r) => sum + r.sites, 0);
+        const total = list.reduce((sum, r) => sum + r[metric], 0);
+        return { sites, total, ratio: sites ? total / sites : 0 };
+      };
+      const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
+      const ascending = has("fewest", "least", "lowest", "smallest", "kam")
+        && !has("most", "highest", "largest", "biggest", "sabse");
+      const PER_SITE_ORDINALS = ordinalLookup();
+      const ordWord = tokens.find((t) => PER_SITE_ORDINALS[t]);
+      const ord = ordWord ? PER_SITE_ORDINALS[ordWord]
+        : has("top") ? 1 : null;
+      const group = has("manager", "managers")
+        ? { type: "MANAGED_BY", noun: "manager" }
+        : has("tech") && has("lead", "leads")
+          ? { type: "TECH_LEAD", noun: "tech lead" }
+          : has("city", "cities", "location", "locations")
+            ? { type: "LOCATED_IN", noun: "city" }
+            : has("industry", "industries")
+              ? { type: "IN_INDUSTRY", noun: "industry" }
+              : has("stack", "stacks", "archetype", "archetypes")
+                ? { type: "RUNS_STACK", noun: "stack" }
+                : has("tier", "tiers")
+                  ? { type: null, noun: "tier" }
+                  : null;
+      if (!pool.length) {
+        return finish(
+          `${stateLabel}${metric[0].toUpperCase()}${metric.slice(1)} per site${scopeSuffix}: none (0 ${metric} across 0 sites, 0 clients).`,
+          []);
+      }
+      if (group) {
+        const poolIds = new Set(pool.map((r) => r.id));
+        const byHolder = new Map();
+        if (group.type) {
+          for (const e of edges) {
+            if (e?.type !== group.type || !poolIds.has(e.source)) continue;
+            const holder = labelById.get(e.target) || String(e.target);
+            if (!byHolder.has(holder)) byHolder.set(holder, []);
+            byHolder.get(holder).push(pool.find((r) => r.id === e.source));
+          }
+        } else {
+          for (const r of pool) {
+            const holder = `Tier ${r.tier} (${r.tierName})`;
+            if (!byHolder.has(holder)) byHolder.set(holder, []);
+            byHolder.get(holder).push(r);
+          }
+        }
+        const holders = [...byHolder.entries()].map(([holder, list]) =>
+          ({ holder, list, ...ratioOf(list) }))
+          .sort((a, b) => (ascending ? a.ratio - b.ratio : b.ratio - a.ratio)
+            || a.holder.localeCompare(b.holder));
+        const parts = holders.map((h) =>
+          `${h.holder} ${fmt(h.ratio)} ${metric} per site (${h.total} ${metric} / ${h.sites} sites across ${h.list.length} client${h.list.length === 1 ? "" : "s"})`);
+        let headline = "";
+        if (ord && ord <= holders.length) {
+          const pick = holders[ord - 1];
+          const word = ordWord || "top";
+          headline = `${word[0].toUpperCase()}${word.slice(1)} ${group.noun} by ${metric} per site: ${pick.holder} (${fmt(pick.ratio)} ${metric} per site). `;
+        } else if (has("most", "highest", "largest", "biggest", "sabse",
+          "fewest", "least", "lowest", "smallest", "kam")) {
+          const pick = holders[0];
+          headline = `${ascending ? "Fewest" : "Most"} ${metric} per site per ${group.noun}: ${pick.holder} (${fmt(pick.ratio)} ${metric} per site). `;
+        }
+        return finish(
+          `${stateLabel}${headline}${metric[0].toUpperCase()}${metric.slice(1)} per site by ${group.noun}${scopeSuffix}: ${parts.join("; ")}.`,
+          pool);
+      }
+      const ranked = pool.map((r) => ({ r, ...ratioOf([r]) }))
+        .sort((a, b) => (ascending ? a.ratio - b.ratio : b.ratio - a.ratio)
+          || a.r.shortId.localeCompare(b.r.shortId));
+      const fleet = ratioOf(pool);
+      let headline = "";
+      if (ord && ord <= ranked.length) {
+        const pick = ranked[ord - 1];
+        const word = ordWord || "top";
+        headline = `${word[0].toUpperCase()}${word.slice(1)} client by ${metric} per site: ${pick.r.label} (${fmt(pick.ratio)} ${metric} per site). `;
+      } else if (has("most", "highest", "largest", "biggest", "sabse",
+        "fewest", "least", "lowest", "smallest", "kam")) {
+        const pick = ranked[0];
+        headline = `${ascending ? "Fewest" : "Most"} ${metric} per site: ${pick.r.label} (${fmt(pick.ratio)} ${metric} per site). `;
+      }
+      return finish(
+        `${stateLabel}${headline}${metric[0].toUpperCase()}${metric.slice(1)} per site${scopeSuffix}: `
+        + `${ranked.map((x) => `${x.r.label} ${fmt(x.ratio)} (${x.total} ${metric} / ${x.sites} sites)`).join("; ")}. `
+        + `Fleet average ${fmt(fleet.ratio)} ${metric} per site (${fleet.total} ${metric} / ${fleet.sites} sites across ${pool.length} clients).`,
+        ranked.map((x) => x.r));
+    }
     if (!sitesRoleAsk) {
       const threshold = lower.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);

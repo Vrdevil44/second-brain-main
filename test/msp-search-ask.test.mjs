@@ -11195,3 +11195,31 @@ test('180) ask metric threshold filter inside a resolved scope', (t) => {
   assert.match(ask('average devices in BC').answer,
     /Average devices across those 6 clients: 80\.3 per client\./);
 });
+
+test('183) ask devices/users per site ratio by group and per client', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: tier devices/sites = T4 62/1, T2 700/13,
+  // T3 94/2, T1 7/1. Before, the sites list answered and the
+  // metric word was dropped.
+  assert.match(ask('average devices per site by tier kya hai?').answer,
+    /^Devices per site by tier: Tier 4 \(Regulated Assurance\) 62\.00 devices per site \(62 devices \/ 1 sites across 1 client\); Tier 2 \(Complete Care\) 53\.85 devices per site \(700 devices \/ 13 sites across 6 clients\); Tier 3 \(Advanced Care\) 47\.00 devices per site \(94 devices \/ 2 sites across 2 clients\); Tier 1 \(Foundation Care\) 7\.00 devices per site/);
+  assert.match(ask('which tier has the most devices per site?').answer,
+    /^Most devices per site per tier: Tier 4 \(Regulated Assurance\) \(62\.00 devices per site\)\./);
+  assert.match(ask('second tier by devices per site').answer,
+    /^Second tier by devices per site: Tier 2 \(Complete Care\) \(53\.85 devices per site\)\./);
+  assert.match(ask('fewest devices per site by tier').answer,
+    /^Fewest devices per site per tier: Tier 1 \(Foundation Care\) \(7\.00 devices per site\)\./);
+  // Per-client form: CL-002 276/1 top, fleet 863/17 = 50.76.
+  assert.match(ask('which client has the most devices per site?').answer,
+    /^Most devices per site: CL-002 · Alder Manufacturing \(276\.00 devices per site\)\./);
+  assert.match(ask('devices per site').answer,
+    /Fleet average 50\.76 devices per site \(863 devices \/ 17 sites across 10 clients\)\./);
+  // Guards: plain sites forms keep their own readings.
+  assert.match(ask('sites by tier').answer, /^Sites by tier: Tier 2/);
+  assert.match(ask('which tier has the most sites?').answer, /Most sites per tier: Tier 2/);
+});
