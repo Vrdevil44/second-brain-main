@@ -2708,6 +2708,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           stateGroupKinds[0].words.includes(meaningful[j + 2])) ||
         (["top", "fewest"].includes(t) &&
           stateGroupKinds[0].words.includes(meaningful[j + 1]))) ||
+      // Bare plural by-share state form without a clients
+      // token ("managers by stale share", "cities by stale
+      // share", "tech leads by missing share"): state + group
+      // + by + share is unambiguous; before, the manager/tech
+      // forms answered the clients-sharing-a-holder list and
+      // the city form the bare stale record list, neither with
+      // any share. Hinglish superlative state share ("sabse
+      // zyada stale share wala manager", "sabse kam stale
+      // share wala manager") is the same ask with a direction
+      // word instead of "by"; before, those answered the
+      // client-count headline with no percentage.
+      (meaningful.includes("share") && tokens.includes("by")) ||
+      (meaningful.includes("share") &&
+        meaningful.some((t) => ["most", "fewest", "least",
+          "lowest", "highest"].includes(t))) ||
       meaningful.some((t) => ["second", "third", "fourth", "fifth",
         "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
         "twelfth", "thirteenth", "fourteenth", "fifteenth",

@@ -7332,3 +7332,40 @@ test('91) ask ordinal share headline + client bare share', (t) => {
     /Tom Becker \(272 devices across 1 client, 31\.5%/);
   assert.match(ask('stale queue dikhao').answer, /Stale records \(10, oldest first\): CL-001/);
 });
+
+test('92) ask bare plural by-share state + Hinglish superlative state share', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-stateshare-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, bare plural "managers/cities/tech leads by stale
+  // share" answered the clients-sharing-a-holder list (or the
+  // bare stale record list for cities) with no share at all,
+  // and Hinglish "sabse zyada/kam stale share wala manager"
+  // answered the client-count headline with no percentage.
+  // Engine stale pool at asOf 2026-12-30: all 10 clients;
+  // missing-info pool: 7. QA-derived from graph.json group
+  // sizes: managers Harpreet/Lucia 4, Kevin/Tom 1; cities Metro
+  // Vancouver 4, Calgary/Fraser Valley 2, Portland/Seattle 1;
+  // tech leads Yuki 4, Emily 3, others 1.
+  assert.match(ask('managers by stale share').answer,
+    /Share of stale clients by manager: Harpreet Gill 40\.0% \(4 of 10\); Lucia Fernandez 40\.0% \(4 of 10\); Kevin Nakamura 10\.0% \(1 of 10\); Tom Becker 10\.0% \(1 of 10\)/);
+  assert.match(ask('cities by stale share').answer,
+    /Share of stale clients by city: Metro Vancouver, BC 40\.0% \(4 of 10\); Calgary, AB 20\.0% \(2 of 10\)/);
+  assert.match(ask('tech leads by stale share').answer,
+    /Share of stale clients by tech lead: Yuki Tanabe 40\.0% \(4 of 10\); Emily Sorensen 30\.0% \(3 of 10\)/);
+  assert.match(ask('managers by missing share').answer,
+    /Share of missing info clients by manager: Harpreet Gill 42\.9% \(3 of 7\); Lucia Fernandez 42\.9% \(3 of 7\); Kevin Nakamura 14\.3% \(1 of 7\); Tom Becker 0\.0% \(0 of 7\)/);
+  assert.match(ask('sabse zyada stale share wala manager').answer,
+    /Share of stale clients by manager: Harpreet Gill 40\.0% \(4 of 10\)/);
+  assert.match(ask('sabse kam stale share wala manager').answer,
+    /Share of stale clients by manager: Harpreet Gill 40\.0% \(4 of 10\)/);
+  // Guards: sharing-a-holder, bare stale list and bare-share
+  // footprint ranking keep their own answers.
+  assert.match(ask('which clients share the same manager').answer,
+    /Clients sharing a manager: Harpreet Gill \(4\)/);
+  assert.match(ask('stale queue dikhao').answer, /Stale records \(10, oldest first\): CL-001/);
+  assert.match(ask('top managers by share').answer, /Kevin Nakamura 276 \(32\.0% of all devices\)/);
+});
