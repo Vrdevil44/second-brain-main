@@ -6813,3 +6813,48 @@ test('79) ask word-number slices past twelve (teens, tens, compounds, Hinglish)'
   assert.doesNotMatch(ask('which manager has the most devices?').answer,
     /Top \d+ managers by devices/);
 });
+
+test('80) ask hundred / Hinglish 21+ / first-N slices', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-hundred-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, hundred forms ("top one hundred managers"), Hinglish
+  // past bees ("wale ikkees manager") and first-N slices ("first
+  // fifteen managers") fell into a generic matched list, while
+  // digit forms sliced fine. normalizeAskTokens now parses a
+  // number phrase in slice position (hundred compounds, Hinglish
+  // ikkees..tees + sau) and reads first-N as a top-N slice,
+  // except queue asks. QA-derived from graph.json: managers
+  // Kevin 276, Tom 272, Lucia 187, Harpreet 128 (4 total);
+  // cities ascending Portland 7, Seattle 36, Fraser Valley 86,
+  // Calgary 338, Metro Vancouver 396 (5 total).
+  assert.match(ask('show the top one hundred managers by devices').answer,
+    /Top 100 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices; Lucia Fernandez 187 devices; Harpreet Gill 128 devices\./);
+  assert.match(ask('show the top hundred managers by devices').answer,
+    /Top 100 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the top one hundred and twenty five managers by devices').answer,
+    /Top 125 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the bottom one hundred cities by devices').answer,
+    /Bottom 100 locations by total devices: Portland, OR 7; Seattle, WA 36; Fraser Valley, BC 86; Calgary, AB 338; Metro Vancouver, BC 396\./);
+  assert.match(ask('sabse zyada devices wale ikkees manager dikhao').answer,
+    /Top 21 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('sabse kam devices wale teis city dikhao').answer,
+    /Bottom 23 locations by total devices: Portland, OR 7;/);
+  assert.match(ask('sabse zyada devices wale sau manager dikhao').answer,
+    /Top 100 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the first fifteen managers by devices').answer,
+    /Top 15 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices;/);
+  assert.match(ask('show the first two managers by devices').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
+  // Guards: bare first stays the distinct level, queue asks keep
+  // call-first, most headline unchanged.
+  assert.match(ask('first manager by devices').answer,
+    /First distinct level by devices per manager: Kevin Nakamura/);
+  assert.match(ask('show the first 2 clients to call').answer,
+    /Call first: CL-001/);
+  assert.doesNotMatch(ask('which manager has the most devices?').answer,
+    /Top \d+ managers by devices/);
+});

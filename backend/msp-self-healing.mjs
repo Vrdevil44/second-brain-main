@@ -2085,7 +2085,10 @@ function normalizeAskTokens(cleanQ) {
     ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5,
     chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10,
     gyarah: 11, barah: 12, terah: 13, chaudah: 14, pandrah: 15,
-    solah: 16, satrah: 17, atharah: 18, unnees: 19, bees: 20
+    solah: 16, satrah: 17, atharah: 18, unnees: 19, bees: 20,
+    ikkees: 21, bais: 22, teis: 23, chaubees: 24, pachchees: 25,
+    chhabbees: 26, sattais: 27, atthais: 28, untees: 29, tees: 30,
+    sau: 100
   };
   // Tens words compose with a following ones word ("top twenty
   // five clients", hyphenated "top twenty-five clients"); the
@@ -2094,30 +2097,65 @@ function normalizeAskTokens(cleanQ) {
     twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60,
     seventy: 70, eighty: 80, ninety: 90
   };
+  // Parse a number phrase at expanded[i]: digit, ones/teens,
+  // tens (+ones, spaced or hyphenated), Hinglish words, and
+  // hundred forms ("hundred", "one hundred", "a hundred",
+  // "one-hundred", "one hundred and twenty five"). Returns
+  // { value, next } or null.
+  const parseNumberPhrase = (i) => {
+    const t = expanded[i];
+    if (t === undefined) return null;
+    if (/^\d+$/.test(t)) return { value: Number(t), next: i + 1 };
+    const hyphenHundred = t.match(
+      /^(one|two|three|four|five|six|seven|eight|nine)-hundred$/);
+    const hundreds = hyphenHundred ? NUMBER_WORDS[hyphenHundred[1]]
+      : t === "hundred" ? 1
+      : (NUMBER_WORDS[t] && NUMBER_WORDS[t] < 10 || t === "a") &&
+          expanded[i + 1] === "hundred"
+        ? (t === "a" ? 1 : NUMBER_WORDS[t])
+        : null;
+    if (hundreds !== null) {
+      let next = hyphenHundred || t === "hundred" ? i + 1 : i + 2;
+      if (expanded[next] === "and") next++;
+      const rest = parseNumberPhrase(next);
+      if (rest && rest.value < 100) {
+        return { value: hundreds * 100 + rest.value, next: rest.next };
+      }
+      return { value: hundreds * 100, next: hyphenHundred || t === "hundred" ? i + 1 : i + 2 };
+    }
+    if (TENS_WORDS[t]) {
+      const ones = NUMBER_WORDS[expanded[i + 1]];
+      return ones && ones < 10
+        ? { value: TENS_WORDS[t] + ones, next: i + 2 }
+        : { value: TENS_WORDS[t], next: i + 1 };
+    }
+    const compound = t.match(
+      /^(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(one|two|three|four|five|six|seven|eight|nine)$/);
+    if (compound) {
+      return {
+        value: TENS_WORDS[compound[1]] + NUMBER_WORDS[compound[2]],
+        next: i + 1
+      };
+    }
+    if (NUMBER_WORDS[t]) return { value: NUMBER_WORDS[t], next: i + 1 };
+    return null;
+  };
   const sliced = [];
   for (let i = 0; i < expanded.length; i++) {
     const t = expanded[i];
-    const prev = expanded[i - 1];
-    const inSlice = ["top", "bottom", "last", "wale", "wali", "wala"].includes(prev);
-    if (inSlice && NUMBER_WORDS[t]) {
-      sliced.push(String(NUMBER_WORDS[t]));
-      continue;
-    }
-    if (inSlice && TENS_WORDS[t]) {
-      const ones = NUMBER_WORDS[expanded[i + 1]];
-      if (ones && ones < 10) {
-        sliced.push(String(TENS_WORDS[t] + ones));
-        i++;
-      } else {
-        sliced.push(String(TENS_WORDS[t]));
+    // "first fifteen managers by devices" is a top-N slice, not
+    // the first distinct level; queue asks ("first 2 clients to
+    // call") keep their call-first meaning.
+    const isFirstSlice = t === "first" &&
+      !expanded.some((x) => ["call", "queue"].includes(x));
+    if (["top", "bottom", "last", "wale", "wali", "wala"].includes(t) ||
+        isFirstSlice) {
+      const parsed = parseNumberPhrase(i + 1);
+      if (parsed) {
+        sliced.push(isFirstSlice ? "top" : t, String(parsed.value));
+        i = parsed.next - 1;
+        continue;
       }
-      continue;
-    }
-    const compound = inSlice && t.match(
-      /^(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(one|two|three|four|five|six|seven|eight|nine)$/);
-    if (compound) {
-      sliced.push(String(TENS_WORDS[compound[1]] + NUMBER_WORDS[compound[2]]));
-      continue;
     }
     sliced.push(t);
   }
