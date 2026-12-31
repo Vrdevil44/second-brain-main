@@ -11599,7 +11599,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // forms ("second manager by sites") keep their path below.
     const sitesRoleAsk = has("manager", "managers")
       || (has("tech") && has("lead", "leads"))
-      || has("city", "cities", "location", "locations");
+      || has("city", "cities", "location", "locations")
+      || has("industry", "industries");
     if (!sitesRoleAsk) {
       const threshold = lower.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);
@@ -11735,13 +11736,20 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // "second city by average sites"): before, the city word
     // was dropped and the client-level most/ordinal/list
     // answered a question about cities with a client name.
+    // Industry groups over IN_INDUSTRY the same way ("which
+    // industry has the most sites?", "sites by industry",
+    // "industries with more than 3 sites"): before, the
+    // industry word was dropped and the client-level forms
+    // answered an industry question with a client name.
     const roleGroup = has("manager", "managers")
       ? { type: "MANAGED_BY", noun: "manager", plural: "Managers" }
       : has("tech") && has("lead", "leads")
         ? { type: "TECH_LEAD", noun: "tech lead", plural: "Tech leads" }
         : has("city", "cities", "location", "locations")
           ? { type: "LOCATED_IN", noun: "city", plural: "Cities" }
-          : null;
+          : has("industry", "industries")
+            ? { type: "IN_INDUSTRY", noun: "industry", plural: "Industries" }
+            : null;
     if (roleGroup && pool.length) {
       const poolIds = new Set(pool.map((r) => r.id));
       const byHolder = new Map();

@@ -9942,3 +9942,40 @@ test('151) ask group sites by city, holder most/fewest/threshold', (t) => {
   assert.match(ask('second manager by sites').answer,
     /^Second distinct level by total sites per manager: Lucia Fernandez and Tom Becker/);
 });
+
+test('152) ask group sites by industry', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-152-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json IN_INDUSTRY + sites:
+  // Healthcare and dental 6 across 2 clients, Manufacturing
+  // and distribution 5 across 3, Engineering and architecture
+  // 2 across 1, four industries 1 each (7 industries, 17
+  // sites). Before, the industry word was dropped and
+  // client-level forms named a client for an industry
+  // question ("which industry has the most sites?" -> CL-007).
+  assert.match(ask('which industry has the most sites?').answer,
+    /^Most sites per industry: Healthcare and dental \(6 sites total\)\. Sites by industry: Healthcare and dental 6 sites across 2 clients \(/);
+  assert.match(ask('sites by industry').answer,
+    /^Sites by industry: Healthcare and dental 6 sites across 2 clients .*; Manufacturing and distribution 5 sites across 3 clients .*; Engineering and architecture 2 sites across 1 client/);
+  assert.match(ask('second largest industry by sites').answer,
+    /^Second distinct level by total sites per industry: Manufacturing and distribution \(5 sites total; top level 6 held by Healthcare and dental\)\./);
+  assert.match(ask('which industry has the fewest sites?').answer,
+    /^Fewest sites per industry: Accounting and finance and Nonprofit and Real estate and property management and Retail and hospitality \(1 sites total each\)\./);
+  assert.match(ask('industries with more than 3 sites').answer,
+    /^Industries with more than 3 sites \(2 of 7\): Healthcare and dental 6 sites across 2 clients; Manufacturing and distribution 5 sites across 3 clients\.$/);
+  assert.match(ask('industries with fewer than 2 sites').answer,
+    /^Industries with fewer than 2 sites \(4 of 7\): /);
+  assert.match(ask('average sites by industry').answer,
+    /^Sites by industry: Healthcare and dental 6 sites across 2 clients, average 3\.0 sites per client/);
+  // Guards: client-level, city group and named-industry
+  // scope forms keep their exact readings.
+  assert.match(ask('which client has the most sites?').answer,
+    /^Most sites: CL-007 .* \(5 sites, 17 sites across 10 clients\)\.$/);
+  assert.match(ask('which city has the most sites?').answer,
+    /^Most sites per city: Metro Vancouver, BC \(8 sites total\)\./);
+  assert.match(ask('healthcare average sites').answer,
+    /^Sites per client \(in Healthcare and dental\): 6 sites across 2 clients:/);
+});
