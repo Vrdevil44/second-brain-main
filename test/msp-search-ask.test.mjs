@@ -10779,3 +10779,41 @@ test('171) ask single-client footprint direct, structured flag exposed', (t) => 
   // Guard: a non-footprint ask carries no footprint flag.
   assert.equal(ask('most users except Alder').clientFootprint, null);
 });
+
+test('172) ask ratio superlative beside exclusion + hissa share by ID', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-172-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Ratio superlative beside an exclusion ranks the remaining
+  // pool; before, the excluded client's own footprint card (ID
+  // form) or a doc hit (name form) answered. CL-008 and CL-010
+  // tie at 2.00, so excluding Juniper leaves Johansson on top.
+  assert.match(ask('most devices per user except CL-008').answer,
+    /^Most devices per user \(excluding CL-008 · Juniper Machining\): CL-010 · Johansson Property Management \(2\.00 devices per user, 4 devices, 2 users\)\./);
+  assert.match(ask('sabse zyada devices per user wala client Juniper ke alawa kaun hai').answer,
+    /^Most devices per user \(excluding CL-008 · Juniper Machining\): CL-010 · Johansson Property Management \(2\.00 devices per user/);
+  assert.match(ask('second most devices per user except CL-008').answer,
+    /^Second most devices per user \(excluding CL-008 · Juniper Machining\): CL-001 · Rossi Fabrication \(1\.71 devices per user, 36 devices, 21 users\)\./);
+  assert.match(ask('sabse kam devices per user wala client CL-005 ke alawa kaun hai').answer,
+    /^Fewest devices per user \(excluding CL-005 · MacLeod & Lindgren Engineering\): CL-003 · Rossi Foundation \(1\.40 devices per user, 7 devices, 5 users\)\./);
+  assert.equal(ask('most devices per user except CL-008').clientFootprint, null);
+  // Hinglish hissa by ID is a share ask, not a combined count.
+  const hissa = ask('CL-001 ka hissa kitna hai kul devices mein');
+  assert.match(hissa.answer,
+    /^CL-001 · Rossi Fabrication has 36 devices, which is 4\.2% of all devices \(36 of 863/);
+  assert.equal(hissa.clientFootprint?.clientId, 'CL-001');
+  assert.match(ask('CL-001 ka hissa kitna hai kul users mein').answer,
+    /21 users, which is 3\.7% of all users \(21 of 565/);
+  assert.match(ask('CL-002 ka hissa kitna hai').answer,
+    /276 devices, which is 32\.0% of all devices \(276 of 863/);
+  // Guards: unscoped ratio superlative and plain ID ratio keep
+  // their aggregate / direct paths.
+  assert.match(ask('which client has the most devices per user').answer,
+    /Highest devices per user: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(2\.00 devices per user each\)/);
+  assert.match(ask('CL-001 ka devices per user kitna hai').answer,
+    /^CL-001 · Rossi Fabrication: 1\.71 devices per user \(36 devices, 21 users\)\./);
+});

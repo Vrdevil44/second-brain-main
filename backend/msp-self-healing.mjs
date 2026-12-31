@@ -9640,7 +9640,22 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
-  const metric = has("devices", "device") && !has("users", "user", "sites", "site")
+  // Ratio superlative beside a scope ("most devices per user
+  // except Juniper", Hinglish "sabse zyada devices per user
+  // wala client CL-008 ke alawa", "lowest devices per user
+  // except CL-005") ranks the same scoped pool by the ratio;
+  // before, both metrics named meant no metric here and the
+  // excluded client's own footprint card (or a doc hit)
+  // answered. Unscoped ratio superlatives still return null
+  // below and keep the aggregate ratio path.
+  const ratioMatch = cleanQ.toLowerCase()
+    .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+  const ratioPair = ratioMatch && ratioMatch[1][0] !== ratioMatch[2][0]
+    ? { num: ratioMatch[1].startsWith("device") ? "devices" : "users",
+        den: ratioMatch[2].startsWith("device") ? "devices" : "users" }
+    : null;
+  const metric = ratioPair ? "ratio"
+    : has("devices", "device") && !has("users", "user", "sites", "site")
     ? "devices"
     : has("users", "user") && !has("devices", "device", "sites", "site") ? "users"
     : has("sites", "site") && !has("devices", "device", "users", "user") ? "sites" : null;
@@ -9666,8 +9681,9 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
   // and the matched-record list answered, naming the excluded
   // client first. Unscoped share asks still return null below
   // (no state, no exclusion) and keep the edge/ordinal paths.
-  const wantsShare = has("share", "percentage", "percent", "proportion");
-  if (has("per", "rank", "ranked",
+  const wantsShare = !ratioPair
+    && has("share", "percentage", "percent", "proportion");
+  if (has(...(ratioPair ? [] : ["per"]), "rank", "ranked",
     "ranking", "top",
     "tier", "tiers", "city", "cities", "industry", "industries",
     "manager", "managers", "stack", "stacks", "region", "regions",
@@ -9749,41 +9765,57 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
   const direction = ordinal > 1
     ? `${ordinalWord[0].toUpperCase()}${ordinalWord.slice(1)} ${most ? "most" : "fewest"}`
     : most ? "Most" : "Fewest";
-  if (!pool.length) {
+  const metricLabel = ratioPair
+    ? `${ratioPair.num} per ${ratioPair.den === "users" ? "user" : "device"}`
+    : metric;
+  const valueOf = (r) => ratioPair
+    ? (r[ratioPair.den] > 0 ? r[ratioPair.num] / r[ratioPair.den] : null)
+    : r[metric];
+  const rankedPool = pool.filter((r) => valueOf(r) !== null);
+  if (!rankedPool.length) {
     return {
-      text: `${unknownPart}${direction} ${metric}${scope}: no clients in that set to name.`,
+      text: `${unknownPart}${direction} ${metricLabel}${scope}: no clients in that set to name.`,
       clientIds: []
     };
   }
-  const levels = [...new Set(pool.map((r) => r[metric]))]
+  const levels = [...new Set(rankedPool.map((r) =>
+    Math.round(valueOf(r) * 1e9) / 1e9))]
     .sort((a, b) => most ? b - a : a - b);
   if (ordinal > levels.length) {
     return {
-      text: `${unknownPart}${direction} ${metric}${scope}: no ${ordinalWord} level, only ${levels.length} distinct ${metric} level(s) among those ${pool.length} clients.`,
-      clientIds: pool.map((r) => r.id)
+      text: `${unknownPart}${direction} ${metricLabel}${scope}: no ${ordinalWord} level, only ${levels.length} distinct ${metricLabel} level(s) among those ${rankedPool.length} clients.`,
+      clientIds: rankedPool.map((r) => r.id)
     };
   }
   const extreme = levels[ordinal - 1];
-  const winners = pool.filter((r) => r[metric] === extreme);
+  const winners = rankedPool.filter((r) =>
+    Math.abs(valueOf(r) - extreme) < 1e-9);
   const other = metric === "devices" ? "users" : "devices";
-  const ranked = [...pool].sort((a, b) =>
-    (most ? b[metric] - a[metric] : a[metric] - b[metric])
+  const ranked = [...rankedPool].sort((a, b) =>
+    (most ? valueOf(b) - valueOf(a) : valueOf(a) - valueOf(b))
     || a.label.localeCompare(b.label));
   // Share beside the scoped winner states BOTH denominators,
   // labelled: the whole fleet and the scoped pool the ranking
   // ran in ("except" redefines the universe, so one bare
   // percentage would be ambiguous). Same pool as fleet (an
   // unknown exclusion subtracted nothing) states it once.
-  const fleetTotal = rows.reduce((acc, r) => acc + r[metric], 0);
-  const poolTotal = pool.reduce((acc, r) => acc + r[metric], 0);
+  const fleetTotal = ratioPair ? 0
+    : rows.reduce((acc, r) => acc + r[metric], 0);
+  const poolTotal = ratioPair ? 0
+    : rankedPool.reduce((acc, r) => acc + r[metric], 0);
   const sharePart = wantsShare
     ? `, ${sharePercent(extreme, fleetTotal)} of all ${metric} (${extreme} of ${fleetTotal})${poolTotal !== fleetTotal ? `, ${sharePercent(extreme, poolTotal)} of the ${poolTotal} ${metric} in that set` : ""}`
     : "";
   const metricWord = (value) =>
     metric === "sites" && value === 1 ? "site" : metric;
+  const fmtValue = (r) => ratioPair
+    ? (Math.round(valueOf(r) * 100) / 100).toFixed(2)
+    : String(valueOf(r));
   return {
-    text: `${unknownPart}${direction} ${metric}${scope}: ${winners.map((r) => `${r.label} (${r[metric]} ${metricWord(r[metric])}${sharePart}, ${r[other]} ${other})`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${pool.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
-    clientIds: pool.map((r) => r.id)
+    text: ratioPair
+      ? `${unknownPart}${direction} ${metricLabel}${scope}: ${winners.map((r) => `${r.label} (${fmtValue(r)} ${metricLabel}, ${r.devices} devices, ${r.users} users)`).join("; ")}. ${metricLabel[0].toUpperCase()}${metricLabel.slice(1)} per client among those ${rankedPool.length} clients: ${ranked.map((r) => `${r.label} ${fmtValue(r)}`).join("; ")}.`
+      : `${unknownPart}${direction} ${metric}${scope}: ${winners.map((r) => `${r.label} (${r[metric]} ${metricWord(r[metric])}${sharePart}, ${r[other]} ${other})`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${rankedPool.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
+    clientIds: rankedPool.map((r) => r.id)
   };
 }
 // Roster exclusion without a person ("list all clients except
@@ -13316,14 +13348,24 @@ export function askSyntheticRecords({
     && !siblingClients && !rosterExclusion && !connections && !clientRelation) {
     const rawLower = search.q.toLowerCase();
     const ratioAsk = rawLower.match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
-    const shareAsk = /\b(percentage|percent|share|pratishat)\b/.test(rawLower);
+    // Hinglish "hissa" is the share word ("CL-001 ka hissa
+    // kitna hai kul devices mein"); without it the ID form
+    // answered the combined count, while the name form
+    // already read hissa as share through normalization.
+    const shareAsk = /\b(percentage|percent|share|pratishat|hissa)\b/.test(rawLower)
+      || rawLower.includes("हिस्सा");
     const countAsk = /\b(users?|devices?|footprint)\b/.test(rawLower);
     // queue/call keep the flagged-queue position path: "what
     // position is CL-007 in the call queue?" is a queue place,
     // not a users rank.
     const otherIntent = /\b(manager|manages|tech|lead|location|located|city|stack|industry|stale|fresh|missing|question|attention|changed|connections?|relations?|facts?|queue|call)\b/.test(rawLower);
     const rankAsk = /\b(rank|ranked|ranking|position)\b/.test(rawLower);
-    if ((ratioAsk || shareAsk || countAsk || rankAsk) && !otherIntent) {
+    // A superlative/ordinal beside an exclusion ("most
+    // devices per user except CL-008") ranks the remaining
+    // pool in the metric-superlative builder; the named ID
+    // is what leaves out, never this client's own card.
+    const rankingIntent = /\b(except|excluding|alawa|chhod|chhodkar|most|fewest|least|highest|lowest|sabse|second|third|fourth|fifth)\b/.test(rawLower);
+    if ((ratioAsk || shareAsk || countAsk || rankAsk) && !otherIntent && !rankingIntent) {
       const rows = (graph?.nodes || [])
         .filter((n) => String(n?.id || "").startsWith("client-"))
         .map((n) => {
