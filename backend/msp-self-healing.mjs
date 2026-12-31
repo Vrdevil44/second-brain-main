@@ -4189,7 +4189,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     !meaningful.some((t) => ["manager", "managers", "manages", "managed",
       "tech", "lead", "leads", "facts", "fact", "relations", "relation",
       "connections", "connection", "connected", "users", "user",
-      "devices", "device", "biggest", "largest", "smallest",
+      "devices", "device", "sites", "site", "biggest", "largest", "smallest",
       "locations", "location", "cities", "city", "regions", "region",
       "industries", "industry", "stacks", "stack", "archetypes",
       "archetype", "standards", "standard", "compliance", "frameworks",
@@ -4201,7 +4201,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     !meaningful.some((t) => ["manager", "managers", "manages", "managed",
       "tech", "lead", "leads", "facts", "fact", "relations", "relation",
       "connections", "connection", "connected", "users", "user",
-      "devices", "device", "biggest", "largest", "smallest",
+      "devices", "device", "sites", "site", "biggest", "largest", "smallest",
       // A named grouping owns the ranking: "which city/industry/stack
       // has the most clients?" is the edge-group answer, not managers.
       // "which client has the most open questions?" ranks clients
@@ -5566,11 +5566,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     (meaningful.some((t) => ["users", "user"].includes(t)) &&
       meaningful.some((t) => ["devices", "device"].includes(t)) &&
       meaningful.some((t) => ["plus", "combined", "together", "total"].includes(t))));
+  // A bare sites ask ("which client has the most sites", "total
+  // sites across all clients", "average sites per client") ranks
+  // by the site count in the footprint fact; before, "sites"
+  // fell into the users metric and the most/total/average users
+  // headline answered a sites question. Sites beside users or
+  // devices keeps those metrics (ratio/per-site forms own it).
   const footprintMetric = wantsCombinedFootprint
     ? "users+devices"
     : meaningful.some((t) => ["devices", "device"].includes(t))
       ? "devices"
-      : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users"
+      : meaningful.some((t) => ["sites", "site"].includes(t)) &&
+          !meaningful.some((t) => ["users", "user"].includes(t)) ? "sites"
+      : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest"].includes(t)) ? "users"
       // Bare "by ratio" ("last manager by ratio") names neither
       // metric; admit it on the devices-per-user convention so
       // the ratio branches below can rank it. Bare by-share
@@ -5592,17 +5600,20 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const node = nodeById.get(r.clientId);
       let users = null;
       let devices = null;
+      let sites = null;
       for (const f of Array.isArray(node?.facts) ? node.facts : []) {
-        const m = String(f?.text || "").match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        const m = String(f?.text || "").match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices(?:\s+across\s+(\d+)\s+site)?/);
         if (m) {
           users = Number(m[1].replace(/,/g, ""));
           devices = Number(m[2].replace(/,/g, ""));
+          sites = m[3] ? Number(m[3]) : 0;
           break;
         }
       }
-      return { clientId: r.clientId, label: r.label, users, devices,
+      return { clientId: r.clientId, label: r.label, users, devices, sites,
         count: footprintMetric === "devices" ? devices
           : footprintMetric === "users" ? users
+            : footprintMetric === "sites" ? sites
             : (users !== null && devices !== null ? users + devices : null) };
     }).filter((r) => r.count !== null)
       .sort((a, b) => (b.count - a.count) || String(a.clientId).localeCompare(String(b.clientId)));
@@ -13268,6 +13279,20 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         : 0;
       return finish(
         `Average maturity${scopeSuffix}: ${avg}/5 across ${pool.length} clients.`,
+        pool);
+    }
+    // "median maturity score" wants the median score itself;
+    // before, only the distribution roster answered and the
+    // median was never named (average already had its branch).
+    if (has("median") && !profileMetric && !profileRatio && pool.length) {
+      const scores = pool.map((r) => r.maturity).sort((a, b) => a - b);
+      const mid = Math.floor(scores.length / 2);
+      const median = scores.length % 2
+        ? scores[mid] : (scores[mid - 1] + scores[mid]) / 2;
+      const avg = Math.round((scores.reduce((sum, v) => sum + v, 0)
+        / scores.length) * 100) / 100;
+      return finish(
+        `Median maturity${scopeSuffix}: ${median}/5 across ${pool.length} clients (average ${avg}/5).`,
         pool);
     }
     // Hinglish superlatives normalize before this builder runs:

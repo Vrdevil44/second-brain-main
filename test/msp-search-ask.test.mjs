@@ -11736,3 +11736,41 @@ test('197) ask named contract start-first + duration pair/three', (t) => {
   assert.match(ask('which client has the longest contract').answer,
     /^Longest contract duration: CL-001 · Rossi Fabrication/);
 });
+
+test('198) ask bare sites metric + median maturity', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json footprint facts: Ahmed 5 sites, Juniper 3,
+  // MacLeod & Lindgren 2, the other seven 1 each (17 total,
+  // average 1.7, median 1). Before: "sites" fell into the users
+  // metric, so most/total/average/median users answered, and
+  // "which client has the most sites" also dragged in the
+  // clients-per-manager ranking.
+  assert.match(ask('which client has the most sites').answer,
+    /^Most sites: CL-007 · Ahmed Medical Clinic \(5 sites, 17 sites across 10 clients\)\./);
+  assert.doesNotMatch(ask('which client has the most sites').answer,
+    /Clients per manager/);
+  assert.match(ask('kis client ke sabse zyada sites hain').answer,
+    /^Most sites: CL-007 · Ahmed Medical Clinic \(5 sites, 17 sites across 10 clients\)\./);
+  assert.match(ask('total sites across all clients').answer,
+    /^Sites per client: 17 sites across 10 clients: CL-007 · Ahmed Medical Clinic 5;/);
+  assert.match(ask('average sites per client').answer,
+    /Average sites across those 10 clients: 1\.7 per client\./);
+  assert.match(ask('median sites per client').answer,
+    /Median sites across those 10 clients: 1 per client\./);
+  // Guards: users and manager rankings keep their readings.
+  assert.match(ask('which client has the most users').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)/);
+  assert.match(ask('who has the most clients').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  // Median maturity: scores 4,4,4,4,3,3,2,2,2,1 -> median 3,
+  // average 2.9. Before, only the distribution roster answered.
+  assert.match(ask('median maturity score').answer,
+    /^Median maturity: 3\/5 across 10 clients \(average 2\.9\/5\)\./);
+  assert.match(ask('average maturity score kya hai').answer,
+    /^Average maturity: 2\.9\/5 across 10 clients\./);
+});
