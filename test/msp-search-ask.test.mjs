@@ -10857,3 +10857,66 @@ test('173) ask ratio superlative inside positive scope', (t) => {
   assert.match(ask('most devices among Lucia clients').answer,
     /Largest client by devices among those 4 clients: CL-005/);
 });
+
+test('174) ask threshold-scoped superlative + bare active clients', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-174-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Threshold scope was dropped: the >50-user pool answered
+  // with the fleet-wide ratio winners CL-008/CL-010 (2 users
+  // each), and the raw form swapped the threshold metric
+  // ("most devices among clients with more than 50 users"
+  // listed >50-device clients). QA-derived from graph.json:
+  // >50 users = CL-002 1.68, CL-007 1.45, CL-005 1.32.
+  assert.match(ask('most devices per user among clients with more than 50 users').answer,
+    /^Most devices per user \(clients with more than 50 users\): CL-002 · Alder Manufacturing \(1\.68 devices per user, 276 devices, 164 users\)\./);
+  assert.match(ask('second most devices per user among clients with more than 50 users').answer,
+    /^Second most devices per user \(clients with more than 50 users\): CL-007 · Ahmed Medical Clinic \(1\.45 devices per user/);
+  assert.match(ask('fewest devices per user among clients with fewer than 50 users').answer,
+    /^Fewest devices per user \(clients with fewer than 50 users\): CL-003 · Rossi Foundation \(1\.40 devices per user, 7 devices, 5 users\)\./);
+  assert.match(ask('sabse zyada devices per user 50 se zyada users wale clients mein').answer,
+    /^Most devices per user \(clients with more than 50 users\): CL-002/);
+  assert.match(ask('most devices per user among clients with 50+ users').answer,
+    /^Most devices per user \(clients with at least 50 users\): CL-002/);
+  // "at least" is a threshold phrase, not a direction word.
+  assert.match(ask('most devices per user among clients with at least 40 users').answer,
+    /^Most devices per user \(clients with at least 40 users\): CL-002 · Alder Manufacturing \(1\.68/);
+  assert.match(ask('most users per device among clients with more than 50 devices').answer,
+    /^Most users per device \(clients with more than 50 devices\): CL-005 · MacLeod & Lindgren Engineering \(0\.76 users per device/);
+  assert.match(ask('most devices among clients with more than 50 users').answer,
+    /^Most devices \(clients with more than 50 users\): CL-002 · Alder Manufacturing \(276 devices, 164 users\)\./);
+  assert.match(ask('fewest devices among clients with more than 50 users').answer,
+    /^Fewest devices \(clients with more than 50 users\): CL-005/);
+  assert.match(ask('sabse zyada devices 50 se zyada users wale clients mein').answer,
+    /^Most devices \(clients with more than 50 users\): CL-002/);
+  assert.match(ask('most devices per user among clients with more than 500 users').answer,
+    /^No clients with more than 500 users to rank\./);
+  assert.ok(ask('most devices per user among clients with more than 50 users').metricSuperlative);
+  // Bare "active clients" is the Active-and-steady roster
+  // (8 of 10); before, the Aldercrest systems card answered.
+  assert.match(ask('how many active clients are there').answer,
+    /^Active and steady clients \(8 of 10\):/);
+  assert.match(ask('which clients are active').answer,
+    /^Active and steady clients \(8 of 10\): CL-001/);
+  assert.match(ask('most devices per user among active clients').answer,
+    /^Most devices per user \(active and steady clients\): CL-008 · Juniper Machining \(2\.00 devices per user, 4 devices, 2 users\); CL-010 · Johansson Property Management \(2\.00/);
+  assert.match(ask('fewest devices per user among active clients').answer,
+    /^Fewest devices per user \(active and steady clients\): CL-005 · MacLeod & Lindgren Engineering \(1\.32/);
+  assert.match(ask('most devices per user among at-risk clients').answer,
+    /^Most devices per user \(at-risk clients\): CL-009/);
+  // Guards: plain threshold list, group threshold, average
+  // and single-record active forms keep their paths.
+  assert.match(ask('clients with more than 50 users').answer,
+    /Clients with more than 50 users \(3 of 10\)/);
+  assert.match(ask('which tier has clients with more than 50 users').answer,
+    /^Tiers with more than 50 users/);
+  assert.match(ask('average devices per user among clients with more than 50 users').answer,
+    /Average devices per user: 1\.53/);
+  assert.match(ask('is CL-001 active').answer, /Matched 1 synthetic MSP record/);
+  assert.doesNotMatch(ask('active directory clients').answer,
+    /^Active and steady clients/);
+});

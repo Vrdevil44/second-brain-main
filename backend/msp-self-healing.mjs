@@ -9831,7 +9831,12 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
   const ratioMatch = cleanQ.toLowerCase()
     .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
   if (!ratioMatch || ratioMatch[1][0] === ratioMatch[2][0]) return null;
-  const tokens = normalizeAskTokens(cleanQ);
+  // "at least 40 users" / "at most 50 users" are threshold
+  // phrases, not direction words; before, their least/most
+  // made most===fewest and the scoped ratio fell through
+  // to the fleet-wide answer.
+  const tokens = normalizeAskTokens(
+    cleanQ.replace(/\bat\s+(least|most)\b/gi, "at$1"));
   const has = (...words) => words.some((w) => tokens.includes(w));
   if (has("average", "median", "total", "ranking", "rank", "ranked",
     "top", "compare", "versus", "vs", "share", "manager", "managers")) return null;
@@ -9892,6 +9897,126 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
   const fmt = (r) => (Math.round(valueOf(r) * 100) / 100).toFixed(2);
   return {
     text: `${direction} ${metricLabel}${scope}: ${winners.map((r) => `${r.label} (${fmt(r)} ${metricLabel}, ${r.devices} devices, ${r.users} users)`).join("; ")}. ${metricLabel[0].toUpperCase()}${metricLabel.slice(1)} per client among those ${rows.length} clients: ${ranked.map((r) => `${r.label} ${fmt(r)}`).join("; ")}.`,
+    clientIds: rows.map((r) => r.id)
+  };
+}
+// Superlative inside a footprint-threshold scope ("most
+// devices per user among clients with more than 50 users",
+// "fewest devices among clients with fewer than 50 users",
+// Hinglish "sabse zyada devices 50 se zyada users wale
+// clients mein", "50+ users"): before, the threshold was
+// dropped and the fleet-wide winner answered (CL-008/CL-010
+// at 2.00 for the >50-user pool), or the threshold metric
+// was swapped for the ranked metric ("most devices among
+// clients with more than 50 users" listed >50-device
+// clients). Rank only the clients passing the threshold;
+// plain threshold lists, average/top/group forms keep
+// their paths.
+function buildThresholdScopedSuperlativeAnswer(graph, cleanQ, explicitIds = []) {
+  const lower = cleanQ.toLowerCase();
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  if (has("average", "median", "total", "ranking", "rank", "ranked",
+    "top", "compare", "versus", "vs", "share")) return null;
+  if (/\b(which|kis)\s+(tier|manager|city|industry|region|stack|status|maturity)\b/i.test(cleanQ)) return null;
+  const en = lower.match(
+    /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+  const plus = en ? null : lower.match(/\b(\d[\d,]*)\+\s*(users?|devices?)\b/);
+  const hi = (en || plus) ? null
+    : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+      || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+  const threshold = en
+    ? { phrase: en[1], value: en[2], metric: en[3] }
+    : plus
+      ? { phrase: "at least", value: plus[1], metric: plus[2] }
+      : hi
+        ? (/^\d/.test(hi[1])
+          ? { phrase: hi[2] === "kam" ? "fewer than" : "more than",
+              value: hi[1], metric: hi[3] }
+          : { phrase: hi[1] === "kam se kam" ? "at least" : "at most",
+              value: hi[2], metric: hi[3] })
+        : null;
+  if (!threshold) return null;
+  const thresholdMetric = threshold.metric.startsWith("device")
+    ? "devices" : "users";
+  const n = Number(threshold.value.replace(/,/g, ""));
+  const passes = (v) => threshold.phrase === "exactly" ? v === n
+    : ["more than", "greater than", "over", "above"].includes(threshold.phrase)
+      ? v > n
+      : threshold.phrase === "at least" ? v >= n
+        : threshold.phrase === "at most" ? v <= n : v < n;
+  const scopeLabel = `clients with ${threshold.phrase} ${n} ${thresholdMetric}`;
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  let rows = nodes
+    .filter((node) => typeof node?.id === "string"
+      && node.id.startsWith("client-"))
+    .map((node) => {
+      for (const f of (Array.isArray(node.facts) ? node.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) return {
+          id: node.id, label: String(node.label || node.id),
+          shortId: String(node.label || "").split(" ")[0].toUpperCase(),
+          users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, ""))
+        };
+      }
+      return null;
+    })
+    .filter((r) => r && passes(r[thresholdMetric]));
+  // An explicit ID beside an exclusion marker leaves that
+  // client out of the threshold pool; without the marker it
+  // scopes to that one record and keeps its own path.
+  if (explicitIds.length) {
+    if (!hasExclusionIntent(tokens)) return null;
+    rows = rows.filter((r) => !explicitIds.includes(r.shortId));
+  }
+  const ratio = /\b(devices?|users?)\s+per\s+(devices?|users?)\b/.test(lower);
+  if (ratio) {
+    if (!rows.length) {
+      return {
+        text: `No ${scopeLabel} to rank.`,
+        clientIds: []
+      };
+    }
+    return buildScopedRatioSuperlativeAnswer(
+      graph, cleanQ, rows.map((r) => r.shortId), scopeLabel);
+  }
+  const raw = lower.match(
+    /\b(second|third|fourth|fifth)?\s*(most|fewest|least|highest|lowest|largest|smallest|biggest)\s+(devices?|users?)\b(?!\s+per\b)/)
+    || lower.match(/\bsabse\s+(zyada|jyada|adhik|kam)\s+(devices?|users?)\b(?!\s+per\b)/);
+  if (!raw) return null;
+  const hinglish = raw[0].startsWith("sabse");
+  const ordinalWord = hinglish ? null : raw[1] || null;
+  const ordinal = ordinalWord
+    ? ["second", "third", "fourth", "fifth"].indexOf(ordinalWord) + 2
+    : 1;
+  const most = hinglish
+    ? raw[1] !== "kam"
+    : ["most", "highest", "largest", "biggest"].includes(raw[2]);
+  const metric = (hinglish ? raw[2] : raw[3]).startsWith("device")
+    ? "devices" : "users";
+  if (!rows.length) {
+    return { text: `No ${scopeLabel} to rank.`, clientIds: [] };
+  }
+  const direction = ordinal > 1
+    ? `${ordinalWord[0].toUpperCase()}${ordinalWord.slice(1)} ${most ? "most" : "fewest"}`
+    : most ? "Most" : "Fewest";
+  const levels = [...new Set(rows.map((r) => r[metric]))]
+    .sort((a, b) => most ? b - a : a - b);
+  if (ordinal > levels.length) {
+    return {
+      text: `${direction} ${metric} (${scopeLabel}): no ${ordinalWord} level, only ${levels.length} distinct ${metric} level(s) among those ${rows.length} clients.`,
+      clientIds: rows.map((r) => r.id)
+    };
+  }
+  const extreme = levels[ordinal - 1];
+  const winners = rows.filter((r) => r[metric] === extreme);
+  const ranked = [...rows].sort((a, b) =>
+    (most ? b[metric] - a[metric] : a[metric] - b[metric])
+    || a.label.localeCompare(b.label));
+  return {
+    text: `${direction} ${metric} (${scopeLabel}): ${winners.map((r) => `${r.label} (${r.devices} devices, ${r.users} users)`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${rows.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
     clientIds: rows.map((r) => r.id)
   };
 }
@@ -11621,8 +11746,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const sitesIntent = has("sites", "site", "multi-site", "multisite");
   const atRiskIntent = lower.includes("at-risk") || lower.includes("at risk")
     || has("remediation");
+  // Bare "active clients" / "which clients are active" is
+  // the same Active-and-steady status roster; before, it
+  // fell to the Aldercrest systems card ("10 active demo
+  // clients") and the status ask never answered. "Active
+  // Directory" is a stack name, not the status.
   const steadyIntent = lower.includes("active and steady")
-    || (has("steady") && has("clients", "client"));
+    || (has("steady") && has("clients", "client"))
+    || (has("active") && has("clients", "client")
+      && !has("directory"));
   // Bare status beside a threshold or ordinal+metric
   // ("status with more than 100 devices", "second status
   // with more than 50 devices", "statuses with more than 50
@@ -13093,7 +13225,8 @@ export function askSyntheticRecords({
   let metricSuperlative = (profileClients || personClients
     || siblingClients || targetFilter || rosterExclusion || compare)
     ? null
-    : buildMetricSuperlativeAnswer(graph, search.q, evaluatedRecords, explicitIds);
+    : buildThresholdScopedSuperlativeAnswer(graph, search.q, explicitIds)
+      || buildMetricSuperlativeAnswer(graph, search.q, evaluatedRecords, explicitIds);
   // A ratio superlative inside a scope an earlier builder
   // resolved re-ranks that builder's client set by the ratio
   // instead of its raw-metric winner.
@@ -13109,7 +13242,12 @@ export function askSyntheticRecords({
           ? (targetFilter.targetIds || [])
             .map((id) => labelById.get(id) || id).join(" and ")
           : profileClients
-            ? (search.q.match(/\btier\s*\d+/i)?.[0] || "that profile group")
+            ? (search.q.match(/\btier\s*\d+/i)?.[0]
+              || (/\bat[-\s]risk\b|\bremediation\b/i.test(search.q)
+                ? "at-risk clients"
+                : /\bactive\b|\bsteady\b/i.test(search.q)
+                  ? "active and steady clients"
+                  : "that profile group"))
               .replace(/\s+/, " ")
             : "those sibling clients";
       metricSuperlative = buildScopedRatioSuperlativeAnswer(
