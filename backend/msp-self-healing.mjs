@@ -3880,10 +3880,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     !meaningful.some((t) => ["users", "user", "devices", "device"].includes(t));
   // "list managers" / "show managers" want the managers themselves with
   // their clients; token search trailed a stray record match instead.
+  // Bare "managers clients" wants the same manager roster with
+  // their clients; the clients token alone used to exclude it
+  // and token search named one stray record. Token-set guard
+  // keeps ranking/state/group forms on their own paths.
+  const bareManagersClients =
+    meaningful.some((t) => ["manager", "managers"].includes(t)) &&
+    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
+    meaningful.every((t) => ["manager", "managers", "clients", "client",
+      "records", "record", "list", "total", "count", "counts", "many"].includes(t));
   const wantsManagerList =
     !wantsBothRoles && !wantsRolePair && !wantsManagerRanking && !wantsRoleFootprintRanking &&
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
-    (wantsManagerCount || !meaningful.some((t) => ["clients", "client", "records", "record",
+    (bareManagersClients || wantsManagerCount || !meaningful.some((t) => ["clients", "client", "records", "record",
       "fresh", "stale", "missing", "questions", "question", "attention",
       "flagged", "verified", "unverified", "complete", "incomplete",
       "oldest", "newest", "changed", "changes", "change", "update",
@@ -3936,6 +3945,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // per-client footprint ranking, buries the scoped answer.
   const wantsCompleteList = !stateGroupAsk && !stateGroupFootprintAsk && !wantsStateFootprintTotal && !wantsPercentage && !combinedStates && !wantsStateDifference && !verifiedCompletenessAsk && !(wantsLastVerified && completenessTarget) && meaningful.some((t) => ["complete", "incomplete"].includes(t));
   const wantsUnverifiedList = !stateGroupAsk && !stateGroupFootprintAsk && !wantsStateFootprintTotal && !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.includes("unverified");
+  // Bare verified ask ("verified clients", "verified clients
+  // total", "how many verified clients", Hinglish "kitne
+  // verified clients hain") wants the verified roster/count
+  // itself, mirroring the unverified list; before, token search
+  // answered a generic matched list with no verified count.
+  // Token-set guard keeps last-verified, window, group,
+  // footprint and completeness forms on their own paths.
+  const wantsVerifiedList = meaningful.includes("verified") &&
+    meaningful.every((t) => ["verified", "clients", "client", "records",
+      "record", "total", "count", "counts", "many", "number", "list",
+      "give", "please", "kindly", "once", "just", "only"].includes(t));
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
   // a stray systems node never named them. Coverage asks ("no tech
@@ -5846,7 +5866,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || Boolean(queueSlice) || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsVerifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || Boolean(queueSlice) || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -6733,6 +6753,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? `Unverified records (${unverified.length}): ${unverified.map((r) => r.label).join("; ")}.`
           : `No records are unverified: every record has a verified date (${oldestFirst.length} of ${oldestFirst.length}).`);
       }
+    }
+    if (wantsVerifiedList) {
+      const verified = oldestFirst.filter((r) => r.ageDays !== null);
+      const countAsk = meaningful.some((t) =>
+        ["total", "count", "counts", "many", "number"].includes(t));
+      parts.push(verified.length
+        ? `${countAsk ? "Verified clients total" : "Verified records"} (${verified.length} of ${oldestFirst.length}, every listed record has a verified date): ${verified.map((r) => r.label).join("; ")}.`
+        : `No records are verified: every record is unverified (0 of ${oldestFirst.length}).`);
     }
     // A verified-window ask ("December 2026 mein kitne clients
     // verify hue?") carries the verify token but wants the

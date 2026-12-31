@@ -8103,3 +8103,33 @@ test('106) ask verified count group, flagged/verified footprint total, unverifie
   assert.match(ask('managers by clients').answer,
     /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
 });
+
+test('107) ask bare verified clients roster/count and bare managers clients', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-bare-verified-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Bare verified forms fell into the generic matched list with
+  // no verified count; bare "managers clients" named one stray
+  // record. QA-derived: all 10 clients carry a verified date;
+  // managers Harpreet 4, Lucia 4, Kevin 1, Tom 1.
+  assert.match(ask('verified clients').answer,
+    /Verified records \(10 of 10, every listed record has a verified date\): CL-001 · Rossi Fabrication; CL-002/);
+  for (const q of ['verified clients total', 'how many verified clients',
+    'kitne verified clients hain']) {
+    assert.match(ask(q).answer, /Verified clients total \(10 of 10/, q);
+    assert.doesNotMatch(ask(q).answer, /Matched \d+ synthetic/, q);
+  }
+  assert.match(ask('managers clients').answer,
+    /Managers \(4\): Harpreet Gill 4 \(CL-004 .*Lucia Fernandez 4 \(CL-001 .*Kevin Nakamura 1 .*Tom Becker 1/);
+  assert.doesNotMatch(ask('managers clients').answer, /Matched \d+ synthetic/);
+  // Guards: group, window and last-verified forms keep paths.
+  assert.match(ask('top manager by verified clients').answer,
+    /Most verified clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('verified in the last 30 days').answer,
+    /Verified in the last 30 days: 0 of 10 clients\./);
+  assert.match(ask('managers by clients').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+});
