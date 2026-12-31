@@ -9479,6 +9479,54 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const clientEdges = edges.filter((e) =>
     REL_PHRASE[e?.type] && typeof e?.source === "string" && e.source.startsWith("client-"));
   const matchedTargets = matchClientTargets(nodes, edges, tokens);
+  // Target/region group-by asks ("Seattle clients by compliance",
+  // "BC clients by city", "healthcare clients by stack") want the
+  // scoped list grouped like the person form already groups hers;
+  // before, the grouping words were dropped and only the flat
+  // scoped list answered. Compliance is multi-assignment, and a
+  // client under no standard says so instead of vanishing.
+  const groupSuffixFor = (ids) => {
+    if (!has("by") || !ids.length) return "";
+    const groups = [];
+    if (has("city", "cities", "location", "locations", "place", "places")) {
+      groups.push(["city", "LOCATED_IN"]);
+    }
+    if (has("industry", "industries")) {
+      groups.push(["industry", "IN_INDUSTRY"]);
+    }
+    if (has("stack", "stacks", "architecture")) {
+      groups.push(["stack", "RUNS_STACK"]);
+    }
+    if (has("compliance", "framework", "frameworks", "standard",
+      "standards")) {
+      groups.push(["compliance", "SUBJECT_TO"]);
+    }
+    const shown = [...ids].sort((a, b) =>
+      String(labelById.get(a) || a).localeCompare(String(labelById.get(b) || b)));
+    return groups.map(([word, type]) => {
+      const buckets = new Map();
+      for (const id of shown) {
+        const keys = type === "SUBJECT_TO"
+          ? edges.filter((e) => e?.type === type && e?.source === id)
+            .map((e) => labelById.get(e.target) || String(e.target))
+          : [(() => {
+            const edge = edges.find((e) => e?.type === type && e?.source === id);
+            return edge ? (labelById.get(edge.target) || String(edge.target)) : "not recorded";
+          })()];
+        for (const key of keys.length ? keys : ["no compliance recorded"]) {
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(id);
+        }
+      }
+      const rows = [...buckets.entries()]
+        .sort((a, b) => (a[0] === "no compliance recorded")
+          - (b[0] === "no compliance recorded")
+          || b[1].length - a[1].length || a[0].localeCompare(b[0]))
+        .map(([key, list]) =>
+          `${key} ${list.length} (${list.map((id) => String(labelById.get(id) || id).split(" ")[0]).join(", ")})`);
+      return ` By ${word}: ${rows.join("; ")}.`;
+    }).join("");
+  };
   // Region asks ("clients in BC", "how many clients are in
   // Canada?", "what percentage of clients are in Canada?",
   // "total users in BC", "BC mein kitne clients hain?") name a
@@ -9550,6 +9598,20 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         const regionState = qualifierState(
           qualifierTokensFor(tokens, cleanQ));
         const regionTotal = regionIds.length;
+        // A well-known compliance standard no client is recorded
+        // under beside a region ("BC HIPAA clients", "Canada
+        // GDPR clients") filters that region list to none, said
+        // scoped, like the named-target form; before, the
+        // standard word was dropped and the whole region list
+        // answered as if it matched.
+        const regionUnknownCompliance = !regionNegated
+          ? (has("soc") ? "SOC 2" : has("iso") ? "ISO 27001"
+            : ([["hipaa", "HIPAA"], ["gdpr", "GDPR"], ["nist", "NIST"],
+              ["cmmc", "CMMC"], ["fedramp", "FedRAMP"],
+              ["hitrust", "HITRUST"], ["ccpa", "CCPA"], ["sox", "SOX"]]
+              .find(([token]) => tokens.includes(token)) || [])[1] || null)
+          : null;
+        if (regionUnknownCompliance) regionIds = [];
         if (regionState) {
           const byId = new Map(
             evaluatedRecords.map((r) => [r.clientId, r]));
@@ -9562,7 +9624,9 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         const placePart = places.map((pl) => pl.label).join("; ");
         const statePart = regionState
           ? `${stateGroupLabel(regionState)} ` : "";
-        const countPart = regionState && wantsPercentageAsk(tokens)
+        const countPart = regionUnknownCompliance
+          ? `0 of ${regionTotal}`
+          : regionState && wantsPercentageAsk(tokens)
           ? `${sharePercent(regionLabels.length, regionTotal)}, ${regionLabels.length} of ${regionTotal}`
           : !regionState && !footprintMetrics.length
             && wantsPercentageAsk(tokens)
@@ -9570,7 +9634,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             : regionState
               ? `${regionLabels.length} of ${regionTotal}`
               : `${regionLabels.length}`;
-        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients ${regionNegated ? "not " : ""}in ${regionName}${placePart ? ` (${placePart})` : ""}`;
+        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients ${regionNegated ? "not " : ""}in ${regionName}${placePart ? ` (${placePart})` : ""}${regionUnknownCompliance ? ` subject to ${regionUnknownCompliance}` : ""}`;
         const listPart = regionLabels.length
           ? `${subject} (${countPart}): ${regionLabels.join("; ")}.`
           : `${subject} (${countPart}): none.`;
@@ -9614,7 +9678,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           unknownIds: [],
           notInTargetIds: [],
           state: regionState,
-          text: `${listPart}${footprintPart}`
+          text: `${listPart}${footprintPart}${groupSuffixFor(regionIds)}`
         };
       }
     }
@@ -10036,7 +10100,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     unknownIds,
     notInTargetIds: notInTarget.map((c) => String(c.label).split(" ")[0]),
     state,
-    text: [...notes, `${listPart}${footprintPart}`].join(" ")
+    text: [...notes, `${listPart}${footprintPart}${groupSuffixFor(clientIds)}`].join(" ")
   };
 }
 

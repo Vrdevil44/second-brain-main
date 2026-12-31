@@ -8931,3 +8931,35 @@ test('129) ask person by compliance, unknown compliance beside target', (t) => {
     /Clients in Seattle, WA \(1\): CL-001/);
   assert.match(ask('clients subject to PCI DSS').answer, /CL-004/);
 });
+
+test('130) ask region unknown compliance, target/region group-by', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-region-group-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: BC holds CL-005..CL-010 (6),
+  // Canada 8; HIPAA/GDPR are not recorded standards. BC
+  // compliance: BC PIPA CL-006/CL-009, Provincial health
+  // CL-006/CL-007, Cyber insurance CL-007/CL-009, none
+  // CL-005/CL-008/CL-010. Seattle holds only CL-001 (no
+  // compliance); healthcare CL-006/CL-007.
+  assert.match(ask('BC HIPAA clients').answer,
+    /Clients in BC \(Fraser Valley, BC; Metro Vancouver, BC\) subject to HIPAA \(0 of 6\): none\./);
+  assert.match(ask('Canada GDPR clients').answer,
+    /subject to GDPR \(0 of 8\): none\./);
+  assert.match(ask('BC clients by compliance').answer,
+    /By compliance: BC PIPA privacy 2 \(CL-006, CL-009\); Cyber insurance security requirements 2 \(CL-007, CL-009\); Provincial health privacy law 2 \(CL-006, CL-007\); no compliance recorded 3 \(CL-005, CL-008, CL-010\)\./);
+  assert.match(ask('BC clients by city').answer,
+    /By city: Metro Vancouver, BC 4 \(CL-006, CL-007, CL-009, CL-010\); Fraser Valley, BC 2 \(CL-005, CL-008\)\./);
+  assert.match(ask('Seattle clients by compliance').answer,
+    /Clients in Seattle, WA \(1\): CL-001 .*By compliance: no compliance recorded 1 \(CL-001\)\./);
+  assert.match(ask('healthcare clients by compliance').answer,
+    /By compliance: Cyber insurance security requirements 1 \(CL-007\); Provincial health privacy law 2 \(CL-006, CL-007\)|By compliance: Provincial health privacy law 2 \(CL-006, CL-007\);/);
+  // Guards: plain scoped lists keep their paths, no grouping.
+  assert.doesNotMatch(ask('clients in BC').answer, /By compliance|By city/);
+  assert.doesNotMatch(ask('clients in Seattle').answer, /By compliance/);
+  assert.match(ask('Seattle HIPAA clients').answer,
+    /subject to HIPAA \(0 of 1\): none\./);
+});
