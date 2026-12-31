@@ -2082,7 +2082,8 @@ const HINGLISH_TOKENS = new Map([
   ["badla", "changed"], ["badle", "changed"], ["badli", "changed"],
   ["badal", "changed"], ["baaki", "remaining"], ["baki", "remaining"],
   ["haal", "status"], ["agla", "next"], ["pehle", "first"],
-  ["log", "people"], ["jagah", "places"], ["sheher", "locations"],
+  ["log", "people"], ["bande", "person"], ["banda", "person"],
+  ["jagah", "places"], ["sheher", "locations"],
   ["sheheron", "locations"], ["shehron", "locations"],
   ["prant", "province"], ["rajya", "province"],
   ["unke", "their"], ["unki", "their"], ["uske", "their"],
@@ -4402,7 +4403,37 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     !meaningful.some((t) => ["most", "fewest", "least", "per", "each",
       "top", "workload", "workloads"].includes(t));
-  const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
+  // Bare holder roster ("clients kis ke paas kitne hain",
+  // "clients kis kis ke paas hain", "who manages which
+  // clients", "kaun kis client ko manage karta hai",
+  // "clients per person", "har bande ke paas kitne
+  // clients") names no role and no superlative, so it fell
+  // to matched-record noise while "har manager ke kitne
+  // clients" answered the roster. It is the same roster
+  // ask with the holder left implicit (manager is the
+  // default holder); metric/state/group words keep their
+  // own paths ("which clients have many users" is a
+  // footprint ask, not a roster).
+  const wantsBareHolderRoster =
+    meaningful.some((t) => ["clients", "client"].includes(t)) &&
+    !meaningful.some((t) => ["tech", "lead", "leads", "users",
+      "user", "devices", "device", "sites", "site", "facts",
+      "fact", "relations", "relation", "questions", "question",
+      "open", "tier", "tiers", "maturity", "status", "stale",
+      "fresh", "missing", "attention", "verified", "unverified",
+      "complete", "incomplete", "risk", "risky", "locations",
+      "location", "cities", "city", "regions", "region",
+      "industries", "industry", "stacks", "stack", "archetypes",
+      "archetype", "standards", "standard", "compliance",
+      "frameworks", "framework", "percentage", "percent",
+      "proportion", "biggest", "largest", "smallest"].includes(t)) &&
+    ((meaningful.includes("which") && meaningful.includes("many")) ||
+      meaningful.filter((t) => t === "which").length >= 2 ||
+      (meaningful.some((t) => ["per", "each"].includes(t)) &&
+        meaningful.some((t) => ["person", "people"].includes(t))) ||
+      (meaningful.some((t) => ["manages", "manage"].includes(t)) &&
+        meaningful.includes("which")));
+  const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients || wantsBareHolderRoster ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     // "managers by clients" / "clients by manager" (and the
     // wise form that normalizes onto it) is the same client-

@@ -12012,3 +12012,43 @@ test('203) ask holder ranking without manager word + staff pair verdict', (t) =>
   assert.match(ask('which person has the most clients').answer,
     /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe/);
 });
+
+test('204) ask bare holder roster without role word', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Bare roster names no role and no superlative: before,
+  // these fell to matched-record noise while "har manager
+  // ke kitne clients" answered the roster. Manager is the
+  // default holder (Harpreet/Lucia 4 each, Kevin/Tom 1).
+  for (const q of [
+    'clients kis ke paas kitne hain',
+    'kis ke paas kitne clients hain',
+    'clients kis kis ke paas hain',
+    'batao kis ke paas kitne clients hain',
+    'har bande ke paas kitne clients hain',
+    'who manages which clients',
+    'kaun kis client ko manage karta hai',
+    'how many clients does each person have',
+    'clients per person',
+  ]) {
+    assert.match(ask(q).answer,
+      /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\. Clients per manager: Harpreet Gill 4/, q);
+  }
+  // Guards: metric/state/named/total asks keep their paths.
+  assert.match(ask('which clients have many users').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)\./);
+  assert.match(ask('kis ke paas kitne devices hain').answer,
+    /Most devices: CL-002 · Alder Manufacturing \(276 devices\)\./);
+  assert.match(ask('Lucia ke paas kitne clients hain').answer,
+    /^Lucia Fernandez manages 4 clients:/);
+  assert.match(ask('which clients are stale').answer,
+    /Stale records \(10, oldest first\):/);
+  assert.match(ask('kitne clients hain total').answer,
+    /Counts: 10 clients,/);
+  assert.match(ask('tech lead wise clients').answer,
+    /Tech leads \(5\): Yuki Tanabe 4/);
+});
