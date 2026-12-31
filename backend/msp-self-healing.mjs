@@ -10442,6 +10442,337 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
   };
 }
 
+// Client-profile asks read the profile facts every client node
+// carries (Tier N (name), status, maturity score X/5, footprint
+// sites, contract start/end). Before this, "tier 2 clients",
+// "maturity score 4 wale clients", "contract expiry sabse pehle
+// kiski hai" and "kitne sites hain total" fell into the generic
+// matched-record list and never stated the answer. Only explicit
+// profile words claim this path; a named person / place /
+// industry scopes the roster, and a state qualifier (stale,
+// verified, flagged) filters it like the sibling paths.
+function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+  const rows = nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+    .map((n) => {
+      const row = { id: n.id, label: String(n.label || n.id) };
+      row.shortId = row.label.split(" ")[0].toUpperCase();
+      for (const f of Array.isArray(n.facts) ? n.facts : []) {
+        const text = String(f?.text || "");
+        const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/);
+        if (tier) { row.tier = Number(tier[1]); row.tierName = tier[2]; }
+        const status = text.match(/status:\s*([^,]+),\s*maturity score\s+(\d+)\/5/);
+        if (status) { row.status = status[1].trim(); row.maturity = Number(status[2]); }
+        const foot = text.match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices across\s+(\d+)\s+site/);
+        if (foot) {
+          row.users = Number(foot[1].replace(/,/g, ""));
+          row.devices = Number(foot[2].replace(/,/g, ""));
+          row.sites = Number(foot[3]);
+        }
+        const contract = text.match(/contract\s+(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/);
+        if (contract) { row.contractStart = contract[1]; row.contractEnd = contract[2]; }
+      }
+      return row;
+    })
+    .filter((r) => r.tier !== undefined)
+    .sort((a, b) => a.shortId.localeCompare(b.shortId));
+  if (!rows.length || explicitIds.length > 1) return null;
+
+  const lower = ` ${cleanQ.toLowerCase()} `;
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  // Exclusion, queue, changelog and comparison forms keep their
+  // own paths; this builder never subtracts or ranks a queue.
+  if (hasExclusionIntent(tokens)
+    || has("questions", "question", "queue", "changed", "changelog",
+      "compare", "versus", "vs", "connections", "relations")) return null;
+
+  const tierNameAsk = [
+    ["foundation care", 1], ["complete care", 2],
+    ["advanced care", 3], ["regulated assurance", 4]
+  ].find(([phrase]) => lower.includes(phrase));
+  const tierNumberMatch = lower.match(/\btier[-\s]?(\d+)\b/);
+  const tierIntent = has("tier", "tiers") || Boolean(tierNameAsk);
+  const maturityIntent = has("maturity", "mature");
+  // "legacy contract wala client" names the legacy stack/status,
+  // not an expiry ask; only an expiry/year/earliest word beside
+  // legacy keeps this path, otherwise the stack answer stands.
+  const contractIntent = (has("contract", "contracts", "expiry", "expire",
+    "expires", "expiring", "renewal", "renew", "renews"))
+    && !(has("legacy") && !has("expiry", "expire", "expires", "expiring",
+      "renewal", "earliest", "pehle"));
+  const sitesIntent = has("sites", "site", "multi-site", "multisite");
+  const atRiskIntent = lower.includes("at-risk") || lower.includes("at risk")
+    || has("remediation");
+  const steadyIntent = lower.includes("active and steady")
+    || (has("steady") && has("clients", "client"));
+  const statusIntent = atRiskIntent || steadyIntent
+    || (has("status") && (has("by", "distribution", "wise", "groups", "group")
+      || explicitIds.length === 1));
+  if (!tierIntent && !maturityIntent && !contractIntent
+    && !sitesIntent && !statusIntent) return null;
+  // A bare "status" beside a freshness state ("stale status
+  // clients") is the state roster, not the profile status.
+  if (statusIntent && !atRiskIntent && !steadyIntent
+    && has("stale", "fresh", "missing", "verified", "unverified")
+    && explicitIds.length !== 1) return null;
+
+  // Scope: one named person (manager by default, tech lead when
+  // asked) and/or one named place / industry narrow the roster
+  // before any profile filter, so "Lucia ke tier 2 clients" and
+  // "Seattle tier 3 clients" answer the intersection instead of
+  // dropping the profile word.
+  let scoped = rows;
+  const scopeParts = [];
+  const scopeNodeIds = [];
+  const people = nodes.filter((n) => n.kind === "person")
+    .filter((n) => String(n.label || "").toLowerCase()
+      .split(/[^a-z]+/).filter((t) => t.length >= 3)
+      .some((t) => tokens.includes(t)));
+  if (people.length === 1 && explicitIds.length !== 1) {
+    const person = people[0];
+    const roleType = has("tech", "lead", "leads") && !has("manager", "managers")
+      ? "TECH_LEAD" : "MANAGED_BY";
+    const held = new Set(edges
+      .filter((e) => e?.type === roleType && e?.target === person.id)
+      .map((e) => e.source));
+    scoped = scoped.filter((r) => held.has(r.id));
+    scopeParts.push(`${person.label} ${roleType === "TECH_LEAD" ? "tech-leads" : "manages"}`);
+    scopeNodeIds.push(person.id);
+  } else if (people.length > 1) {
+    return null;
+  }
+  const genericTargetWords = new Set(["and", "the", "management",
+    "property", "real", "estate", "dental", "distribution"]);
+  const targets = nodes
+    .filter((n) => n.domain === "places"
+      || (typeof n?.id === "string" && n.id.startsWith("topic-ind-")))
+    .filter((n) => String(n.label || "").toLowerCase()
+      .split(/[^a-z]+/).filter((t) => t.length >= 4 && !genericTargetWords.has(t))
+      .some((t) => tokens.includes(t)));
+  if (targets.length === 1 && explicitIds.length !== 1) {
+    const target = targets[0];
+    const edgeType = target.domain === "places" ? "LOCATED_IN" : "IN_INDUSTRY";
+    const held = new Set(edges
+      .filter((e) => e?.type === edgeType && e?.target === target.id)
+      .map((e) => e.source));
+    scoped = scoped.filter((r) => held.has(r.id));
+    scopeParts.push(edgeType === "LOCATED_IN"
+      ? `in ${target.label}` : `in ${target.label}`);
+    scopeNodeIds.push(target.id);
+  } else if (targets.length > 1) {
+    return null;
+  }
+  const scopeSuffix = scopeParts.length ? ` (${scopeParts.join(", ")})` : "";
+
+  // State qualifier filters the scoped roster; the tier-name
+  // phrases are stripped first so "complete care" is not read as
+  // the complete state.
+  const stateTokens = tokens.filter((t, i) =>
+    !(t === "complete" && tokens[i + 1] === "care")
+    && !(t === "care" && tokens[i - 1] === "complete"));
+  const state = qualifierState(stateTokens, true);
+  const evById = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
+  const applyState = (list) => state
+    ? list.filter((r) => clientInStateGroup(state, evById.get(r.id)))
+    : list;
+  const statePart = state ? `${stateGroupLabel(state)} ` : "";
+  const wantsShare = has("share") || wantsPercentageAsk(tokens);
+  const listOf = (list) => list.length
+    ? list.map((r) => r.label).join("; ") : "none";
+  const finish = (text, shown) => ({
+    text,
+    clientIds: shown.map((r) => r.shortId),
+    nodeIds: [...new Set([...scopeNodeIds, ...shown.map((r) => r.id)])]
+  });
+
+  // Single named client: the whole profile in one line, asked
+  // part included, instead of a matched-record trail.
+  if (explicitIds.length === 1) {
+    const row = rows.find((r) => r.shortId === explicitIds[0]);
+    if (!row) return null;
+    return finish(
+      `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
+      + `maturity ${row.maturity}/5, ${row.sites} site${row.sites === 1 ? "" : "s"}, `
+      + `${row.users} users, ${row.devices} devices, `
+      + `contract ${row.contractStart} to ${row.contractEnd}.`,
+      [row]);
+  }
+
+  const roleList = (list) => {
+    const roleType = has("tech", "lead", "leads") && !has("manager", "managers")
+      ? "TECH_LEAD" : "MANAGED_BY";
+    const noun = roleType === "TECH_LEAD" ? "tech lead" : "manager";
+    return list.map((r) => {
+      const edge = edges.find((e) => e?.type === roleType && e?.source === r.id);
+      return `${r.label} — ${noun} ${edge ? labelById.get(edge.target) || edge.target : "not recorded"}`;
+    }).join("; ");
+  };
+  const wantsRole = has("manager", "managers", "tech", "lead", "leads")
+    && !people.length;
+
+  if (tierIntent) {
+    const wanted = tierNumberMatch ? Number(tierNumberMatch[1])
+      : tierNameAsk ? tierNameAsk[1] : null;
+    if (wanted !== null) {
+      const inTier = scoped.filter((r) => r.tier === wanted);
+      const shown = applyState(inTier);
+      const tierName = inTier[0]?.tierName
+        || rows.find((r) => r.tier === wanted)?.tierName;
+      const subject = tierName
+        ? `Tier ${wanted} (${tierName}) ${statePart}clients${scopeSuffix}`
+        : `Tier ${wanted} ${statePart}clients${scopeSuffix}`;
+      if (!tierName && !inTier.length) {
+        const present = [...new Set(rows.map((r) => r.tier))].sort((a, b) => a - b);
+        return finish(
+          `${subject} (0 of ${scoped.length}): none. Tiers present: ${present.join(", ")}.`,
+          []);
+      }
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      const body = wantsRole && shown.length ? roleList(shown) : listOf(shown);
+      return finish(`${subject} (${count}): ${body}.`, shown);
+    }
+    // Distribution: every tier with its clients; a metric word
+    // adds that metric's total per tier.
+    const metric = has("devices", "device") ? "devices"
+      : has("users", "user") ? "users" : null;
+    const tiers = [...new Set(scoped.map((r) => r.tier))].sort((a, b) => a - b);
+    const parts = tiers.map((tier) => {
+      const inTier = applyState(scoped.filter((r) => r.tier === tier));
+      const name = scoped.find((r) => r.tier === tier)?.tierName || "";
+      const metricPart = metric
+        ? `, ${inTier.reduce((sum, r) => sum + r[metric], 0)} ${metric}` : "";
+      const sharePart = wantsShare
+        ? `, ${sharePercent(inTier.length, scoped.length)}` : "";
+      return `Tier ${tier} (${name}) ${inTier.length}${sharePart}${metricPart} (${listOf(inTier)})`;
+    });
+    return finish(
+      `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients by tier${scopeSuffix}: ${parts.join("; ")}.`,
+      applyState(scoped));
+  }
+
+  if (maturityIntent) {
+    const scoreMatch = lower.match(/maturity(?:\s+score)?\s+(\d)\b/)
+      || lower.match(/\b(\d)\s*\/\s*5\b/);
+    if (scoreMatch) {
+      const score = Number(scoreMatch[1]);
+      const shown = applyState(scoped.filter((r) => r.maturity === score));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      return finish(
+        `Maturity ${score}/5 ${statePart}clients${scopeSuffix} (${count}): ${listOf(shown)}.`,
+        shown);
+    }
+    const pool = applyState(scoped);
+    if (has("average", "avg", "mean")) {
+      const avg = pool.length
+        ? Math.round((pool.reduce((sum, r) => sum + r.maturity, 0) / pool.length) * 100) / 100
+        : 0;
+      return finish(
+        `Average maturity${scopeSuffix}: ${avg}/5 across ${pool.length} clients.`,
+        pool);
+    }
+    // Hinglish superlatives normalize before this builder runs:
+    // sabse/zyada arrive as "most", kam as "fewest".
+    const lowest = has("lowest", "least", "kam", "fewest", "minimum");
+    const highest = has("highest", "most", "sabse") && !lowest;
+    if ((highest || lowest) && pool.length) {
+      const extreme = lowest
+        ? Math.min(...pool.map((r) => r.maturity))
+        : Math.max(...pool.map((r) => r.maturity));
+      const shown = pool.filter((r) => r.maturity === extreme);
+      return finish(
+        `${lowest ? "Lowest" : "Highest"} maturity${scopeSuffix}: ${extreme}/5 (${shown.length} of ${pool.length}): ${listOf(shown)}.`,
+        shown);
+    }
+    const scores = [...new Set(pool.map((r) => r.maturity))].sort((a, b) => b - a);
+    const parts = scores.map((score) => {
+      const atScore = pool.filter((r) => r.maturity === score);
+      return `${score}/5 ${atScore.length} (${listOf(atScore)})`;
+    });
+    return finish(`Clients by maturity${scopeSuffix}: ${parts.join("; ")}.`, pool);
+  }
+
+  if (contractIntent) {
+    const pool = applyState(scoped).filter((r) => r.contractEnd);
+    const yearMatch = lower.match(/\b(20\d{2})\b/);
+    const startAsk = has("start", "started", "shuru", "began", "begin");
+    const dateOf = (r) => startAsk ? r.contractStart : r.contractEnd;
+    const ordered = [...pool].sort((a, b) =>
+      dateOf(a).localeCompare(dateOf(b)) || a.shortId.localeCompare(b.shortId));
+    if (yearMatch && !startAsk) {
+      const year = yearMatch[1];
+      const shown = ordered.filter((r) => r.contractEnd.startsWith(year));
+      return finish(
+        `Contracts expiring in ${year}${scopeSuffix} (${shown.length} of ${pool.length}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${r.contractEnd}`).join("; ") : "none"}.`,
+        shown);
+    }
+    const earliest = has("earliest", "first", "pehle", "soonest", "jaldi", "next");
+    const latest = has("latest", "last", "baad", "furthest");
+    if ((earliest || latest) && ordered.length) {
+      const pick = latest ? ordered[ordered.length - 1] : ordered[0];
+      return finish(
+        `${latest ? "Latest" : "Earliest"} contract ${startAsk ? "start" : "expiry"}${scopeSuffix}: `
+        + `${pick.label} ${dateOf(pick)} (contract ${pick.contractStart} to ${pick.contractEnd}).`,
+        [pick]);
+    }
+    return finish(
+      `Contract ${startAsk ? "starts, earliest first" : "expiries, earliest first"}${scopeSuffix} (${ordered.length}): `
+      + `${ordered.map((r) => `${r.label} ${dateOf(r)}`).join("; ")}.`,
+      ordered);
+  }
+
+  if (sitesIntent) {
+    const pool = applyState(scoped);
+    const totalSites = pool.reduce((sum, r) => sum + r.sites, 0);
+    if (has("multi-site", "multisite") || (has("multiple") && has("sites", "site"))) {
+      const shown = pool.filter((r) => r.sites > 1)
+        .sort((a, b) => b.sites - a.sites || a.shortId.localeCompare(b.shortId));
+      return finish(
+        `Multi-site clients${scopeSuffix} (${shown.length} of ${pool.length}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`,
+        shown);
+    }
+    if (has("most", "sabse", "highest", "largest", "biggest") && pool.length) {
+      const max = Math.max(...pool.map((r) => r.sites));
+      const shown = pool.filter((r) => r.sites === max);
+      return finish(
+        `Most sites${scopeSuffix}: ${shown.map((r) => r.label).join("; ")} (${max} sites, ${totalSites} sites across ${pool.length} clients).`,
+        shown);
+    }
+    const ordered = [...pool].sort((a, b) =>
+      b.sites - a.sites || a.shortId.localeCompare(b.shortId));
+    return finish(
+      `Sites per client${scopeSuffix}: ${totalSites} sites across ${pool.length} clients: `
+      + `${ordered.map((r) => `${r.label} ${r.sites}`).join("; ")}.`,
+      ordered);
+  }
+
+  // Status groups from the profile fact.
+  const pool = applyState(scoped);
+  if (atRiskIntent || steadyIntent) {
+    const wanted = atRiskIntent ? "At-risk or remediation" : "Active and steady";
+    const shown = pool.filter((r) => r.status === wanted);
+    const count = wantsShare
+      ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+      : `${shown.length} of ${scoped.length}`;
+    return finish(`${wanted} clients${scopeSuffix} (${count}): ${listOf(shown)}.`, shown);
+  }
+  const statuses = [...new Set(pool.map((r) => r.status))];
+  const parts = statuses.map((status) => {
+    const inStatus = pool.filter((r) => r.status === status);
+    return `${status} ${inStatus.length} (${listOf(inStatus)})`;
+  });
+  return finish(`Clients by status${scopeSuffix}: ${parts.join("; ")}.`, pool);
+}
+
 export function askSyntheticRecords({
   graph,
   stateFile,
@@ -10503,7 +10834,18 @@ export function askSyntheticRecords({
   // "excluding CL-001 and CL-003") is more specific than both the
   // sibling reading of "besides" and the two-ID compare: the IDs name
   // what to leave out, not what to show.
-  const personClients = buildPersonClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
+  // Client-profile asks (tier / maturity / contract / sites /
+  // status) claim before the person and target paths, which
+  // would otherwise answer the named scope and drop the profile
+  // word ("Lucia ke tier 2 clients" listed all four of hers).
+  const profileClients = compare ? null
+    : buildClientProfileAnswer(graph, search.q, evaluatedRecords, explicitIds);
+  if (profileClients) {
+    matches = [];
+    nodeMatches = nodeMatches.filter((n) => profileClients.nodeIds.includes(n.id));
+  }
+  const personClients = profileClients ? null
+    : buildPersonClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (personClients) {
     if (personClients.excludedIds.length) compare = null;
     matches = [];
@@ -10520,7 +10862,7 @@ export function askSyntheticRecords({
   // leave out, so those forms may override the compare; without one
   // the compare keeps its own path.
   const exclusionIntent = hasExclusionIntent(normalizeAskTokens(search.q));
-  const siblingClients = (personClients || (compare && !exclusionIntent)) ? null
+  const siblingClients = (profileClients || personClients || (compare && !exclusionIntent)) ? null
     : buildSiblingClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (siblingClients) {
     if (siblingClients.excludedIds.length || siblingClients.unknownIds.length
@@ -10543,7 +10885,7 @@ export function askSyntheticRecords({
     return regions.length >= 2 && t.some((x) => ["vs", "versus",
       "compare", "comparing", "average", "total"].includes(x));
   })();
-  const targetFilter = (personClients || siblingClients || regionCompareIntent
+  const targetFilter = (profileClients || personClients || siblingClients || regionCompareIntent
     || (compare && !exclusionIntent) || (explicitId && !exclusionIntent)) ? null
     : buildTargetClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (targetFilter) {
@@ -10556,7 +10898,7 @@ export function askSyntheticRecords({
   // inversion without a person or target: the IDs name what to leave
   // out. A person named as the exclusion ("except Lucia") excludes
   // that person's clients.
-  const rosterExclusion = (personClients || siblingClients || targetFilter) ? null
+  const rosterExclusion = (profileClients || personClients || siblingClients || targetFilter) ? null
     : buildRosterExclusionAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (rosterExclusion) {
     if (rosterExclusion.excludedIds.length) compare = null;
@@ -10682,7 +11024,7 @@ export function askSyntheticRecords({
   // no-record line instead of silence. Named form is exclusive: the
   // token-search trail must not follow the direct answer.
   let clientRelation = null;
-  if (!compare && !personClients && !rosterExclusion && !siblingClients && !targetFilter) {
+  if (!compare && !profileClients && !personClients && !rosterExclusion && !siblingClients && !targetFilter) {
     const qTokens = normalizeAskTokens(search.q);
     const has = (...words) => words.some((w) => qTokens.includes(w));
     const intents = [
@@ -10772,7 +11114,7 @@ export function askSyntheticRecords({
   // same scoping as the named relation asks above. Exclusive: the
   // edge list stands alone, no "Matched N record(s)" trail.
   let connections = null;
-  if (!compare && !personClients && !rosterExclusion && !siblingClients && !targetFilter) {
+  if (!compare && !profileClients && !personClients && !rosterExclusion && !siblingClients && !targetFilter) {
     const qTokens = normalizeAskTokens(search.q);
     const wantsConnections = qTokens.some((t) =>
       ["connected", "connection", "connections", "related", "linked", "links",
@@ -10830,7 +11172,7 @@ export function askSyntheticRecords({
   }
   // Unknown-term client asks (HIPAA, Microsoft 365) answer honest and
   // exclusive instead of leading with a stray decision-record card.
-  const termFilter = (!compare && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !explicitId)
+  const termFilter = (!compare && !profileClients && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !explicitId)
     ? buildTermClientsAnswer(graph, search.q)
     : null;
   if (termFilter) {
@@ -10886,7 +11228,7 @@ export function askSyntheticRecords({
   // number asked for was never stated. Relation/state words keep
   // their own paths above.
   let clientFootprintDirect = null;
-  if (!compare && explicitId && explicitIds.length === 1 && !personClients
+  if (!compare && !profileClients && explicitId && explicitIds.length === 1 && !personClients
     && !siblingClients && !rosterExclusion && !connections && !clientRelation) {
     const rawLower = search.q.toLowerCase();
     const ratioAsk = rawLower.match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
@@ -11138,6 +11480,8 @@ export function askSyntheticRecords({
   let answer;
   if (compare) {
     answer = compareAnswer;
+  } else if (profileClients) {
+    answer = profileClients.text;
   } else if (siblingClients) {
     answer = siblingClients.text;
   } else if (personClients) {
@@ -11176,7 +11520,7 @@ export function askSyntheticRecords({
   // Exclusive aggregate answers stand alone: token-search matches must
   // not trail as citations under them (a total-users answer cited
   // Fraser Valley and two decision records it never mentioned).
-  if ((aggregate?.exclusive || clientFootprintDirect) && !compare && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
+  if ((aggregate?.exclusive || clientFootprintDirect) && !compare && !profileClients && !personClients && !rosterExclusion && !siblingClients && !clientRelation && !connections && !targetFilter && !termFilter) {
     matches = [];
     nodeMatches = [];
   }
@@ -11224,6 +11568,9 @@ export function askSyntheticRecords({
       : null,
     termFilter: termFilter
       ? { term: termFilter.term, kind: termFilter.kind, clientIds: termFilter.clientIds }
+      : null,
+    profileFilter: profileClients
+      ? { clientIds: profileClients.clientIds }
       : null,
     siblingClients: siblingClients
       ? {

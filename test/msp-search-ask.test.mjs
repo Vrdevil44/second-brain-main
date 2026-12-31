@@ -9042,3 +9042,72 @@ test('132) ask bare region/target share + region verified/flagged/attention', (t
     /Clients in Seattle, WA \(1\): CL-001/);
   assert.match(ask('clients in BC').answer, /Clients in BC .* \(6\): CL-005/);
 });
+
+test('133) ask client profile: tier/maturity/contract/sites/status direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-profile-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json profile facts: Tier 1 CL-003,
+  // Tier 2 six clients, Tier 3 CL-001/CL-009, Tier 4 CL-006;
+  // maturity 4/5 four clients, 1/5 CL-003, average 2.9;
+  // earliest expiry CL-003 2027-05-13, four expiries in 2027;
+  // 17 sites total, most CL-007 with 5; at-risk CL-009 only,
+  // active-and-steady 8.
+  assert.match(ask('tier 2 clients').answer,
+    /^Tier 2 \(Complete Care\) clients \(6 of 10\): CL-002 · Alder Manufacturing; CL-004/);
+  assert.match(ask('tier 1 clients kaun se hain').answer,
+    /^Tier 1 \(Foundation Care\) clients \(1 of 10\): CL-003 · Rossi Foundation\.$/);
+  assert.match(ask('clients by tier').answer,
+    /Clients by tier: Tier 1 \(Foundation Care\) 1 \(CL-003.*Tier 4 \(Regulated Assurance\) 1 \(CL-006/);
+  assert.match(ask('tier 5 clients').answer,
+    /Tier 5 clients \(0 of 10\): none\. Tiers present: 1, 2, 3, 4\./);
+  assert.match(ask('complete care clients').answer, /^Tier 2 \(Complete Care\) clients \(6 of 10\)/);
+  assert.match(ask('tier 2 share').answer, /\(60%, 6 of 10\)/);
+  assert.match(ask('Lucia ke tier 2 clients').answer,
+    /Tier 2 \(Complete Care\) clients \(Lucia Fernandez manages\) \(1 of 4\): CL-005/);
+  assert.match(ask('Seattle tier 3 clients').answer,
+    /Tier 3 \(Advanced Care\) clients \(in Seattle, WA\) \(1 of 1\): CL-001/);
+  assert.match(ask('healthcare tier clients').answer,
+    /Clients by tier \(in Healthcare and dental\): Tier 2 \(Complete Care\) 1 \(CL-007.*Tier 4 \(Regulated Assurance\) 1 \(CL-006/);
+  assert.match(ask('tier 2 clients ke manager').answer,
+    /CL-002 · Alder Manufacturing — manager Kevin Nakamura; CL-004 · Birchfieldline Hotel — manager Harpreet Gill/);
+  assert.match(ask('CL-006 ka tier kya hai').answer,
+    /^CL-006 · Westbrook Wellness Clinic: Tier 4 \(Regulated Assurance\), status Active and steady, maturity 4\/5, 1 site, 40 users, 62 devices, contract 2022-04-10 to 2028-04-10\.$/);
+  assert.match(ask('maturity score 4 wale clients').answer,
+    /^Maturity 4\/5 clients \(4 of 10\): CL-001 · Rossi Fabrication; CL-005/);
+  assert.match(ask('sabse zyada maturity kiski hai').answer,
+    /^Highest maturity: 4\/5 \(4 of 10\): CL-001/);
+  assert.match(ask('sabse kam maturity').answer,
+    /^Lowest maturity: 1\/5 \(1 of 10\): CL-003 · Rossi Foundation\.$/);
+  assert.match(ask('average maturity').answer, /Average maturity: 2\.9\/5 across 10 clients\./);
+  assert.match(ask('contract expiry sabse pehle kiski hai').answer,
+    /^Earliest contract expiry: CL-003 · Rossi Foundation 2027-05-13/);
+  assert.match(ask('2027 mein contract khatam hone wale clients').answer,
+    /^Contracts expiring in 2027 \(4 of 10\): CL-003 · Rossi Foundation 2027-05-13; CL-005/);
+  assert.match(ask('CL-003 contract kab khatam hoga').answer,
+    /contract 2021-05-13 to 2027-05-13\.$/);
+  assert.match(ask('kitne sites hain total').answer,
+    /^Sites per client: 17 sites across 10 clients: CL-007 · Ahmed Medical Clinic 5;/);
+  assert.match(ask('sabse zyada sites kis client ke hain').answer,
+    /^Most sites: CL-007 · Ahmed Medical Clinic \(5 sites, 17 sites across 10 clients\)\.$/);
+  assert.match(ask('multi-site clients').answer,
+    /^Multi-site clients \(3 of 10\): CL-007 · Ahmed Medical Clinic 5 sites; CL-008/);
+  assert.match(ask('at-risk clients kaun se hain').answer,
+    /^At-risk or remediation clients \(1 of 10\): CL-009 · Clearwaterline Chartered Accountants\.$/);
+  assert.match(ask('clients by status').answer,
+    /Clients by status: Active and steady 8 \(CL-001.*Legacy contract 1 \(CL-003.*At-risk or remediation 1 \(CL-009/);
+  // Guards: legacy-stack, plain person/target lists, totals and
+  // the stale roster keep their existing answers.
+  assert.match(ask('legacy contract wala client').answer,
+    /^Clients running Decision Record DR-ARCH-08: Legacy Mixed \(2\): CL-003/);
+  assert.match(ask('Lucia Fernandez ke clients').answer,
+    /^Lucia Fernandez manages 4 clients:/);
+  assert.match(ask('clients in Seattle').answer, /^Clients in Seattle, WA \(1\): CL-001/);
+  assert.match(ask('total clients kitne hain').answer, /Synthetic MSP demo totals:/);
+  assert.doesNotMatch(ask('tier 2 clients').answer, /Matched \d+ synthetic MSP record/);
+  assert.deepEqual(ask('tier 2 clients').profileFilter,
+    { clientIds: ['CL-002', 'CL-004', 'CL-005', 'CL-007', 'CL-008', 'CL-010'] });
+});
