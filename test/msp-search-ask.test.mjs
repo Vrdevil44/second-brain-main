@@ -11448,3 +11448,55 @@ test('190) ask named-client compare: pair ratio verdict, sites share, three-clie
   assert.match(ask('Ahmed Medical Clinic ka sites mein hissa kitna hai?').answer,
     /29\.4% of all sites/);
 });
+
+test('191) ask short-name compare, pair sites lead, three-client ratio leader', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: CL-007 Ahmed 187 users / 272 devices /
+  // 5 sites (1.45 devices per user); CL-002 Alder 164/276/1
+  // (1.68); CL-001 Rossi Fabrication 21/36/1 (1.71); CL-003
+  // Rossi Foundation 5/7/1; CL-005 MacLeod 62/82/2 (1.32).
+  // Before: short-name compare fell to matched-record noise,
+  // the pair sites gap never led (fleet roster answered the
+  // how-many-more form), and a three-client ratio ask led
+  // with the raw users/devices leaders.
+  assert.match(ask('Ahmed vs Alder devices per user').answer,
+    /^CL-002 · Alder Manufacturing has more devices per user than CL-007 · Ahmed Medical Clinic \(1\.68 vs 1\.45 devices per user;/);
+  assert.match(ask('Alder vs Ahmed devices').answer,
+    /^CL-002 · Alder Manufacturing has 4 more devices than CL-007 · Ahmed Medical Clinic \(276 vs 272 devices\)\./);
+  assert.match(ask('Ahmed vs Rossi Fabrication devices per user').answer,
+    /^CL-001 · Rossi Fabrication has more devices per user than CL-007 · Ahmed Medical Clinic \(1\.71 vs 1\.45/);
+  // Shared head word is never picked silently.
+  assert.match(ask('Ahmed vs Rossi devices per user').answer,
+    /^"Rossi" matches 2 synthetic MSP clients: CL-001 · Rossi Fabrication and CL-003 · Rossi Foundation\. Say which one \(full name or CL-id\) to compare with CL-007 · Ahmed Medical Clinic\.$/);
+  assert.match(ask('How many more sites does Ahmed Medical Clinic have than Rossi Fabrication?').answer,
+    /^CL-007 · Ahmed Medical Clinic has 4 more sites than CL-001 · Rossi Fabrication \(5 vs 1 sites\)\./);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication sites difference').answer,
+    /^CL-007 · Ahmed Medical Clinic has 4 more sites than CL-001 · Rossi Fabrication \(5 vs 1 sites\)\./);
+  assert.match(ask('Compare Ahmed Medical Clinic, Rossi Fabrication and Alder Manufacturing by devices per user').answer,
+    /^CL-001 · Rossi Fabrication leads by devices per user \(CL-001 · Rossi Fabrication 1\.71; CL-002 · Alder Manufacturing 1\.68; CL-007 · Ahmed Medical Clinic 1\.45 devices per user\)\./);
+  assert.match(ask('Which of Ahmed Medical Clinic, Rossi Fabrication and Alder Manufacturing has most devices per user?').answer,
+    /^CL-001 · Rossi Fabrication leads by devices per user/);
+  assert.match(ask('Which of Ahmed Medical Clinic, Rossi Fabrication and Alder Manufacturing has fewest devices per user?').answer,
+    /^CL-007 · Ahmed Medical Clinic has fewest devices per user \(CL-007 · Ahmed Medical Clinic 1\.45;/);
+  assert.match(ask('Ahmed vs Alder vs MacLeod devices per user').answer,
+    /^CL-002 · Alder Manufacturing leads by devices per user \(CL-002 · Alder Manufacturing 1\.68; CL-007 · Ahmed Medical Clinic 1\.45; CL-005 · MacLeod & Lindgren Engineering 1\.32 devices per user\)\./);
+  assert.match(ask('Which has fewer devices per user, Ahmed Medical Clinic or Rossi Fabrication?').answer,
+    /^CL-007 · Ahmed Medical Clinic has fewer devices per user than CL-001 · Rossi Fabrication \(1\.45 vs 1\.71/);
+  // Guards: tier group compare, plain named compare, exclusion
+  // roster, named profile and manager compare keep readings.
+  assert.match(ask('tier 2 vs tier 3 devices').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
+    /^Comparing CL-007 vs CL-001:/);
+  assert.match(ask('list all clients except Ahmed Medical Clinic').answer,
+    /^Clients \(9 of 10\) besides CL-007 · Ahmed Medical Clinic:/);
+  assert.match(ask('Ahmed Medical Clinic tier').answer,
+    /^CL-007 · Ahmed Medical Clinic: Tier 2/);
+  assert.match(ask('Lucia vs Harpreet clients').answer,
+    /^Lucia Fernandez vs Harpreet Gill: tied on clients \(4 each\)/);
+});

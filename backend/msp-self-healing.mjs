@@ -14095,11 +14095,12 @@ export function askSyntheticRecords({
   // (pair) or a share word (single) -- a bare name in a roster ask
   // keeps its own reading, and an exclusion names what to leave
   // out, never a compare side.
+  let shortNameAmbiguity = null;
   if (explicitIds.length < 2
     && !hasExclusionIntent(normalizeAskTokens(search.q))) {
     const qTokens = normalizeAskTokens(search.q);
     const qLower = search.q.toLowerCase();
-    const named = (graph?.nodes || [])
+    const clientNames = (graph?.nodes || [])
       .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
       .map((n) => {
         const label = String(n.label || n.id);
@@ -14107,6 +14108,7 @@ export function askSyntheticRecords({
           .split(/[^a-z0-9-]+/).filter(Boolean)
           .filter((t) => !["llc", "inc", "corp", "ltd", "company"].includes(t));
         return {
+          label,
           shortId: label.split(" ")[0].toUpperCase(),
           nameTokens,
           at: nameTokens.length
@@ -14118,22 +14120,55 @@ export function askSyntheticRecords({
         };
       })
       .filter((r) => r.nameTokens.length > 1
-        && r.nameTokens.every((t) => qTokens.includes(t))
-        && !explicitIds.includes(r.shortId))
+        && !explicitIds.includes(r.shortId));
+    const named = clientNames
+      .filter((r) => r.nameTokens.every((t) => qTokens.includes(t)))
       .sort((a, b) => a.at - b.at);
     const hasWord = (...words) => words.some((w) => qTokens.includes(w));
-    // Two or more full names with compare intent ("Compare
-    // Ahmed Medical Clinic, Rossi Fabrication and Alder
-    // Manufacturing by users") compare those clients; before,
-    // exactly two names were required, so a three-client
-    // compare fell to the industry scope and dropped Ahmed.
-    if (named.length >= 2 && explicitIds.length === 0
-      && (hasWord("vs", "versus", "compare", "comparing", "difference",
-        "gap", "farak", "antar")
-        || (hasWord("more", "fewer", "less")
-          && hasWord("than", "or")
-          && hasWord("users", "user", "devices", "device")))) {
-      explicitIds = named.map((r) => r.shortId);
+    const compareIntent = hasWord("vs", "versus", "compare", "comparing",
+        "difference", "gap", "farak", "antar")
+      || (hasWord("more", "fewer", "less")
+        && hasWord("than", "or")
+        && hasWord("users", "user", "devices", "device", "sites", "site"))
+      // Superlative over named sides ("which of Ahmed Medical
+      // Clinic, Rossi Fabrication and Alder Manufacturing has
+      // most devices per user?") is the same compare; before,
+      // the industry scope claimed it and named a client that
+      // was never asked about.
+      || (hasWord("most", "fewest", "least", "highest", "lowest",
+          "largest", "smallest")
+        && hasWord("users", "user", "devices", "device", "sites", "site"));
+    if (compareIntent && explicitIds.length === 0) {
+      // Short head-name sides ("Ahmed vs Alder devices per
+      // user", "Ahmed vs Rossi Fabrication") resolve like the
+      // full name when the head word names one client; before,
+      // only full names claimed and the short form fell into
+      // matched-record noise. A head word shared by several
+      // clients ("Rossi": CL-001 Fabrication, CL-003
+      // Foundation) is never picked silently -- the ambiguity
+      // is stated and the full name or CL-id asked for. A full
+      // name already present resolves its own head word.
+      const fullIds = new Set(named.map((r) => r.shortId));
+      const sides = [...named];
+      const ambiguous = [];
+      const heads = [...new Set(clientNames.map((r) => r.nameTokens[0]))]
+        .filter((h) => h.length >= 4 && qTokens.includes(h));
+      for (const head of heads) {
+        const owners = clientNames.filter((r) => r.nameTokens[0] === head);
+        if (owners.some((o) => fullIds.has(o.shortId))) continue;
+        if (owners.length === 1) {
+          sides.push({ ...owners[0], at: qLower.indexOf(head) });
+        } else {
+          ambiguous.push({ head, owners });
+        }
+      }
+      sides.sort((a, b) => a.at - b.at);
+      if (ambiguous.length && sides.length >= 1) {
+        const a = ambiguous[0];
+        shortNameAmbiguity = `"${a.head[0].toUpperCase()}${a.head.slice(1)}" matches ${a.owners.length} synthetic MSP clients: ${a.owners.map((o) => o.label).join(" and ")}. Say which one (full name or CL-id) to compare with ${sides.map((x) => x.label).join(" and ")}.`;
+      } else if (sides.length >= 2) {
+        explicitIds = sides.map((r) => r.shortId);
+      }
     } else if (named.length === 1 && explicitIds.length === 0
       && hasWord("percentage", "percent", "share", "proportion",
         "pratishat", "hissa")
@@ -14179,14 +14214,14 @@ export function askSyntheticRecords({
   // status) claim before the person and target paths, which
   // would otherwise answer the named scope and drop the profile
   // word ("Lucia ke tier 2 clients" listed all four of hers).
-  const profileClients = compare ? null
+  const profileClients = (compare || shortNameAmbiguity) ? null
     : buildGroupCompareAnswer(graph, search.q, explicitIds)
       || buildClientProfileAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (profileClients) {
     matches = [];
     nodeMatches = nodeMatches.filter((n) => profileClients.nodeIds.includes(n.id));
   }
-  const personClients = profileClients ? null
+  const personClients = (profileClients || shortNameAmbiguity) ? null
     : buildPersonClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (personClients) {
     if (personClients.excludedIds.length) compare = null;
@@ -14204,7 +14239,7 @@ export function askSyntheticRecords({
   // leave out, so those forms may override the compare; without one
   // the compare keeps its own path.
   const exclusionIntent = hasExclusionIntent(normalizeAskTokens(search.q));
-  const siblingClients = (profileClients || personClients || (compare && !exclusionIntent)) ? null
+  const siblingClients = (profileClients || personClients || shortNameAmbiguity || (compare && !exclusionIntent)) ? null
     : buildSiblingClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (siblingClients) {
     if (siblingClients.excludedIds.length || siblingClients.unknownIds.length
@@ -14228,7 +14263,7 @@ export function askSyntheticRecords({
       "compare", "comparing", "average", "total"].includes(x));
   })();
   const targetFilter = (profileClients || personClients || siblingClients || regionCompareIntent
-    || (compare && !exclusionIntent) || (explicitId && !exclusionIntent)) ? null
+    || shortNameAmbiguity || (compare && !exclusionIntent) || (explicitId && !exclusionIntent)) ? null
     : buildTargetClientsAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (targetFilter) {
     if (targetFilter.excludedIds.length || targetFilter.unknownIds.length
@@ -14240,7 +14275,7 @@ export function askSyntheticRecords({
   // inversion without a person or target: the IDs name what to leave
   // out. A person named as the exclusion ("except Lucia") excludes
   // that person's clients.
-  const rosterExclusion = (profileClients || personClients || siblingClients || targetFilter) ? null
+  const rosterExclusion = (profileClients || personClients || siblingClients || targetFilter || shortNameAmbiguity) ? null
     : buildRosterExclusionAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (rosterExclusion) {
     if (rosterExclusion.excludedIds.length) compare = null;
@@ -14251,7 +14286,7 @@ export function askSyntheticRecords({
   // no earlier builder did, so person/target/profile winners
   // keep their own scoped answers.
   let metricSuperlative = (profileClients || personClients
-    || siblingClients || targetFilter || rosterExclusion || compare)
+    || siblingClients || targetFilter || rosterExclusion || compare || shortNameAmbiguity)
     ? null
     : buildThresholdScopedSuperlativeAnswer(graph, search.q, explicitIds)
       || buildScopedMetricRankAnswer(graph, search.q, null, "")
@@ -14851,6 +14886,12 @@ export function askSyntheticRecords({
       && pairMetrics.length
       && ((rawTokens.some((t) => ["more", "fewer", "less"].includes(t))
           && (rawTokens.includes("than") || rawTokens.includes("or")))
+        // Bare vs/compare beside a metric ("Alder vs Ahmed
+        // devices") wants the gap stated; the side-by-side
+        // lines carry no footprint numbers to read it from.
+        || rawTokens.some((t) => ["vs", "versus", "compare", "comparing",
+          "most", "fewest", "least", "highest", "lowest", "largest",
+          "smallest"].includes(t))
         || rawTokens.some((t) => ["difference", "farak", "antar", "gap"].includes(t))
         || (rawTokens.includes("kitne")
           && rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t)))
@@ -14889,12 +14930,20 @@ export function askSyntheticRecords({
             const [a, b] = rows;
             const hi = ratioOf(a) >= ratioOf(b) ? a : b;
             const lo = hi === a ? b : a;
+            const fewerRatio = rawTokens.some((t) => ["fewer", "less",
+              "fewest", "least", "lowest", "kam"].includes(t));
             leads.push(Math.abs(ratioOf(a) - ratioOf(b)) < 1e-9
               ? `${a.label} and ${b.label} have the same ${unit} (${fmt(a)} each; ${a.fp.devices} devices, ${a.fp.users} users vs ${b.fp.devices} devices, ${b.fp.users} users).`
-              : `${hi.label} has more ${unit} than ${lo.label} (${fmt(hi)} vs ${fmt(lo)} ${unit}; ${hi.label} ${hi.fp.devices} devices, ${hi.fp.users} users vs ${lo.label} ${lo.fp.devices} devices, ${lo.fp.users} users).`);
+              : fewerRatio
+                ? `${lo.label} has fewer ${unit} than ${hi.label} (${fmt(lo)} vs ${fmt(hi)} ${unit}; ${lo.label} ${lo.fp.devices} devices, ${lo.fp.users} users vs ${hi.label} ${hi.fp.devices} devices, ${hi.fp.users} users).`
+                : `${hi.label} has more ${unit} than ${lo.label} (${fmt(hi)} vs ${fmt(lo)} ${unit}; ${hi.label} ${hi.fp.devices} devices, ${hi.fp.users} users vs ${lo.label} ${lo.fp.devices} devices, ${lo.fp.users} users).`);
           }
         }
-        leads.push(...pairMetrics.filter((metric) => metric !== "sites")
+        // Sites gap leads like users/devices ("how many more
+        // sites does Ahmed Medical Clinic have than Rossi
+        // Fabrication?"); before, sites was filtered out of
+        // the lead and only the side-by-side lines answered.
+        leads.push(...pairMetrics
           .map((metric) => {
             const a = footprintOf(pair[0].clientId);
             const b = footprintOf(pair[1].clientId);
@@ -14902,14 +14951,44 @@ export function askSyntheticRecords({
             const gap = a[metric] - b[metric];
             return gap === 0
               ? `${pair[0].label} and ${pair[1].label} have the same number of ${metric} (${a[metric]} each).`
-              : `${pair[0].label} has ${Math.abs(gap)} ${gap > 0 ? "more" : "fewer"} ${metric} than ${pair[1].label} (${a[metric]} vs ${b[metric]} ${metric}).`;
+              : `${pair[0].label} has ${Math.abs(gap)} ${gap > 0 ? "more" : "fewer"} ${Math.abs(gap) === 1 ? metric.slice(0, -1) : metric} than ${pair[1].label} (${a[metric]} vs ${b[metric]} ${metric}).`;
           }).filter(Boolean));
       } else {
         // Three or more named clients ("compare Ahmed Medical
         // Clinic, Rossi Fabrication and Alder Manufacturing
         // by users") want the leader per asked metric stated,
-        // not only side-by-side lines to rank by eye.
-        leads = pairMetrics.map((metric) => {
+        // not only side-by-side lines to rank by eye. A ratio
+        // ask ("...by devices per user") ranks by the ratio;
+        // before, it led with the raw users/devices leaders
+        // and the ratio asked for was never computed.
+        let ratioLead = null;
+        if (pairRatioAsk && pairRatioAsk[1][0] !== pairRatioAsk[2][0]) {
+          const num = pairRatioAsk[1].startsWith("device") ? "devices" : "users";
+          const den = pairRatioAsk[2].startsWith("device") ? "devices" : "users";
+          const unit = `${num} per ${den === "users" ? "user" : "device"}`;
+          const fewerRatio = rawTokens.some((t) => ["fewer", "less",
+            "fewest", "least", "lowest", "kam"].includes(t));
+          const rows = group
+            .map((p) => ({ label: p.label, fp: footprintOf(p.clientId) }))
+            .filter((r) => r.fp && r.fp[den] > 0)
+            .map((r) => ({ ...r, ratio: r.fp[num] / r.fp[den] }))
+            .sort((x, y) => fewerRatio ? x.ratio - y.ratio : y.ratio - x.ratio);
+          if (rows.length >= 2) {
+            const fmt = (r) => (Math.round(r.ratio * 100) / 100).toFixed(2);
+            const top = rows.filter((r) => Math.abs(r.ratio - rows[0].ratio) < 1e-9);
+            const ranking = rows.map((r) => `${r.label} ${fmt(r)}`).join("; ");
+            ratioLead = top.length > 1
+              ? `${top.map((r) => r.label).join(" and ")} tie for ${fewerRatio ? "fewest" : "most"} ${unit} (${fmt(rows[0])} each; ${ranking} ${unit}).`
+              : fewerRatio
+                ? `${rows[0].label} has fewest ${unit} (${ranking} ${unit}).`
+                : `${rows[0].label} leads by ${unit} (${ranking} ${unit}).`;
+          }
+        }
+        const leadMetrics = ratioLead
+          ? pairMetrics.filter((metric) => metric === "sites")
+          : pairMetrics;
+        leads = [...(ratioLead ? [ratioLead] : []),
+          ...leadMetrics.map((metric) => {
           const rows = group
             .map((p) => ({ label: p.label, value: footprintOf(p.clientId)?.[metric] }))
             .filter((r) => r.value !== null && r.value !== undefined)
@@ -14920,14 +14999,16 @@ export function askSyntheticRecords({
           return top.length > 1
             ? `${top.map((r) => r.label).join(" and ")} tie for most ${metric} (${rows[0].value} each; ${ranking} ${metric}).`
             : `${rows[0].label} leads by ${metric} (${ranking} ${metric}).`;
-        }).filter(Boolean);
+          }).filter(Boolean)];
       }
       if (leads.length) compareAnswer = `${leads.join(" ")} ${compareAnswer}`;
     }
   }
 
   let answer;
-  if (compare) {
+  if (shortNameAmbiguity) {
+    answer = shortNameAmbiguity;
+  } else if (compare) {
     answer = compareAnswer;
   } else if (metricSuperlative) {
     answer = metricSuperlative.text;
