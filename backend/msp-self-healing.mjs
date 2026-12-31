@@ -14159,7 +14159,13 @@ export function askSyntheticRecords({
       || (hasWord("maturity", "mature", "tier", "tiers")
         && hasWord("kiska", "kiski", "which", "most", "fewest",
           "higher", "lower", "more", "less", "biggest",
-          "who", "what", "give", "list", "show", "or"));
+          "who", "what", "give", "list", "show", "or"))
+      // Status pair verdict ("Ahmed aur Alder ka status kya
+      // hai", "what is the status of Ahmed and Alder"): before,
+      // no compare claimed and matched-record noise answered.
+      || (hasWord("status")
+        && hasWord("what", "which", "who", "give", "list",
+          "show", "or"));
     if (compareIntent && explicitIds.length === 0) {
       // Short head-name sides ("Ahmed vs Alder devices per
       // user", "Ahmed vs Rossi Fabrication") resolve like the
@@ -14928,18 +14934,21 @@ export function askSyntheticRecords({
     // Bigger-client and maturity/tier pair verdicts carry no
     // users/devices/sites metric word, so they claim the same
     // lead block on their own intent (see compareIntent).
-    const pairBiggerIntent = matches.length === 2 && !commonIntent
+    const biggerIntent = matches.length >= 2 && !commonIntent
       && rawTokens.some((t) => ["bada", "badi", "bade", "chhota",
-        "chhoti", "bigger", "smaller"].includes(t))
+        "chhoti", "bigger", "smaller", "biggest",
+        "smallest"].includes(t))
       && !rawTokens.some((t) => ["maturity", "mature", "tier",
         "tiers"].includes(t));
-    const pairProfileIntent = matches.length === 2 && !commonIntent
+    const profileIntent = matches.length >= 2 && !commonIntent
       && rawTokens.some((t) => ["maturity", "mature", "tier",
-        "tiers"].includes(t));
+        "tiers", "status"].includes(t));
+    const pairBiggerIntent = matches.length === 2 && biggerIntent;
+    const pairProfileIntent = matches.length === 2 && profileIntent;
     if (matches.length >= 2 && !commonIntent
       && ((pairMetrics.length
         && (pairDifferenceIntent || matches.length > 2))
-        || pairBiggerIntent || pairProfileIntent)) {
+        || biggerIntent || profileIntent)) {
       const footprintOf = (clientId) => {
         const node = (graph?.nodes || []).find((n) => n?.id === clientId);
         for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
@@ -14949,6 +14958,23 @@ export function askSyntheticRecords({
             users: Number(m[1].replace(/,/g, "")),
             devices: Number(m[2].replace(/,/g, "")),
             sites: m[3] ? Number(m[3].replace(/,/g, "")) : null
+          };
+        }
+        return null;
+      };
+      const profileOf = (clientId) => {
+        const node = (graph?.nodes || [])
+          .find((n) => n?.id === clientId);
+        for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+          const text = String(f?.text || f || "");
+          const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/i);
+          const maturity = text.match(/maturity score\s+(\d+)\/5/i);
+          const status = text.match(/status:\s*([^,]+),/i);
+          if (tier || maturity || status) return {
+            tier: tier ? Number(tier[1]) : null,
+            tierName: tier ? tier[2] : null,
+            maturity: maturity ? Number(maturity[1]) : null,
+            status: status ? status[1].trim() : null
           };
         }
         return null;
@@ -14983,21 +15009,6 @@ export function askSyntheticRecords({
           }
         }
         if (pairProfileIntent) {
-          const profileOf = (clientId) => {
-            const node = (graph?.nodes || [])
-              .find((n) => n?.id === clientId);
-            for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
-              const text = String(f?.text || f || "");
-              const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/i);
-              const maturity = text.match(/maturity score\s+(\d+)\/5/i);
-              if (tier || maturity) return {
-                tier: tier ? Number(tier[1]) : null,
-                tierName: tier ? tier[2] : null,
-                maturity: maturity ? Number(maturity[1]) : null
-              };
-            }
-            return null;
-          };
           const [a, b] = pair.map((p) => ({
             label: p.label, profile: profileOf(p.clientId)
           }));
@@ -15016,6 +15027,12 @@ export function askSyntheticRecords({
               leads.push(gap === 0
                 ? `Tier: ${a.label} and ${b.label} are both Tier ${a.profile.tier} (${a.profile.tierName}) — tied.`
                 : `Tier: ${gap > 0 ? a.label : b.label} is on the higher tier (${a.label} Tier ${a.profile.tier} (${a.profile.tierName}) vs ${b.label} Tier ${b.profile.tier} (${b.profile.tierName})).`);
+            }
+            if (rawTokens.includes("status")
+              && a.profile.status && b.profile.status) {
+              leads.push(a.profile.status === b.profile.status
+                ? `Status: ${a.label} and ${b.label} are both "${a.profile.status}".`
+                : `Status: ${a.label} is "${a.profile.status}"; ${b.label} is "${b.profile.status}".`);
             }
           }
         }
@@ -15084,10 +15101,77 @@ export function askSyntheticRecords({
                 : `${rows[0].label} leads by ${unit} (${ranking} ${unit}).`;
           }
         }
+        // Three-plus maturity/tier/status and biggest-client
+        // asks ("Ahmed, Alder, Rossi Fabrication mein maturity
+        // sabse zyada kiska hai", "teenon mein sabse bada client
+        // kaun hai") want the leader stated like the pair form;
+        // before, only side-by-side lines answered and the
+        // winner was never named.
+        const extraLeads = [];
+        if (profileIntent) {
+          const rows = group.map((p) => ({
+            label: p.label, profile: profileOf(p.clientId)
+          })).filter((r) => r.profile);
+          if (rawTokens.some((t) => ["maturity", "mature"].includes(t))) {
+            const ranked = rows.filter((r) => r.profile.maturity !== null)
+              .sort((x, y) => y.profile.maturity - x.profile.maturity);
+            if (ranked.length >= 2) {
+              const top = ranked.filter((r) =>
+                r.profile.maturity === ranked[0].profile.maturity);
+              const ranking = ranked.map((r) =>
+                `${r.label} ${r.profile.maturity}/5`).join("; ");
+              extraLeads.push(top.length > 1
+                ? `Maturity: ${top.map((r) => r.label).join(" and ")} tie for highest (${ranked[0].profile.maturity}/5 each; ${ranking}).`
+                : `Maturity: ${ranked[0].label} leads (${ranking}).`);
+            }
+          }
+          if (rawTokens.some((t) => ["tier", "tiers"].includes(t))) {
+            const ranked = rows.filter((r) => r.profile.tier !== null)
+              .sort((x, y) => y.profile.tier - x.profile.tier);
+            if (ranked.length >= 2) {
+              const top = ranked.filter((r) =>
+                r.profile.tier === ranked[0].profile.tier);
+              const ranking = ranked.map((r) =>
+                `${r.label} Tier ${r.profile.tier} (${r.profile.tierName})`).join("; ");
+              extraLeads.push(top.length > 1
+                ? `Tier: ${top.map((r) => r.label).join(" and ")} tie on the highest tier (Tier ${ranked[0].profile.tier}; ${ranking}).`
+                : `Tier: ${ranked[0].label} is on the highest tier (${ranking}).`);
+            }
+          }
+          if (rawTokens.includes("status")) {
+            const stated = rows.filter((r) => r.profile.status);
+            if (stated.length >= 2) {
+              const distinct = [...new Set(stated.map((r) => r.profile.status))];
+              extraLeads.push(distinct.length === 1
+                ? `Status: all ${stated.length} are "${distinct[0]}" (${stated.map((r) => r.label).join("; ")}).`
+                : `Status: ${stated.map((r) => `${r.label} is "${r.profile.status}"`).join("; ")}.`);
+            }
+          }
+        }
+        if (biggerIntent) {
+          const parts = ["users", "devices", "sites"].map((metric) => {
+            const ranked = group.map((p) => ({
+              label: p.label, value: footprintOf(p.clientId)?.[metric]
+            })).filter((r) => r.value !== null && r.value !== undefined)
+              .sort((x, y) => y.value - x.value);
+            if (ranked.length < 2) return null;
+            const top = ranked.filter((r) => r.value === ranked[0].value);
+            return { metric, top,
+              text: `${metric} led by ${top.map((r) => r.label).join(" and ")} (${ranked[0].value})` };
+          }).filter(Boolean);
+          if (parts.length) {
+            const sweep = parts.every((part) => part.top.length === 1
+              && part.top[0].label === parts[0].top[0].label)
+              ? parts[0].top[0].label : null;
+            extraLeads.push(sweep
+              ? `${sweep} is the biggest client (${parts.map((part) => part.text).join("; ")}).`
+              : `No single biggest on everything: ${parts.map((part) => part.text).join("; ")}.`);
+          }
+        }
         const leadMetrics = ratioLead
           ? pairMetrics.filter((metric) => metric === "sites")
           : pairMetrics;
-        leads = [...(ratioLead ? [ratioLead] : []),
+        leads = [...extraLeads, ...(ratioLead ? [ratioLead] : []),
           ...leadMetrics.map((metric) => {
           const rows = group
             .map((p) => ({ label: p.label, value: footprintOf(p.clientId)?.[metric] }))

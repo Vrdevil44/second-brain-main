@@ -11578,3 +11578,37 @@ test('193) ask pair bigger-client, Devanagari verdict, maturity/tier pair', (t) 
   assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
     /^Comparing CL-007 vs CL-001:/);
 });
+
+test('194) ask three-client maturity/tier/status leader, pair status, biggest', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: Ahmed CL-007 maturity 3/5 Tier 2, Alder
+  // CL-002 2/5 Tier 2, Rossi Fabrication CL-001 4/5 Tier 3; all
+  // three status "Active and steady". Before: three-client
+  // maturity/tier/biggest answered side-by-side only, and pair
+  // status fell to matched-record noise.
+  assert.match(ask('Ahmed, Alder, Rossi Fabrication mein maturity sabse zyada kiska hai').answer,
+    /^Maturity: CL-001 · Rossi Fabrication leads \(CL-001 · Rossi Fabrication 4\/5; CL-007 · Ahmed Medical Clinic 3\/5; CL-002 · Alder Manufacturing 2\/5\)\./);
+  assert.match(ask('which of Ahmed Medical Clinic, Alder Manufacturing and Rossi Fabrication has the highest maturity').answer,
+    /^Maturity: CL-001 · Rossi Fabrication leads/);
+  assert.match(ask('which of Ahmed, Alder and Rossi Fabrication has the highest tier').answer,
+    /^Tier: CL-001 · Rossi Fabrication is on the highest tier \(CL-001 · Rossi Fabrication Tier 3 \(Advanced Care\);/);
+  assert.match(ask('Ahmed aur Alder ka status kya hai').answer,
+    /^Status: CL-007 · Ahmed Medical Clinic and CL-002 · Alder Manufacturing are both "Active and steady"\./);
+  assert.match(ask('compare Ahmed and Alder status').answer,
+    /^Status: CL-007 · Ahmed Medical Clinic and CL-002 · Alder Manufacturing are both "Active and steady"\./);
+  assert.match(ask('Ahmed, Alder aur Rossi Fabrication ka status kya hai').answer,
+    /^Status: all 3 are "Active and steady"/);
+  assert.match(ask('teenon mein sabse bada client kaun hai Ahmed Alder Rossi Fabrication').answer,
+    /^No single biggest on everything: users led by CL-007 · Ahmed Medical Clinic \(187\); devices led by CL-002 · Alder Manufacturing \(276\); sites led by CL-007 · Ahmed Medical Clinic \(5\)\./);
+  // Devanagari bada pair already worked; keep it pinned.
+  assert.match(ask('अहमद और एल्डर में बड़ा क्लाइंट कौन है').answer,
+    /^Neither is bigger on everything:/);
+  // Guards: fleet groupings keep their readings.
+  assert.match(ask('clients by status').answer, /status/i);
+  assert.doesNotMatch(ask('clients by status').answer, /^Status: CL-/);
+});
