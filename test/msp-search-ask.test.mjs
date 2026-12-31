@@ -11958,3 +11958,57 @@ test('202) ask people/log/staff as users + compliance labels', (t) => {
   assert.match(ask('which person works on the most clients').answer,
     /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe/);
 });
+
+test('203) ask holder ranking without manager word + staff pair verdict', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Holder ranking with no role word: the Hinglish form
+  // normalizes to most+clients+which (paas drops as filler)
+  // and "who handles..." carries handles, not has. Before,
+  // both fell to matched-record noise while "who has the
+  // most clients" answered the tie direct.
+  assert.match(ask('sabse zyada clients kis ke paas hain').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('sabse kam clients kis ke paas hain').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('kis ke paas sabse zyada clients hain').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('sabse zyada clients kiske paas hain').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('most clients kis ke hain').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('who handles the most clients').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('who handles the fewest clients').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  // Staff/log pair verdict: staff vocabulary is the users
+  // metric in the pair lead too. Before, only side-by-side
+  // lines answered (log form: matched-record list) and the
+  // winner was never stated. Ahmed 187 vs Alder 164.
+  assert.match(ask('Ahmed aur Alder mein zyada staff kiske hain').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002 · Alder Manufacturing \(187 vs 164 users\)\./);
+  assert.match(ask('Ahmed vs Alder staff').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002/);
+  assert.match(ask('which has more staff Ahmed or Alder').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002/);
+  assert.match(ask('Ahmed aur Alder mein zyada log kiske hain').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002/);
+  assert.match(ask('how many more staff does Ahmed have than Alder').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002/);
+  // Guards: grouping/state rankings and the BC log total
+  // keep their own paths.
+  assert.match(ask('which tier has the most clients').answer,
+    /^Most clients per tier: Tier 2 \(Complete Care\) \(6 clients\)\./);
+  assert.match(ask('which city has the most clients').answer,
+    /Most clients by location: Metro Vancouver, BC \(4\)\./);
+  assert.match(ask('which clients are most stale').answer,
+    /Stale records \(10, oldest first\):/);
+  assert.match(ask('BC mein kitne log hain').answer,
+    /Total users across those 6 clients: 332/);
+  assert.match(ask('which person has the most clients').answer,
+    /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe/);
+});

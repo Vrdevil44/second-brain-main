@@ -4268,8 +4268,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
       "industries", "industry", "stacks", "stack", "archetypes",
       "archetype", "standards", "standard", "compliance", "frameworks",
       "framework", "percentage", "percent", "proportion"].includes(t));
+  // The Hinglish holder form ("sabse zyada clients kis ke paas
+  // hain", "clients sabse zyada kiske paas hain") normalizes to
+  // most+clients+which with no "has" (paas drops as filler), and
+  // "who handles the most clients" carries handles instead; both
+  // fell to matched-record noise while "who has..." answered.
+  // which/handles are the same holder question, so they trigger
+  // it too; grouping/state words below keep their own rankings.
   const wantsWhoHasMostClients = wantsOverallPersonClients || (
-    meaningful.includes("has") &&
+    meaningful.some((t) => ["has", "handles", "handle", "handling",
+      "which"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least"].includes(t)) &&
     meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
     !meaningful.some((t) => ["manager", "managers", "manages", "managed",
@@ -4279,8 +4287,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
       // A named grouping owns the ranking: "which city/industry/stack
       // has the most clients?" is the edge-group answer, not managers.
       // "which client has the most open questions?" ranks clients
-      // by question count, not holders by client count.
-      "questions", "question", "open",
+      // by question count, not holders by client count. Tier/
+      // maturity/status groupings and stale/missing state asks
+      // ("which clients are most stale?") likewise keep theirs.
+      "questions", "question", "open", "tier", "tiers", "maturity",
+      "status", "stale", "fresh", "missing", "attention", "verified",
+      "unverified", "complete", "incomplete", "risk", "risky",
       "locations", "location", "cities", "city", "regions", "region",
       "industries", "industry", "stacks", "stack", "archetypes",
       "archetype", "standards", "standard", "compliance", "frameworks",
@@ -14390,15 +14402,20 @@ export function askSyntheticRecords({
         "difference", "gap", "farak", "antar")
       || (hasWord("more", "fewer", "less")
         && hasWord("than", "or")
-        && hasWord("users", "user", "devices", "device", "sites", "site"))
+        && hasWord("users", "user", "devices", "device", "sites", "site",
+          "people"))
       // Superlative over named sides ("which of Ahmed Medical
       // Clinic, Rossi Fabrication and Alder Manufacturing has
       // most devices per user?") is the same compare; before,
       // the industry scope claimed it and named a client that
       // was never asked about.
+      // people is the normalized log/people metric ("Ahmed aur
+      // Alder mein zyada log kiske hain" -> most+people+which):
+      // without it no compare claimed and matched noise answered.
       || (hasWord("most", "fewest", "least", "highest", "lowest",
           "largest", "smallest")
-        && hasWord("users", "user", "devices", "device", "sites", "site"))
+        && hasWord("users", "user", "devices", "device", "sites", "site",
+          "people"))
       // Bigger-client pair verdict ("Ahmed aur Alder mein bada
       // client kaun hai", "who is the bigger client, Ahmed or
       // Alder") names no metric; before, the Aldercrest node
@@ -15179,8 +15196,15 @@ export function askSyntheticRecords({
     // zyada users hain?", "difference in devices between CL-007
     // and CL-002") want the numeric gap answered direct, not only
     // the side-by-side lines to subtract by eye.
+    // Staff vocabulary is the users metric in plain words here
+    // too ("Ahmed aur Alder mein zyada staff kiske hain",
+    // "Ahmed vs Alder employees", "how many more staff does
+    // Ahmed have than Alder"): before, only the side-by-side
+    // lines answered and the winner was never stated.
     const pairMetrics = [
-      ...(rawTokens.some((t) => ["users", "user"].includes(t)) ? ["users"] : []),
+      ...(rawTokens.some((t) => ["users", "user", "staff",
+        "employees", "employee", "headcount", "workforce",
+        "people", "log"].includes(t)) ? ["users"] : []),
       ...(rawTokens.some((t) => ["devices", "device"].includes(t)) ? ["devices"] : []),
       ...(rawTokens.some((t) => ["sites", "site"].includes(t)) ? ["sites"] : [])
     ];
