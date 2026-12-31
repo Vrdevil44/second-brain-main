@@ -11905,3 +11905,56 @@ test('201) ask simple date/identity + bare risk Hinglish', (t) => {
   assert.match(ask('how many clients are at risk').answer,
     /^At-risk or remediation clients \(1 of 10\): CL-009/);
 });
+
+test('202) ask people/log/staff as users + compliance labels', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // People/log/staff beside a client is the users metric in
+  // plain words. Before: "how many people work at Ahmed"
+  // answered a people card, "Ahmed mein kitne log hain" a
+  // matched-record list, and fleet forms listed the 9 named
+  // people instead of the 565 users.
+  assert.match(ask('how many people work at Ahmed').answer,
+    /CL-007 · Ahmed Medical Clinic: 187 users \(272 devices\)\./);
+  assert.match(ask('Ahmed mein kitne log hain').answer,
+    /CL-007 · Ahmed Medical Clinic: 187 users/);
+  assert.match(ask('Alder mein kitne log kaam karte hain').answer,
+    /CL-002 · Alder Manufacturing: 164 users \(276 devices\)\./);
+  assert.match(ask('how many staff does Rossi Fabrication have').answer,
+    /CL-001 · Rossi Fabrication: 21 users \(36 devices\)\./);
+  assert.match(ask('kitne employees hain Ahmed ke paas').answer,
+    /CL-007 · Ahmed Medical Clinic: 187 users/);
+  assert.match(ask('team size Ahmed ka kitna hai').answer,
+    /CL-007 · Ahmed Medical Clinic: 187 users/);
+  assert.match(ask('headcount of Ahmed Medical Clinic').answer,
+    /CL-007 · Ahmed Medical Clinic: 187 users/);
+  assert.match(ask('how many people in total across all clients').answer,
+    /Total users: 565 users total across 10 clients \(average 56\.5 per client, median 39\.5\)\./);
+  assert.match(ask('sab clients mein kul kitne log hain').answer,
+    /Total users: 565 users total across 10 clients/);
+  assert.match(ask('which client has the most people').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)\./);
+  assert.match(ask('sabse kam log kis client ke paas hain').answer,
+    /Fewest users: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(2 users each\)\./);
+  assert.match(ask('average log per client kitne hain').answer,
+    /Average users per client: 56\.5 \(565 users total across 10 clients, median 39\.5\)\./);
+  // Compliance labels is the frameworks list; "kaun si" filler
+  // no longer drops it into matched-record noise.
+  assert.match(ask('compliance labels kaun se hain').answer,
+    /Compliance frameworks \(5\): BC PIPA privacy 2/);
+  assert.match(ask('kaun kaun si compliance hai').answer,
+    /Compliance frameworks \(5\):/);
+  assert.match(ask('which compliance labels exist').answer,
+    /Compliance frameworks \(5\):/);
+  // Guards: bare people asks keep the 9-people domain reading,
+  // and the person ranking keeps its path.
+  assert.match(ask('show me people').answer, /People \(9\): Lucia Fernandez/);
+  assert.match(ask('kitne log hain').answer, /People \(9\): Lucia Fernandez/);
+  assert.match(ask('total people kitne hain').answer, /People \(9\):/);
+  assert.match(ask('which person works on the most clients').answer,
+    /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe/);
+});

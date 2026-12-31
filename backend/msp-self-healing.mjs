@@ -2068,6 +2068,8 @@ const HINGLISH_TOKENS = new Map([
   ["purana", "oldest"], ["purane", "oldest"], ["purani", "oldest"],
   ["naya", "newest"], ["naye", "newest"], ["nayi", "newest"],
   ["dhyaan", "attention"], ["dhyan", "attention"],
+  ["kaam", "work"], ["karte", "work"], ["karta", "work"],
+  ["karti", "work"],
   ["madad", "help"], ["chahiye", "needs"], ["karna", "action"],
   ["zaroori", "urgent"], ["jaroori", "urgent"],
   ["jaankari", "information"], ["jankari", "information"],
@@ -2288,7 +2290,7 @@ const HINGLISH_TOKENS = new Map([
   ["hai", null], ["hain", null], ["tha", null], ["thi", null],
   ["han", null], ["vich", null], ["nu", null], ["da", null],
   ["di", null], ["ate", null], ["ton", null],
-  ["the", null], ["sa", null], ["se", null], ["par", null],
+  ["the", null], ["sa", null], ["si", null], ["se", null], ["par", null],
   ["ke", null], ["ka", null], ["ki", null], ["ko", null],
   ["mein", null], ["aur", null], ["ya", "or"], ["bhi", null],
   ["jo", null], ["lekin", "but"], ["magar", "but"],
@@ -2435,6 +2437,13 @@ function normalizeAskTokens(cleanQ) {
     // direct. Collapse the phrase onto please before splitting;
     // slice-position ek ("wale ek manager") is untouched.
     .replace(/\bek\s+(?:baar|bar|dafa)\b/g, "please")
+    // "team size" is the users metric in plain words ("team
+    // size Ahmed ka kitna hai"); collapse onto users before
+    // splitting, like seats. "compliance labels" is the same
+    // list as "compliance frameworks" ("compliance labels
+    // kaun se hain" fell to matched-record noise).
+    .replace(/\bteam\s+size\b/g, "users")
+    .replace(/\bcompliance\s+labels?\b/g, "compliance frameworks")
     .replace(/\bup[-\s]to[-\s]date\b/g, "fresh")
     // Compound ordinals ("twenty first city") collapse onto the
     // hyphenated token so they rank like "twenty-first" instead
@@ -2447,7 +2456,32 @@ function normalizeAskTokens(cleanQ) {
     // hijacking the ask or a stray node card answering.
     .replace(/\b((?:one|two|three|four|five|six|seven|eight|nine)[-\s])?(thousand|million|billion)[-\s](?:and[-\s])?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth)\b/g,
       (m, head, scale, rest) => `${head ? head.replace(/[-\s]+$/, "") + "-" : ""}${scale}-${rest}`);
-  const expanded = phraseFixed.split(/[^a-z0-9-]+/).filter(Boolean)
+  // "people"/"log" beside a client is the users metric in
+  // plain words ("how many people work at Ahmed", "Ahmed mein
+  // kitne log hain", "sabse zyada log kis client ke paas",
+  // "average log per client"): before, the people-domain list
+  // (9 named people) or a matched-record card answered and the
+  // user count never stated. Bare people asks keep the domain
+  // reading ("show me people", "kitne log hain", "total people
+  // kitne hain" still list the 9 people). Client/average/region
+  // words, or a count word beside a named extra token (Ahmed),
+  // mark the metric reading.
+  const rawAskTokens = phraseFixed.split(/[^a-z0-9-]+/).filter(Boolean);
+  const peopleCountWord = rawAskTokens.some((t) =>
+    ["many", "much", "kitne", "kitna", "kitni", "kinne", "kinna",
+      "kinni"].includes(t));
+  const peopleNamedExtra = rawAskTokens.some((t) =>
+    !["people", "log", "staff", "employees", "employee",
+      "headcount", "workforce"].includes(t) &&
+    !AGGREGATE_VOCAB.has(t) && !HINGLISH_TOKENS.has(t) &&
+    !ASK_STOPWORDS.has(t) && !/^\d+$/.test(t));
+  const peopleAsUsers = rawAskTokens.some((t) =>
+      ["client", "clients", "average", "mean", "median", "avg",
+        "bc", "alberta", "ontario", "calgary", "vancouver"].includes(t))
+    || (peopleCountWord && peopleNamedExtra)
+    || (peopleCountWord && rawAskTokens.some((t) =>
+      ["work", "works", "working", "kaam"].includes(t)));
+  const expanded = rawAskTokens
     // "devices-to-users ratio" is one hyphenated token; expand it
     // so the ratio intent sees both metrics like "devices per user".
     .flatMap((t) => {
@@ -2496,6 +2530,17 @@ function normalizeAskTokens(cleanQ) {
       const revOrdinal = t.match(/^(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|thousandth|millionth|billionth|\d+(?:st|nd|rd|th))-last$/);
       if (revOrdinal) return [revOrdinal[1], "last"];
       if (t === "seat" || t === "seats") return ["users"];
+      // Staff words are the users metric outright ("how many
+      // staff does Rossi Fabrication have", "kitne employees
+      // hain Ahmed ke paas", "headcount of Ahmed"): the
+      // footprint facts record users, and no staff roster
+      // exists to list. People/log map only in the client
+      // context computed above.
+      if (["staff", "employees", "employee", "headcount",
+        "workforce"].includes(t)) return ["users"];
+      if ((t === "people" || t === "log") && peopleAsUsers) {
+        return ["users"];
+      }
       // "outdated" is the plain-English word for stale ("how many
       // clients are outdated?", "which clients are not outdated?");
       // map it onto that state so negation and counts stay honest
@@ -2877,7 +2922,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
     "client", "clients", "which", "number", "footprint",
     "both", "and", "plus", "combined", "share", "percentage",
     "percent", "proportion", "ratio", "ratios", "per",
-    "average", "mean", "median", "avg"];
+    "average", "mean", "median", "avg",
+    // "how many people work at Ahmed" / "Alder mein kitne log
+    // kaam karte hain": work is filler beside the users metric
+    // once people/log mapped onto it.
+    "work", "works", "working"];
   // Partial name beside metric ("Mac devices kitne",
   // "Johans devices"): a 3+ letter fragment that starts a
   // client name word names every client it starts (Mac ->
