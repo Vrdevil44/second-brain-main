@@ -9826,7 +9826,13 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
 // came back CL-005 (82 devices) instead of CL-001 (1.71 per
 // user). Re-rank that builder's own client set by the ratio;
 // group-ranking asks ("which tier/manager has most devices
-// per user") and average/ranking/top forms keep their paths.
+// per user") keep their paths. The same scoped set also
+// answers its aggregate average ratio ("average devices per
+// user among Lucia clients" = 187/128 = 1.46, not average
+// users per client), its median per-client ratio, and
+// top/bottom-N plus full ranking by ratio inside the scope;
+// before, those dropped the ratio and the scope builder's
+// raw-metric roster answered instead.
 function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLabel) {
   const ratioMatch = cleanQ.toLowerCase()
     .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
@@ -9838,8 +9844,14 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
   const tokens = normalizeAskTokens(
     cleanQ.replace(/\bat\s+(least|most)\b/gi, "at$1"));
   const has = (...words) => words.some((w) => tokens.includes(w));
-  if (has("average", "median", "total", "ranking", "rank", "ranked",
-    "top", "compare", "versus", "vs", "share", "manager", "managers")) return null;
+  const wantsAverage = has("average", "mean", "avg");
+  const wantsMedian = has("median");
+  const wantsRank = has("ranking", "rank", "ranked");
+  const topMatch = cleanQ.toLowerCase()
+    .match(/\b(top|bottom)\s*(\d+)?\b/);
+  if (has("compare", "versus", "vs", "share", "manager", "managers")) return null;
+  if (has("total") && !wantsAverage && !wantsMedian) return null;
+  if (/\b(by|per)\s+(city|cities|industry|industries|region|regions|stack|stacks|province|provinces|location|locations)\b/i.test(cleanQ)) return null;
   if (has("tier", "tiers") && !/\btier\s*\d/i.test(cleanQ)) return null;
   // Maturity/status group ratio ("which maturity has most
   // devices per user") ranks the GROUPS by aggregate ratio
@@ -9858,10 +9870,26 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
   const ordinal = ordinalWord
     ? ["second", "third", "fourth", "fifth"].indexOf(ordinalWord) + 2
     : 1;
-  const most = (has("most") || (ordinal > 1 && !has("fewest", "least")))
-    && !hinglishFewest;
-  const fewest = has("fewest", "least") || hinglishFewest;
-  if (most === fewest) return null;
+  const topN = topMatch ? Number(topMatch[2] || 1) : 0;
+  const bottomN = topMatch?.[1] === "bottom";
+  if (topMatch && /\b(top|bottom)\b[\s\S]*\b(top|bottom)\b/i.test(cleanQ)
+    && new Set([...cleanQ.toLowerCase().matchAll(/\b(top|bottom)\b/g)]
+      .map((m) => m[1])).size > 1) return null;
+  const most = ((has("most", "highest", "largest", "biggest")
+    || (ordinal > 1 && !has("fewest", "least", "lowest", "smallest"))
+    || (topMatch && !bottomN) || wantsRank)
+    && !hinglishFewest && !bottomN);
+  const fewest = has("fewest", "least", "lowest", "smallest")
+    || hinglishFewest || bottomN;
+  // A bare average/median ask has no direction word; it is
+  // the aggregate over the scoped set, not a winner. With a
+  // direction word ("highest average ... among Lucia
+  // clients") the superlative client below answers.
+  const aggregateOnly = (wantsAverage || wantsMedian)
+    && !topMatch && !wantsRank && ordinal === 1
+    && !has("most", "fewest", "least", "highest", "lowest",
+      "largest", "biggest", "smallest") && !hinglishFewest;
+  if (!aggregateOnly && most === fewest) return null;
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const poolIds = new Set((poolShortIds || [])
     .map((id) => String(id).toUpperCase()));
@@ -9900,9 +9928,48 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
   const extreme = levels[ordinal - 1];
   const winners = rows.filter((r) => Math.abs(valueOf(r) - extreme) < 1e-9);
   const ranked = [...rows].sort((a, b) =>
-    (most ? valueOf(b) - valueOf(a) : valueOf(a) - valueOf(b))
+    ((most || aggregateOnly) ? valueOf(b) - valueOf(a)
+      : valueOf(a) - valueOf(b))
     || a.label.localeCompare(b.label));
   const fmt = (r) => (Math.round(valueOf(r) * 100) / 100).toFixed(2);
+  const fmtValue = (v) => (Math.round(v * 100) / 100).toFixed(2);
+  const perClient = `${metricLabel[0].toUpperCase()}${metricLabel.slice(1)} per client among those ${rows.length} clients: ${ranked.map((r) => `${r.label} ${fmt(r)}`).join("; ")}.`;
+  if (aggregateOnly) {
+    const numTotal = rows.reduce((acc, r) => acc + r[num], 0);
+    const denTotal = rows.reduce((acc, r) => acc + r[den], 0);
+    const sortedValues = rows.map(valueOf).sort((a, b) => a - b);
+    const mid = Math.floor(sortedValues.length / 2);
+    const median = sortedValues.length % 2
+      ? sortedValues[mid]
+      : (sortedValues[mid - 1] + sortedValues[mid]) / 2;
+    const headline = wantsMedian && !wantsAverage
+      ? `Median ${metricLabel}${scope}: ${fmtValue(median)} ${metricLabel} per client (${numTotal} ${num} / ${denTotal} ${den} across ${rows.length} clients).`
+      : `Average ${metricLabel}${scope}: ${fmtValue(numTotal / denTotal)} ${metricLabel} (${numTotal} ${num} / ${denTotal} ${den} across ${rows.length} clients).`;
+    return {
+      text: `${headline} ${perClient}`,
+      clientIds: rows.map((r) => r.id)
+    };
+  }
+  if (topMatch || wantsRank) {
+    const n = wantsRank && !topMatch ? ranked.length
+      : Math.min(topN, ranked.length);
+    let shown = ranked.slice(0, n);
+    // Ties at the cutoff are all named, never cut silently.
+    if (shown.length && shown.length < ranked.length) {
+      const cutoff = valueOf(shown[shown.length - 1]);
+      shown = ranked.filter((r, i) =>
+        i < n || Math.abs(valueOf(r) - cutoff) < 1e-9);
+    }
+    const tieNote = shown.length > n
+      ? ` (tie at the cutoff, ${shown.length} shown)` : "";
+    const label = wantsRank && !topMatch
+      ? `Ranking by ${metricLabel}${scope}`
+      : `${bottomN ? "Bottom" : "Top"} ${n} by ${metricLabel}${scope}${tieNote}`;
+    return {
+      text: `${label}: ${shown.map((r) => `${r.label} ${fmt(r)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`,
+      clientIds: rows.map((r) => r.id)
+    };
+  }
   return {
     text: `${direction} ${metricLabel}${scope}: ${winners.map((r) => `${r.label} (${fmt(r)} ${metricLabel}, ${r.devices} devices, ${r.users} users)`).join("; ")}. ${metricLabel[0].toUpperCase()}${metricLabel.slice(1)} per client among those ${rows.length} clients: ${ranked.map((r) => `${r.label} ${fmt(r)}`).join("; ")}.`,
     clientIds: rows.map((r) => r.id)
@@ -9918,14 +9985,16 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
 // was swapped for the ranked metric ("most devices among
 // clients with more than 50 users" listed >50-device
 // clients). Rank only the clients passing the threshold;
-// plain threshold lists, average/top/group forms keep
-// their paths.
+// plain threshold lists and group forms keep their paths.
+// Average/median/top/rank ratio forms delegate to the
+// scoped ratio builder over the threshold pool; before,
+// "average devices per user among clients with more than
+// 50 users" fell through to the fleet-wide 1.53.
 function buildThresholdScopedSuperlativeAnswer(graph, cleanQ, explicitIds = []) {
   const lower = cleanQ.toLowerCase();
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
-  if (has("average", "median", "total", "ranking", "rank", "ranked",
-    "top", "compare", "versus", "vs", "share")) return null;
+  if (has("total", "compare", "versus", "vs", "share")) return null;
   if (/\b(which|kis)\s+(tier|manager|city|industry|region|stack|status|maturity)\b/i.test(cleanQ)) return null;
   const en = lower.match(
     /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);

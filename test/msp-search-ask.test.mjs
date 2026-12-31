@@ -10849,11 +10849,12 @@ test('173) ask ratio superlative inside positive scope', (t) => {
   assert.match(ask('most devices per user among healthcare clients').answer,
     /: CL-006 · Westbrook Wellness Clinic \(1\.55 devices per user, 62 devices, 40 users\)\./);
   assert.ok(ask('most devices per user among Lucia clients').metricSuperlative);
-  // Guards: group ranking and average forms keep their paths.
+  // Guards: group ranking keeps its path; the scoped
+  // average ratio is covered in test 177.
   assert.match(ask('which tier has most devices per user').answer,
     /^Most devices per user by tier: Tier 3/);
   assert.match(ask('average devices per user among Lucia clients').answer,
-    /Average users across those 4 clients:/);
+    /^Average devices per user \(Lucia Fernandez's clients\): 1\.46/);
   assert.match(ask('most devices among Lucia clients').answer,
     /Largest client by devices among those 4 clients: CL-005/);
 });
@@ -10914,8 +10915,10 @@ test('174) ask threshold-scoped superlative + bare active clients', (t) => {
     /Clients with more than 50 users \(3 of 10\)/);
   assert.match(ask('which tier has clients with more than 50 users').answer,
     /^Tiers with more than 50 users/);
+  // Scoped average over the threshold pool (630/413), not
+  // the fleet-wide 863/565 that also rounds to 1.53.
   assert.match(ask('average devices per user among clients with more than 50 users').answer,
-    /Average devices per user: 1\.53/);
+    /^Average devices per user \(clients with more than 50 users\): 1\.53 devices per user \(630 devices \/ 413 users across 3 clients\)\./);
   assert.match(ask('is CL-001 active').answer, /Matched 1 synthetic MSP record/);
   assert.doesNotMatch(ask('active directory clients').answer,
     /^Active and steady clients/);
@@ -11010,4 +11013,52 @@ test('176) ask maturity/status/contract-status group ratio superlative', (t) => 
     /^Most clients per status: Active and steady \(8 clients\)\./);
   assert.match(ask('average maturity').answer,
     /^Average maturity: 2\.9\/5 across 10 clients\./);
+});
+
+test('177) ask scoped average/median/top/rank ratio inside a resolved scope', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-177-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Scoped average ratio dropped the ratio and answered
+  // average users per client; top/rank forms returned the
+  // bare roster. QA-derived from graph.json: Lucia clients
+  // 187 devices / 128 users = 1.46, BC 482/332 = 1.45,
+  // tier 2 700/460 = 1.52, Lucia median per-client ratio
+  // (1.55 + 1.40) / 2 = 1.48.
+  assert.match(ask('average devices per user among Lucia clients').answer,
+    /^Average devices per user \(Lucia Fernandez's clients\): 1\.46 devices per user \(187 devices \/ 128 users across 4 clients\)\. Devices per user per client among those 4 clients: CL-001 .* 1\.71; CL-006 .* 1\.55; CL-003 .* 1\.40; CL-005 .* 1\.32\./);
+  assert.match(ask('average users per device among Lucia clients').answer,
+    /^Average users per device \(Lucia Fernandez's clients\): 0\.68 users per device \(128 users \/ 187 devices across 4 clients\)\./);
+  assert.match(ask('ausat devices per user Lucia clients mein').answer,
+    /^Average devices per user \(Lucia Fernandez's clients\): 1\.46/);
+  assert.match(ask('median devices per user among Lucia clients').answer,
+    /^Median devices per user \(Lucia Fernandez's clients\): 1\.48 devices per user per client \(187 devices \/ 128 users across 4 clients\)\./);
+  assert.match(ask('average devices per user in BC').answer,
+    /^Average devices per user \(.*BC.*\): 1\.45 devices per user \(482 devices \/ 332 users across 6 clients\)\./);
+  assert.match(ask('average devices per user among tier 2 clients').answer,
+    /^Average devices per user \(tier 2\): 1\.52 devices per user \(700 devices \/ 460 users across 6 clients\)\./);
+  assert.match(ask('average devices per user among clients with more than 40 users').answer,
+    /^Average devices per user \(clients with more than 40 users\): 1\.52 devices per user \(692 devices \/ 456 users across 4 clients\)\./);
+  assert.match(ask('top 3 Lucia clients by devices per user').answer,
+    /^Top 3 by devices per user \(Lucia Fernandez's clients\): CL-001 .* 1\.71 \(36 devices, 21 users\); CL-006 .* 1\.55 \(62 devices, 40 users\); CL-003 .* 1\.40 \(7 devices, 5 users\)\./);
+  assert.match(ask('bottom 2 Lucia clients by devices per user').answer,
+    /^Bottom 2 by devices per user \(Lucia Fernandez's clients\): CL-005 .* 1\.32 .*; CL-003 .* 1\.40 /);
+  assert.match(ask('top 3 clients by devices per user in BC').answer,
+    /^Top 3 by devices per user \(.*BC.*\): CL-008 .* 2\.00 .*; CL-010 .* 2\.00 .*; CL-006 .* 1\.55 /);
+  assert.match(ask('rank Lucia clients by devices per user').answer,
+    /^Ranking by devices per user \(Lucia Fernandez's clients\): CL-001 .* 1\.71 .*; CL-006 .* 1\.55 .*; CL-003 .* 1\.40 .*; CL-005 .* 1\.32 /);
+  assert.match(ask('highest average devices per user among Lucia clients').answer,
+    /^Most devices per user \(Lucia Fernandez's clients\): CL-001/);
+  // Guards: group average, group superlative and the
+  // unscoped fleet average keep their own readings.
+  assert.match(ask('average devices per user by tier').answer,
+    /^Tiers by devices per user ratio: Tier 3/);
+  assert.match(ask('which tier has highest average devices per user').answer,
+    /^Most devices per user by tier: Tier 3/);
+  assert.match(ask('average devices per user').answer,
+    /Average devices per user: 1\.53 \(863 devices \/ 565 users across 10 clients\)/);
 });
