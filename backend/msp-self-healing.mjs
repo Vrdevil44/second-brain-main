@@ -10812,7 +10812,23 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
         : `${shown.length} of ${scoped.length}`;
       const body = wantsRole && shown.length ? roleList(shown) : listOf(shown);
-      return finish(`${subject} (${count}): ${body}.`, shown);
+      // A metric word beside the tier ("tier 2 clients total
+      // users", "Tier 2 share of users", Hinglish "Tier 2
+      // clients ka user share kitna hai") wants that tier's
+      // summed footprint and its share of the scoped total,
+      // not just the client-count share; before, the count
+      // answered and the server doc fallback then replaced it.
+      const tierMetric = has("devices", "device") ? "devices"
+        : has("users", "user") ? "users" : null;
+      const metricSentence = tierMetric
+        ? ` Total ${tierMetric} across those ${shown.length} clients: `
+          + `${shown.reduce((sum, r) => sum + r[tierMetric], 0)} of `
+          + `${scoped.reduce((sum, r) => sum + r[tierMetric], 0)} ${tierMetric} `
+          + `(${sharePercent(
+            shown.reduce((sum, r) => sum + r[tierMetric], 0),
+            scoped.reduce((sum, r) => sum + r[tierMetric], 0))}).`
+        : "";
+      return finish(`${subject} (${count}): ${body}.${metricSentence}`, shown);
     }
     // Distribution: every tier with its clients; a metric word
     // adds that metric's total per tier.

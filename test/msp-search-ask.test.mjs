@@ -9205,3 +9205,32 @@ test('135) ask named profile beside state + window share percentage', (t) => {
   // Guard: bare verified share is still the dated pool.
   assert.match(ask('verified share kitna hai').answer, /Verified: 100% \(10 of 10 records\)\./);
 });
+
+test('136) ask tier metric total/share direct, profile answer not doc fallback', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-136-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Tier 2 = CL-002/004/005/007/008/010 (QA-derived from graph):
+  // users 164+43+62+187+2+2 = 460 of 565 (81.4%); devices
+  // 276+62+82+272+4+4 = 700 of 863 (81.1%). Before, the tier
+  // branch stated only the client count and the server doc
+  // fallback replaced the answer with documentation matches
+  // because profileFilter was missing from mspMatched.
+  assert.match(ask('tier 2 clients total users').answer,
+    /^Tier 2 \(Complete Care\) clients \(6 of 10\): CL-002.*Total users across those 6 clients: 460 of 565 users \(81\.4%\)\.$/);
+  assert.match(ask('Tier 2 share of users').answer,
+    /Total users across those 6 clients: 460 of 565 users \(81\.4%\)\./);
+  assert.match(ask('Tier 2 clients ka user share kitna hai').answer,
+    /Total users across those 6 clients: 460 of 565 users \(81\.4%\)\./);
+  assert.match(ask('tier 2 clients total devices').answer,
+    /Total devices across those 6 clients: 700 of 863 devices \(81\.1%\)\./);
+  assert.equal(ask('tier 2 clients total users').profileFilter.clientIds.length, 6);
+  // Guards: bare tier list/share keep count-only wording, and
+  // the by-tier distribution keeps its per-tier metric totals.
+  assert.match(ask('tier 2 clients list').answer,
+    /^Tier 2 \(Complete Care\) clients \(6 of 10\): CL-002.*CL-010 · Johansson Property Management\.$/);
+  assert.match(ask('clients by tier users').answer, /Clients by tier: Tier 1 .*5 users/);
+});

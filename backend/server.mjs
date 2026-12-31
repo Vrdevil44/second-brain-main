@@ -1792,7 +1792,7 @@ const server = http.createServer((req, res) => {
         || (Array.isArray(out.matches) && out.matches.length > 0)
         || out.aggregate || out.compare || out.clientRelation || out.connections
         || out.targetFilter || out.termFilter || out.siblingClients
-        || out.personClients || out.rosterExclusion
+        || out.personClients || out.rosterExclusion || out.profileFilter
       );
       const isMspStatusQuery = /\b(stale|fresh|missing|overdue|outdated|which\s+clients?|how\s+many\s+clients?|open\s+questions?|needs?\s+attention)\b/i.test(qStr);
       if (out.ok) {
