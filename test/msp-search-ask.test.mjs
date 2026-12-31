@@ -10228,3 +10228,52 @@ test('158) ask bare status/tier/contract-status threshold+ordinal', (t) => {
   assert.match(ask('second tier by devices').answer,
     /^Second distinct level by total devices per tier: Tier 3 \(Advanced Care\) \(94 devices/);
 });
+
+test('159) ask bare profile-group ordinal and client-count threshold', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-159-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: maturity by client count
+  // 4/5 4, 2/5 3, 3/5 2, 1/5 1; tier counts Tier 2 6,
+  // Tier 3 2, Tier 1/4 1; status counts Active and steady
+  // 8, Legacy contract 1, At-risk or remediation 1. Before,
+  // bare ordinal/count-threshold beside a profile group was
+  // dropped (distribution only, fleet totals for status,
+  // expiry list for contract status, maturity 2/5 roster
+  // for the Hinglish count threshold).
+  assert.match(ask('second maturity').answer,
+    /^Second distinct level by client count per maturity score: maturity 2\/5 \(3 clients; top level 4 held by maturity 4\/5\)\. Clients by maturity:/);
+  assert.match(ask('dusri maturity').answer,
+    /^Second distinct level by client count per maturity score: maturity 2\/5/);
+  assert.match(ask('top maturity').answer,
+    /^Top distinct level by client count per maturity score: maturity 4\/5 \(4 clients/);
+  assert.match(ask('maturity with more than 2 clients').answer,
+    /^Maturity scores with more than 2 clients \(2 of 4\): maturity 4\/5 4 clients; maturity 2\/5 3 clients\./);
+  assert.match(ask('maturity 2 se zyada clients').answer,
+    /^Maturity scores with more than 2 clients \(2 of 4\):/);
+  assert.match(ask('second tier').answer,
+    /^Second distinct level by client count per tier: Tier 3 \(Advanced Care\) \(2 clients; top level 6 held by Tier 2 \(Complete Care\)\)\./);
+  assert.match(ask('tier with more than 2 clients').answer,
+    /^Tiers with more than 2 clients \(1 of 4\): Tier 2 \(Complete Care\) 6 clients\./);
+  assert.match(ask('second status').answer,
+    /^Second distinct level by client count per status: Legacy contract and At-risk or remediation \(1 client each; top level 8 held by Active and steady\)\./);
+  assert.match(ask('status with more than 1 client').answer,
+    /^Statuses with more than 1 client \(1 of 3\): Active and steady 8 clients\./);
+  assert.match(ask('dusra contract status').answer,
+    /^Second distinct level by client count per contract status: Legacy contract and At-risk or remediation \(1 client each/);
+  assert.match(ask('contract status with more than 1 client').answer,
+    /^Contract statuses with more than 1 client \(1 of 3\): Active and steady 8 clients\./);
+  // Guards: metric forms, named score/tier, expiry keep readings.
+  assert.match(ask('second maturity by devices').answer,
+    /^Second distinct level by total devices per maturity score: maturity 3\/5/);
+  assert.match(ask('maturity 2 clients').answer,
+    /^Maturity 2\/5 clients \(3 of 10\):/);
+  assert.match(ask('tier 2 clients').answer,
+    /^Tier 2 \(Complete Care\) clients \(6 of 10\):/);
+  assert.match(ask('contract expiry sabse pehle').answer,
+    /Earliest contract expiry: CL-003/);
+  assert.match(ask('dusra contract status 50 se zyada devices').answer,
+    /^Second distinct level by total devices per contract status: At-risk or remediation/);
+});
