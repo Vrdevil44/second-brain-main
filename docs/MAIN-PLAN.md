@@ -8,7 +8,7 @@ For the full phased roadmap to a deployable client product (Phases 0–6, archit
 ## 1. Architecture (Locked)
 - **Code on laptop:** `c:\Users\vrdik\Desktop\Max\second-brain-main` (local Node 24+ dev, zero cloud dependency).
 - **Sync via GitHub:** `Vrdevil44/second-brain-main` (`main` branch, LF line endings via `.gitattributes`, clean synthetic history).
-- **Display via Vercel (LATER — PREP ONLY):** Static display of `ui/orb/dist` configured in root `vercel.json`; API base via env (`VITE_MSP_API_BASE`) with automatic mock fallback when unreachable. **No Vercel deploy or cutover until Vibhu approves.**
+- **Display via Vercel (LATER — PREP ONLY):** Static display of the original Second Brain 3D graph portal: root `vercel.json` builds `dist-portal/` from `portal/` via `scripts/build-portal-dist.mjs` (owner direction 2026-12-29 19:43 MST; simplified `ui/orb` is a theme reference only, never the deploy output). **No Vercel deploy or cutover until Vibhu approves.**
 - **Data on dedicated box (LATER):** Self-hosted synthetic/operational data hub with durable state, write-token guard (`MSP_WRITE_TOKEN`), rate limiting, export/import snapshots, and rotated backups. **No box migration or real data until Vibhu approves.**
 
 ---
@@ -78,7 +78,7 @@ Vibhu rejected the previous planet-only orb look (*"ye brain nahi lag raha"*). T
   - `[FOR VIBHU REVIEW]` — Requires owner eye/decision (visual sign-off, cutover, remediation).
 - **Hard guardrails (never violated):**
   1. **Synthetic data only:** Zero personal data, family names, personal hosts, or real credentials in repo, logs, or API responses.
-  2. **`portal/knowledge-base.json` blocked:** Never loaded or served by backend (`HTTP 404`) and excluded from Vercel display output (`ui/orb/dist`).
+  2. **`portal/knowledge-base.json` blocked:** Never loaded or served by backend (`HTTP 404`) and excluded from the Vercel deploy bundle (`dist-portal/`, enforced by `scripts/build-portal-dist.mjs`).
   3. **Immutability:** `portal/graph.json` and `demo/clients/master/clients.csv` are never mutated by runtime writes (writes go only to gitignored `.brain/`).
   4. **Lane discipline:** Never edit another seat's active directory; always `git pull --rebase` before pushing.
   5. **Scope-creep guard:** No new frameworks, no premature Vercel deploy, no box migration, no speculative endpoints outside the active manager call.
