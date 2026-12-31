@@ -8762,3 +8762,48 @@ test('125) ask person fragment beside state + bare person share', (t) => {
   assert.match(ask('stale clients mein Harpreet Gill ka share kitna hai').answer,
     /of all stale clients/);
 });
+
+test('126) ask person verified/flagged state + fragment beside target', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-person-state-target-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Verified (dated) and flagged/attention were not qualifier
+  // states, so a person list beside those words answered the
+  // plain unfiltered list with no state in the wording, and
+  // "not verified" listed the very clients it asked to leave
+  // out. A name fragment beside a place/industry target ("Lu
+  // ke Seattle clients") dropped the person and answered the
+  // unscoped target list, while the full name intersected.
+  // QA-derived: Lucia 4 clients (CL-001 Seattle/manufacturing,
+  // CL-006 Metro Vancouver/healthcare), all 4 dated + flagged
+  // (37d past the 30d window), none unverified; Kevin 1.
+  assert.match(ask('Lucia ke verified clients').answer,
+    /Lucia Fernandez manages 4 clients, 4 verified:/);
+  assert.match(ask('Lucia ke flagged clients').answer,
+    /Lucia Fernandez manages 4 clients, 4 flagged:/);
+  assert.match(ask('Lucia ke attention clients').answer,
+    /Lucia Fernandez manages 4 clients, 4 flagged:/);
+  assert.match(ask('Lucia ke not verified clients').answer,
+    /Lucia Fernandez manages 4 clients, none not verified\./);
+  assert.match(ask('Lucia ke clients except verified ones').answer,
+    /manages no other clients except verified ones: none/);
+  assert.match(ask('Lu ke Seattle clients').answer,
+    /Lucia Fernandez manages 1 client in Seattle, WA: CL-001/);
+  assert.match(ask('Lu ke Healthcare clients').answer,
+    /Lucia Fernandez manages 1 client in Healthcare and dental: CL-006/);
+  assert.match(ask('Lu ke Metro Vancouver clients').answer,
+    /Lucia Fernandez manages 1 client in Metro Vancouver, BC: CL-006/);
+  assert.match(ask('Lu ke clients Seattle me').answer,
+    /Lucia Fernandez manages 1 client in Seattle, WA: CL-001/);
+  // Guards: last-verified roster and verified-window forms
+  // keep their own paths, plain target list stays unscoped.
+  assert.match(ask('last verified clients').answer,
+    /Last verified: every dated client/);
+  assert.match(ask('clients verified in the last 30 days').answer,
+    /Verified in the last 30 days: 0 of 10 clients/);
+  assert.match(ask('clients in Seattle').answer,
+    /Clients in Seattle, WA \(1\): CL-001/);
+});

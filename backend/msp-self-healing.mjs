@@ -7429,6 +7429,9 @@ const STATE_GROUP_PHRASE = {
   complete: "complete ones",
   unverified: "unverified ones",
   verified: "verified ones",
+  "not-verified": "not verified ones",
+  flagged: "flagged ones",
+  "not-flagged": "not flagged ones",
   "needs-verification": "ones needing verification"
 };
 // State negation is adjacency, not any "not" in the question:
@@ -7451,6 +7454,15 @@ function stateWordNegated(tokens, words) {
     && tokens[at + 2] === "no") return true;
   return false;
 }
+// Verified (has a verified date) and flagged/attention (the
+// flagged queue) join the qualifier states: before, a person
+// list beside those words ("Lucia ke verified clients",
+// "Lucia ke flagged clients", "Lucia ke not verified
+// clients") answered the plain unfiltered list with no state
+// in the wording, and the not-verified form listed the very
+// clients it asked to leave out. The last-verified date
+// phrase and verified-window forms keep their own paths
+// (guard in qualifierState / detectStateGroup below).
 const STATE_CANDIDATES = [
   ["stale", ["stale"]],
   ["fresh", ["fresh"]],
@@ -7458,12 +7470,22 @@ const STATE_CANDIDATES = [
   ["complete", ["complete"]],
   ["unverified", ["unverified"]]
 ];
+// Extra qualifier states for person lists and exclusion
+// groups only: the aggregate group paths read verified /
+// flagged through their own scoped handling, so folding
+// them into STATE_CANDIDATES broke group share/footprint.
+const EXTRA_STATE_CANDIDATES = [
+  ["verified", ["verified"]],
+  ["flagged", ["flagged", "attention"]]
+];
 const STATE_GROUP_STEM = {
   stale: "stale", "not-stale": "not stale",
   fresh: "fresh", "not-fresh": "not fresh",
   "missing-info": "incomplete", "not-missing-info": "not incomplete",
   complete: "complete", "not-complete": "not complete",
   unverified: "unverified", "not-unverified": "not unverified",
+  verified: "verified", "not-verified": "not verified",
+  flagged: "flagged", "not-flagged": "not flagged",
   "needs-verification": "needing verification",
   "not-needs-verification": "not needing verification"
 };
@@ -7477,7 +7499,8 @@ const STATE_GROUP_STEM = {
 // "except stale ones that are complete" (that-form) also stays an
 // intersection description, not a predicate.
 const STATE_WORDS = ["stale", "fresh", "missing", "incomplete",
-  "complete", "unverified", "verification"];
+  "complete", "unverified", "verified", "flagged", "attention",
+  "verification"];
 function exclusionPredicateAt(sideTokens) {
   for (let i = 0; i < sideTokens.length - 1; i += 1) {
     const t = sideTokens[i];
@@ -7503,7 +7526,8 @@ function detectStateGroup(sideTokens) {
   // and answered none. The group form names the state first
   // ("except stale ones", "except those that are stale").
   const stateWords = ["stale", "fresh", "missing", "incomplete",
-    "complete", "unverified", "verification"];
+    "complete", "unverified", "verified", "flagged", "attention",
+    "verification"];
   const firstStateAt = sideTokens.findIndex((t) => stateWords.includes(t));
   if (firstStateAt > 0
     && sideTokens.slice(0, firstStateAt).some((t) => /^cl-\d+$/.test(t))) {
@@ -7518,9 +7542,11 @@ function detectStateGroup(sideTokens) {
   // kept the 3 complete clients it should have excluded.
   const present = STATE_CANDIDATES
     .filter(([, words]) => has(...words)).length
+    + EXTRA_STATE_CANDIDATES
+      .filter(([, words]) => has(...words)).length
     + (has("verification") && has("needing", "need", "needs") ? 1 : 0);
   if (present > 1) {
-    const composite = qualifierState(sideTokens);
+    const composite = qualifierState(sideTokens, true);
     if (composite && (composite.includes("&") || composite.includes("|"))) {
       const phrase = composite.split(/[&|]/)
         .map((part) => STATE_GROUP_STEM[part] || part)
@@ -7536,9 +7562,11 @@ function detectStateGroup(sideTokens) {
   } else {
     // Exclusion-side order is the older priority: unverified and
     // incomplete name the group before a stale/fresh mention does.
-    const order = ["unverified", "missing-info", "complete", "stale", "fresh"];
+    const order = ["unverified", "verified", "flagged",
+      "missing-info", "complete", "stale", "fresh"];
     for (const [name, words] of order.map((n) =>
-      STATE_CANDIDATES.find(([c]) => c === n))) {
+      [...STATE_CANDIDATES, ...EXTRA_STATE_CANDIDATES]
+        .find(([c]) => c === n))) {
       if (!has(...words)) continue;
       state = name;
       negated = stateWordNegated(sideTokens, words);
@@ -7549,7 +7577,8 @@ function detectStateGroup(sideTokens) {
   if (negated) {
     const flip = { stale: "not-stale", fresh: "not-fresh",
       "missing-info": "complete", complete: "missing-info",
-      unverified: "verified", "needs-verification": "fresh" };
+      unverified: "verified", verified: "unverified",
+      flagged: "not-flagged", "needs-verification": "fresh" };
     state = flip[state];
   }
   return { state, phrase: STATE_GROUP_PHRASE[state] };
@@ -7573,7 +7602,7 @@ function clientInStateGroup(state, ev) {
   if (state === "not-stale") return ev.status !== "stale";
   if (state === "fresh") return ev.status === "fresh";
   if (state === "not-fresh") return ev.status !== "fresh";
-  if (state === "unverified") return ev.ageDays === null;
+  if (state === "unverified" || state === "not-verified") return ev.ageDays === null;
   if (state === "verified" || state === "not-unverified") return ev.ageDays !== null;
   if (state === "needs-verification") return ev.status !== "fresh";
   if (state === "not-needs-verification") return ev.status === "fresh";
@@ -7587,7 +7616,7 @@ function clientInStateGroup(state, ev) {
 // a negated qualifier ("Lucia's clients not stale", "clients not
 // missing info", Hinglish "stale nahi") filters to the complement
 // instead of listing the very group asked to leave out.
-function qualifierState(tokens) {
+function qualifierState(tokens, extra = false) {
   const has = (...words) => words.some((w) => tokens.includes(w));
   // Every state qualifier in the question, in the order named,
   // each with its own negation ("stale but not missing info" =
@@ -7604,10 +7633,18 @@ function qualifierState(tokens) {
       ["needing", "need", "needs", "verification"])
       ? "not-needs-verification" : "needs-verification" });
   }
-  for (const [name, words] of STATE_CANDIDATES) {
+  for (const [name, words] of extra
+    ? [...STATE_CANDIDATES, ...EXTRA_STATE_CANDIDATES]
+    : STATE_CANDIDATES) {
     if (!has(...words)) continue;
     const at = Math.min(...words.map((w) => tokens.indexOf(w))
       .filter((i) => i >= 0));
+    // "last verified" (date roster) and "verified in the last
+    // N days" (window) are their own asks, never the dated
+    // pool: reading them as the verified qualifier would list
+    // every dated client as if it answered the window.
+    if (name === "verified" && (tokens[at - 1] === "last"
+      || tokens.slice(at + 1, at + 5).includes("last"))) continue;
     found.push({ at, state: stateWordNegated(tokens, words)
       ? `not-${name}` : name });
   }
@@ -7661,7 +7698,8 @@ function qualifierTokensFor(tokens, cleanQ) {
   const stateAt = idAt >= 0
     ? side.findIndex((t, i) => i > idAt
       && ["stale", "fresh", "missing", "incomplete", "complete",
-        "unverified", "verification"].includes(t))
+        "unverified", "verified", "flagged", "attention",
+        "verification"].includes(t))
     : -1;
   if (stateAt >= 0) {
     return [...exclusionOutsideTokens(tokens, cleanQ), ...side.slice(stateAt)];
@@ -7688,6 +7726,8 @@ function stateGroupLabel(state) {
     "not-stale": "not stale",
     "not-fresh": "not fresh",
     "not-unverified": "not unverified",
+    "not-verified": "not verified",
+    "not-flagged": "not flagged",
     "needs-verification": "needing verification",
     "not-needs-verification": "not needing verification"
   };
@@ -7988,14 +8028,30 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     "proportion", "ratio", "per", "questions", "question",
     "open", "stale", "fresh", "flagged", "missing", "info",
     "incomplete", "complete", "verified", "unverified",
-    "attention", "needs", "outdated"];
+    "attention", "needs", "outdated", "me", "mein", "hain",
+    "hai", "wale", "wali", "kaun"];
+  // A fragment beside a place/industry target ("Lu ke Seattle
+  // clients", "Lu ke Healthcare clients", "Lu ke Metro
+  // Vancouver clients") names that person inside the target:
+  // the target label words are allowed beside the fragment,
+  // same intersection the full name already answered. Before,
+  // the target words broke the pure shape, the fragment was
+  // dropped, and the unscoped target list answered.
+  const fragmentTargetTokens = matchClientTargets(nodes, edges, tokens)
+    .flatMap((t) => t.label.toLowerCase().split(/[^a-z0-9-]+/)
+      .filter(Boolean)
+      .flatMap((x) => (x.startsWith("dr-") ? [x, x.slice(3)] : [x])));
+  const fragmentAllowed = (t) => PERSON_FRAGMENT_ALLOWED.includes(t)
+    || fragmentTargetTokens.includes(t)
+    || ["in", "located", "running", "subject", "to", "not",
+      "outside", "or"].includes(t);
   const fragmentPerson = exactPerson ? null : (() => {
     const fragments = tokens.filter((t) => t.length >= 2
-      && !PERSON_FRAGMENT_ALLOWED.includes(t)
+      && !fragmentAllowed(t)
       && !namePartCount.has(t));
     if (fragments.length !== 1) return null;
     if (!tokens.every((t) => t === fragments[0]
-      || PERSON_FRAGMENT_ALLOWED.includes(t))) return null;
+      || fragmentAllowed(t))) return null;
     const matches = people.filter((p) =>
       String(p.label || "").toLowerCase().split(/[^a-z0-9-]+/)
         .filter(Boolean)
@@ -8055,7 +8111,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       // filters the two-person set; before it was silently dropped
       // and the unfiltered list answered a fresh ask with stale
       // clients.
-      const twoState = qualifierState(tokens);
+      const twoState = qualifierState(tokens, true);
       const twoStateLabel = stateGroupLabel(twoState);
       const applyTwoState = (subject, list) => {
         if (!twoState) {
@@ -8511,7 +8567,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       }
       const unionClients = [...unionById.values()]
         .sort((a, b) => a.label.localeCompare(b.label));
-      const unionState = qualifierState(tokens);
+      const unionState = qualifierState(tokens, true);
       const unionStateLabel = stateGroupLabel(unionState);
       const byId = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
       const shown = unionState
@@ -8672,7 +8728,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       : "";
     return stateGroup ? `${named} except ${stateGroup.phrase}` : named;
   };
-  const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
+  const state = qualifierState(qualifierTokensFor(tokens, cleanQ), true);
   const stateLabel = stateGroupLabel(state);
   const inState = (clients) => {
     if (!state) return clients;
