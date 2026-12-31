@@ -9,8 +9,17 @@
   const el = (tag, attrs, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v); } for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid); return n; };
   const sv = (tag, attrs, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs || {})) { if (k === 'text') n.textContent = v; else n.setAttribute(k, String(v)); } for (const kid of kids.flat()) if (kid) n.append(kid); return n; };
   const pill = (cls, text) => el('span', { class: 'pill ' + cls, text });
+  let demoSnap = null;
+  async function demoData(path) {
+    if (!demoSnap) { const r = await fetch('demo-snapshot.json'); demoSnap = (await r.json()).data || {}; }
+    if (path in demoSnap) return demoSnap[path];
+    const base = path.split('?')[0];
+    const hit = Object.keys(demoSnap).find((k) => k.split('?')[0] === base);
+    if (hit) return demoSnap[hit];
+    const e = new Error('offline'); e.offline = true; throw e;
+  }
   async function api(path, opts = {}) {
-    let r; try { r = await fetch(BASE + path, { cache: 'no-store', method: opts.method || 'GET', headers: opts.body ? { 'content-type': 'application/json' } : undefined, body: opts.body ? JSON.stringify(opts.body) : undefined }); } catch { const e = new Error('offline'); e.offline = true; throw e; }
+    let r; try { r = await fetch(BASE + path, { cache: 'no-store', method: opts.method || 'GET', headers: opts.body ? { 'content-type': 'application/json' } : undefined, body: opts.body ? JSON.stringify(opts.body) : undefined }); } catch { if (!opts.method || opts.method === 'GET') return demoData(path); const e = new Error('offline'); e.offline = true; throw e; }
     const j = await r.json().catch(() => ({})); if (!r.ok || j.ok === false) { const e = new Error(j.error || 'HTTP ' + r.status); e.status = r.status; throw e; } return j;
   }
   const w10 = (pct) => 'kb-w' + Math.max(0, Math.min(100, Math.round(pct / 10) * 10));

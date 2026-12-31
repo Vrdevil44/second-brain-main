@@ -1146,7 +1146,7 @@ function expandQueryVariants(q, groups) {
   }
   async function refreshHead() {
     try { const h = await mspGet('/api/msp/health'); headText = 'HEAD ' + (h.commit || 'unknown'); headTitle = 'The backend on this machine is running commit ' + (h.commit || 'unknown') + '. If this is not the newest, pull and restart.'; }
-    catch { headText = 'HEAD offline'; headTitle = 'The backend is not answering.'; }
+    catch { headText = 'DEMO'; headTitle = 'Public synthetic demo snapshot. Live backend runs on Vibhu machine.'; }
     paintHead();
   }
   setInterval(paintHead, 1000); // the vitals strip is redrawn by other code: put the chip back whenever it is dropped
@@ -2934,7 +2934,7 @@ function expandQueryVariants(q, groups) {
     try {
       let line;
       try { const s = await mspGet('/api/msp/summary'); line = 'Synced: ' + s.totalRecords + ' records, ' + s.fresh + ' fresh, ' + s.stale + ' stale, ' + s.missingInfo + ' missing info'; }
-      catch { line = 'Backend offline. Showing the baked synthetic graph.'; }
+      catch { line = 'Demo mode: synthetic snapshot refreshed.'; }
       await loadGraph(); void refreshNeedsYou();
       toast(line);
     } catch { toast('Sync failed. Try again.', 'err'); }
@@ -3034,7 +3034,19 @@ function expandQueryVariants(q, groups) {
         for (const { d } of hits) { const li = document.createElement('li'); li.textContent = 'Ingested note ' + d.dumpId + ' (' + String(d.at).slice(0, 10) + '): ' + String(d.text).slice(0, 160) + (d.linkedClients && d.linkedClients.length ? ' · linked: ' + d.linkedClients.join(', ') : ''); $('#askbar-cites').append(li); }
       } catch { /* dumps unavailable: skip */ }
       $('#askbar-cites').append(...[...(Array.isArray(r.nodeMatches) ? r.nodeMatches : []), ...(Array.isArray(r.matches) ? r.matches : [])].map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || m.id || ''); return li; }));
-    } catch { ans.textContent = (/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search)) ? 'This is the public demo, a recorded synthetic copy. Live Ask runs on your own backend. Try the graph, Knowledge Base and Docs here.' : 'The local backend is offline. Ask needs it.'; }
+    } catch {
+      // Demo mode: answer from the baked synthetic graph in the browser.
+      const words = q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+      const nodes = (graphData && graphData.nodes) || [];
+      const scored = nodes.map((n) => { const hay = (n.label + ' ' + (n.domain || '') + ' ' + (n.kind || '') + ' ' + (n.facts || []).map((f) => f.text || f.label || '').join(' ')).toLowerCase(); return { n, s: words.filter((w) => hay.includes(w)).length }; }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 5);
+      if (scored.length) {
+        ans.textContent = 'Demo mode answer from the synthetic graph: ' + scored.map((x) => x.n.label).join(' · ') + '. Open a node to see its facts and relations. The live backend on Vibhu machine answers with full records.';
+        const th = $('#askbar-thinker'); if (th) { th.textContent = 'Proof: answered in your browser from the synthetic demo graph · checked ' + nodes.length + ' nodes'; th.hidden = false; }
+        if (window.BrainUniverse && BrainUniverse.markFresh) { try { BrainUniverse.markFresh(scored.map((x) => x.n.id)); } catch { /* scene not ready */ } }
+      } else {
+        ans.textContent = 'Demo mode: no match in the synthetic graph for that. Try a client name like Aldercrest, or ask what is stale. The live backend answers from full records.';
+      }
+    }
   }
   $('#askbar-go').addEventListener('click', (e) => { e.stopImmediatePropagation(); void localAsk(); }, true);
   $('#askbar-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); void localAsk(); } }, true);
@@ -9821,15 +9833,9 @@ function expandQueryVariants(q, groups) {
       el.title = 'LIVE: Ask, Sync and answers work against the local backend. Click to list the stale clients. As of ' + s.asOf + '.';
       el.dataset.mode = 'live';
     } catch {
-      if ((/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search))) {
-        el.textContent = 'DEMO · sample data';
-        el.title = 'Public demo: you are looking at a recorded synthetic copy. Ask and Sync need a live backend, so they are switched off here.';
-        el.dataset.mode = 'demo';
-      } else {
-        el.textContent = 'FALLBACK · backend offline';
-        el.title = 'FALLBACK: showing the baked synthetic graph. Ask and Sync are paused until the backend is back.';
-        el.dataset.mode = 'fallback';
-      }
+      el.textContent = 'DEMO MODE · synthetic data';
+      el.title = 'DEMO MODE: synthetic snapshot. Ask answers from the demo graph; the live backend runs on Vibhu machine.';
+      el.dataset.mode = 'fallback';
     }
   }
   window.__refreshNeedsYou = refreshNeedsYou; refreshNeedsYou(); setInterval(refreshNeedsYou, 30000);

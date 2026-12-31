@@ -7181,3 +7181,57 @@ test('88) ask softener filler (zara/thoda/bas/sirf/just/only) ranks like bare fo
   assert.match(ask('zara top 2 managers by devices dikhao').answer,
     /Top 2 managers by devices: Kevin Nakamura 276 devices;/);
 });
+
+test('89) ask ek-baar/once filler + bare by-share + state slice without clients token', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-ekbaar-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, "ek baar ... dikhao" / "once show ..." fell out of
+  // the aggregate vocabulary into a generic matched list,
+  // bare "by share" (no metric named) answered the
+  // client-count ranking with no share at all, and
+  // top/bottom-N state slices without a clients token
+  // answered client count (top) or a decision record
+  // (bottom). QA-derived from graph.json: managers Kevin
+  // 276/32.0%, Tom 272/31.5%, Lucia 187/21.7%, Harpreet
+  // 128/14.8% of 863 devices; tech lead Yuki 378/43.8%;
+  // city Metro Vancouver 396/45.9%; stale per manager
+  // Harpreet/Lucia 4, Kevin/Tom 1 (all 10 stale at asOf).
+  assert.match(ask('ek baar top managers by devices dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('ek dafa bottom managers by devices dikhao').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('once show top managers by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('ek baar batao pehle kisko call karun').answer,
+    /Call first: CL-001/);
+  assert.match(ask('ek baar').answer, /Ask me about the synthetic MSP graph/);
+  assert.match(ask('top managers by share').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client, 32\.0% of all devices\)/);
+  assert.match(ask('bottom managers by share').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices total across 4 clients, 14\.8% of all devices\)/);
+  assert.match(ask('top tech leads by share').answer,
+    /Most devices by tech lead: Yuki Tanabe \(378 devices total across 4 clients, 43\.8% of all devices\)/);
+  assert.match(ask('top cities by share').answer,
+    /Metro Vancouver, BC 396 \(45\.9% of all devices\)/);
+  assert.match(ask('sabse zyada share wale manager').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('top 2 managers by stale').answer,
+    /Top 2 managers by stale clients: Harpreet Gill 4; Lucia Fernandez 4/);
+  assert.match(ask('bas bottom 2 managers by stale dikhao').answer,
+    /Bottom 2 managers by stale clients: Kevin Nakamura 1; Tom Becker 1/);
+  assert.match(ask('managers by stale clients').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  // Guards: sharing-a-holder and client-share forms keep
+  // their own answers, explicit share-of-devices now carries
+  // the percentage too.
+  assert.match(ask('which clients share the same manager').answer,
+    /Clients sharing a manager: Harpreet Gill \(4\)/);
+  assert.match(ask('top managers by share of clients').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.match(ask('what share of total devices does each manager hold').answer,
+    /Kevin Nakamura 276 \(32\.0% of all devices\)/);
+});
