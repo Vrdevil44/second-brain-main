@@ -1501,7 +1501,8 @@ const DEVANAGARI_WORDS = new Map([
   ["बर्चफील्डलाइन", "birchfieldline"],
   ["क्लियरवाटरलाइन", "clearwaterline"],
   ["खोज", "search"], ["सेटिंग", "settings"],
-  ["बदला", "badla"], ["बदले", "badle"]
+  ["बदला", "badla"], ["बदले", "badle"],
+  ["हिस्सा", "hissa"]
 ]);
 // Punjabi in Gurmukhi script gets the same treatment onto
 // Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
@@ -1567,7 +1568,8 @@ const GURMUKHI_WORDS = new Map([
   ["ਅਹਿਮਦ", "ahmed"], ["ਜੂਨੀਪਰ", "juniper"],
   ["ਜੋਹਾਨਸਨ", "johansson"], ["ਵੈਸਟਬਰੁੱਕ", "westbrook"],
   ["ਖੋਜ", "search"], ["ਸੈਟਿੰਗ", "settings"],
-  ["ਬਦਲਿਆ", "badla"], ["ਹਾਲ", "haal"]
+  ["ਬਦਲਿਆ", "badla"], ["ਹਾਲ", "haal"],
+  ["ਹਿੱਸਾ", "hissa"]
 ]);
 function transliterateDevanagari(text) {
   let out = text;
@@ -2748,16 +2750,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const clientNameTokensOf = (r) => String(r.label || "")
     .split("·").pop().toLowerCase()
     .split(/[^a-z0-9-]+/).filter(Boolean);
+  // Share/ratio beside a client name ("Rossi ka share kitna
+  // hai", "Alder devices share", "रोसी का हिस्सा") is the same
+  // named-client ask: before, share fell to a stray people
+  // card + matched list because no users/devices word fired
+  // the metric trigger.
   const CLIENT_METRIC_ALLOWED = ["users", "user", "devices",
     "device", "many", "total", "count", "give", "has", "have",
     "client", "clients", "which", "number", "footprint",
-    "both", "and", "plus", "combined"];
+    "both", "and", "plus", "combined", "share", "percentage",
+    "percent", "proportion", "ratio", "ratios", "per"];
   const clientMetricNameTokens = meaningful.filter((t) =>
     !AGGREGATE_VOCAB.has(t) &&
     evaluatedRecords.some((r) => clientNameTokensOf(r).includes(t)));
   const clientMetricMatches = clientMetricNameTokens.length &&
       meaningful.some((t) => ["users", "user", "devices",
-        "device", "footprint"].includes(t)) &&
+        "device", "footprint", "share", "percentage",
+        "percent", "proportion", "ratio", "ratios"].includes(t)) &&
       meaningful.every((t) => CLIENT_METRIC_ALLOWED.includes(t) ||
         clientMetricNameTokens.includes(t))
     ? evaluatedRecords.filter((r) => clientMetricNameTokens
@@ -6157,8 +6166,32 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         ["devices", "device"].includes(t));
       const askedUsers = meaningful.some((t) =>
         ["users", "user"].includes(t));
+      const askedShare = meaningful.some((t) =>
+        ["share", "percentage", "percent", "proportion"].includes(t));
+      const askedRatio = meaningful.some((t) =>
+        ["ratio", "ratios"].includes(t));
+      const allFootprints = evaluatedRecords.map((r) =>
+        footprintOfClient(r.clientId));
+      const totalDevices = allFootprints.reduce((s, f) => s + f.devices, 0);
+      const totalUsers = allFootprints.reduce((s, f) => s + f.users, 0);
+      const pctOf = (n, d) => d
+        ? `${Math.round((n / d) * 1000) / 10}%` : "undefined";
       const rows = clientMetricAsk.matches.map((r) => {
         const fp = footprintOfClient(r.clientId);
+        if (askedRatio) {
+          const perUser = fp.users
+            ? Math.round((fp.devices / fp.users) * 100) / 100 : 0;
+          const perDevice = fp.devices
+            ? Math.round((fp.users / fp.devices) * 100) / 100 : 0;
+          return `${r.label}: ${perUser} devices per user (${perDevice} users per device; ${fp.devices} devices, ${fp.users} users)`;
+        }
+        if (askedShare) {
+          return askedDevices && !askedUsers
+            ? `${r.label}: ${pctOf(fp.devices, totalDevices)} of all devices (${fp.devices} of ${totalDevices})`
+            : askedUsers && !askedDevices
+              ? `${r.label}: ${pctOf(fp.users, totalUsers)} of all users (${fp.users} of ${totalUsers})`
+              : `${r.label}: ${pctOf(fp.devices, totalDevices)} of all devices (${fp.devices} of ${totalDevices}), ${pctOf(fp.users, totalUsers)} of all users (${fp.users} of ${totalUsers})`;
+        }
         return askedDevices && !askedUsers
           ? `${r.label}: ${fp.devices} devices (${fp.users} users)`
           : askedUsers && !askedDevices
@@ -6169,7 +6202,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         ? `"${clientMetricAsk.nameTokens.join(" ")}" matches ${clientMetricAsk.matches.length} clients: ${rows.join("; ")}.`
         : `${rows[0]}.`);
     }
-    if (wantsPercentage && !stateGroupAsk && !stateGroupFootprintAsk && !verifiedCompletenessAsk) {
+    if (wantsPercentage && !clientMetricAsk && !stateGroupAsk && !stateGroupFootprintAsk && !verifiedCompletenessAsk) {
       const total = summary.totalRecords || evaluatedRecords.length;
       const share = (label, count) => {
         const pct = total ? Math.round((count / total) * 1000) / 10 : 0;

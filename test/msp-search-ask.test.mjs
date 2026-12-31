@@ -8422,3 +8422,38 @@ test('115) ask client-name metric, search/settings how-to and script changed ans
     /Most devices: CL-002/);
   assert.equal(ask('ਨਮਸਕਾਰ').ok, false);
 });
+
+test('116) ask client-name share/ratio forms answer direct', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-client-share-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Client-name share/ratio fell to a stray people card + matched
+  // list (no users/devices word fired the metric trigger); script
+  // hissa words were unmapped. QA-derived from graph.json: totals
+  // 863 devices / 565 users; CL-001 36 devices = 4.2%, CL-003 7 =
+  // 0.8%, CL-002 276 = 32%; CL-001 ratio 1.71 devices per user.
+  assert.match(ask('Rossi ka share kitna hai').answer,
+    /"rossi" matches 2 clients: CL-001 · Rossi Fabrication: 4\.2% of all devices \(36 of 863\), 3\.7% of all users \(21 of 565\); CL-003 · Rossi Foundation: 0\.8% of all devices \(7 of 863\)/);
+  assert.match(ask('Rossi devices share kitna hai').answer,
+    /CL-001 · Rossi Fabrication: 4\.2% of all devices \(36 of 863\); CL-003 · Rossi Foundation: 0\.8% of all devices \(7 of 863\)\./);
+  assert.match(ask('Alder ka share kitna hai').answer,
+    /CL-002 · Alder Manufacturing: 32% of all devices \(276 of 863\), 29% of all users \(164 of 565\)/);
+  assert.match(ask('Rossi ka ratio kitna hai').answer,
+    /CL-001 · Rossi Fabrication: 1\.71 devices per user \(0\.58 users per device; 36 devices, 21 users\)/);
+  assert.match(ask('रोसी का हिस्सा कितना है').answer,
+    /"rossi" matches 2 clients: CL-001 · Rossi Fabrication: 4\.2% of all devices/);
+  assert.match(ask('ਰੋਸੀ ਦਾ ਹਿੱਸਾ ਕਿੰਨਾ ਹੈ').answer,
+    /"rossi" matches 2 clients: CL-001 · Rossi Fabrication: 4\.2% of all devices/);
+  assert.doesNotMatch(ask('Rossi ka share kitna hai').answer, /\(people\):/);
+  // Guards: group share, stale percentage and fleet ratio keep
+  // their own paths.
+  assert.match(ask('top manager by share').answer,
+    /Most devices by manager: Kevin Nakamura/);
+  assert.match(ask('what percentage of records are stale').answer,
+    /Stale: 100% \(10 of 10 records\)/);
+  assert.match(ask('devices per user ratio').answer,
+    /Average devices per user: 1\.53/);
+});
