@@ -7852,3 +7852,64 @@ test('102) ask number beside size superlative is group slice', (t) => {
   assert.match(ask('teen sabse chhote client by devices').answer,
     /Smallest 3 clients by devices: CL-008 · Juniper Machining 4; CL-010 · Johansson Property Management 4; CL-003 · Rossi Foundation 7\./);
 });
+
+test('103) ask group-wise breakdown ranks like by-group form', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-wise-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Indian-English breakdown ("manager wise devices batao",
+  // "sheher wise client kitne hain") fell out of the aggregate
+  // vocabulary into a matched list / stray node card while
+  // "devices by manager" answered direct; hyphenated
+  // "manager-wise" was one unknown token, and "managers by
+  // clients" never triggered the client-count ranking.
+  // QA-derived from graph.json: managers Kevin 276, Tom 272,
+  // Lucia 187, Harpreet 128 devices; users Tom 187, Kevin 164;
+  // locations Metro Vancouver 396, Calgary 338; industries
+  // Healthcare 334, Manufacturing 316; tech leads Yuki 378,
+  // Emily 361; clients per manager Harpreet/Lucia 4 each.
+  for (const q of ['manager wise devices batao', 'manager-wise devices',
+    'wise manager devices']) {
+    assert.match(ask(q).answer,
+      /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)\./, q);
+    assert.match(ask(q).answer,
+      /Managers by total devices: Kevin Nakamura 276 .*Tom Becker 272 .*Lucia Fernandez 187 .*Harpreet Gill 128/, q);
+  }
+  assert.match(ask('manager wise users batao').answer,
+    /Most users by manager: Tom Becker \(187 users total across 1 client\)\./);
+  assert.match(ask('city wise devices').answer,
+    /Locations by total devices: Metro Vancouver, BC 396 .*Calgary, AB 338/);
+  assert.match(ask('sheher wise client kitne hain').answer,
+    /Locations \(5\): Metro Vancouver, BC 4 .*Calgary, AB 2/);
+  assert.match(ask('industry wise devices batao').answer,
+    /Industries by total devices: Healthcare and dental 334 .*Manufacturing and distribution 316/);
+  assert.match(ask('tech lead wise devices').answer,
+    /Most devices by tech lead: Yuki Tanabe \(378 devices total across 4 clients\)\./);
+  assert.match(ask('stack wise clients').answer,
+    /Stacks \(5\): Decision Record DR-ARCH-02: Appliance Continuity 3/);
+  assert.match(ask('compliance wise clients kitne').answer,
+    /Compliance frameworks \(5\): BC PIPA privacy 2/);
+  assert.match(ask('client wise devices').answer,
+    /Most devices: CL-002 · Alder Manufacturing \(276 devices\)\./);
+  assert.match(ask('top 2 manager wise devices').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
+  // Client-count breakdown: wise form and the plain by-form
+  // both answer the per-manager ranking.
+  for (const q of ['manager wise clients', 'managers by clients',
+    'clients by manager']) {
+    assert.match(ask(q).answer,
+      /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./, q);
+    assert.match(ask(q).answer, /Clients per manager: Harpreet Gill 4/, q);
+  }
+  assert.match(ask('manager wise client kitne hain').answer,
+    /Managers \(4\): Harpreet Gill 4 .*Lucia Fernandez 4/);
+  // Guards: bare wise stays no-match, by-footprint unchanged.
+  assert.match(ask('wise').answer, /No synthetic MSP records matched "wise"/);
+  assert.match(ask('devices by manager').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)\./);
+  assert.match(ask('clients per manager').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+});

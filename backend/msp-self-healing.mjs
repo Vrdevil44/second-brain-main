@@ -1986,6 +1986,13 @@ const HINGLISH_TOKENS = new Map([
   ["kripya", "please"], ["kripa", "please"],
   ["meharbani", "please"], ["daya", "please"],
   ["karke", null],
+  // Indian-English group breakdown ("manager wise devices
+  // batao", "sheher wise client kitne hain", "industry wise
+  // devices"): wise is the by-grouping word, same role "by"
+  // plays in "devices by manager"; without it the ask fell
+  // out of the aggregate vocabulary into a matched list /
+  // stray node card while the by-form answered direct.
+  ["wise", "by"],
   // Hinglish softeners ("zara top managers by devices dikhao",
   // "thoda ... dikhao", "bas/sirf top managers dikhao"): same
   // fall-out as the polite forms above, generic matched list
@@ -2166,6 +2173,14 @@ function normalizeAskTokens(cleanQ) {
       // "missing information" form instead of falling out of the
       // aggregate vocabulary into token noise.
       if (t === "missing-info") return ["missing", "info"];
+      // Hyphenated group breakdown ("manager-wise devices",
+      // "city-wise clients") is one token; expand it onto
+      // group + by so it ranks like the spaced "manager wise
+      // devices" / "devices by manager" forms instead of
+      // falling out of the aggregate vocabulary.
+      const wiseGroup = t.match(
+        /^(manager|managers|city|cities|location|locations|sheher|industry|industries|client|clients|tech|stack|stacks|compliance|framework|frameworks|standard|standards|region|regions|province|provinces)-wise$/);
+      if (wiseGroup) return [wiseGroup[1], "by"];
       // Hyphenated negated states ("not-complete clients",
       // "not-fresh queue", "non-complete") are one token; expand
       // so adjacency negation sees them like the spaced "not
@@ -3732,8 +3747,18 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "top", "workload", "workloads"].includes(t));
   const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
-    meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top",
-      "handle", "handles", "handling", "workload", "workloads"].includes(t))));
+    // "managers by clients" / "clients by manager" (and the
+    // wise form that normalizes onto it) is the same client-
+    // count ranking "clients per manager" answers; by alone
+    // never triggered it, so a stray matched record answered.
+    // Footprint asks ("manager by devices") stay excluded by
+    // wantsRoleFootprintRanking above.
+    (meaningful.some((t) => ["most", "fewest", "least", "busiest", "many", "per", "each", "count", "counts", "top",
+      "handle", "handles", "handling", "workload", "workloads"].includes(t)) ||
+    // "by" is a stopword, so it never reaches meaningful;
+    // read it off the raw tokens beside a clients subject.
+    (tokens.includes("by") &&
+      meaningful.some((t) => ["clients", "client"].includes(t))))));
   // Shared-role asks ("which clients share the same manager?", "clients
   // grouped by tech lead") want holders with 2+ clients grouped; token
   // search matched one stray record whose facts contain "same".
