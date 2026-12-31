@@ -11102,3 +11102,52 @@ test('178) ask plain-metric top/bottom/rank inside a resolved scope', (t) => {
   assert.match(ask('average sites per client by tier').answer,
     /^Sites by tier:/);
 });
+test('179) ask plain-metric extreme/range inside a resolved scope', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-179-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Highest/lowest/max/min synonyms and the tier-scope
+  // superlative dropped the extreme and the roster/total
+  // answered; range/spread never appeared. QA-derived from
+  // graph.json: BC users 187/62/40/39/2/2 (range 185),
+  // BC devices max 272 min 4 (range 268), tier 2 devices
+  // leader CL-002 276, Lucia users 62/40/21/5 (range 57).
+  assert.match(ask('highest users in BC').answer,
+    /^Largest client by users \(.*BC.*\): CL-007 .* 187 users \(272 devices, 5 sites\)\./);
+  assert.match(ask('lowest users in BC').answer,
+    /^Smallest client by users \(.*BC.*\): CL-008 .* 2 users .* and CL-010 .* 2 users .* \(tie\)\./);
+  assert.match(ask('second highest users in BC').answer,
+    /^Second highest by users \(.*BC.*\): CL-005 .* 62 users .* rank 2 of 6\./);
+  assert.match(ask('third highest devices in BC').answer,
+    /^Third highest by devices \(.*BC.*\): CL-006 .* 62 devices .* rank 3 of 6\./);
+  assert.match(ask('maximum users in BC').answer,
+    /^Largest client by users \(.*BC.*\): CL-007/);
+  assert.match(ask('minimum devices among Lucia clients').answer,
+    /^Smallest client by devices \(Lucia Fernandez's clients\): CL-003 .* 7 devices/);
+  assert.match(ask('fewest devices among tier 2 clients').answer,
+    /^Smallest client by devices \(tier 2\): CL-008 .* 4 devices .* and CL-010 .* 4 devices .* \(tie\)\./);
+  assert.match(ask('most devices among tier 2 clients').answer,
+    /^Largest client by devices \(tier 2\): CL-002 .* 276 devices/);
+  assert.match(ask('smallest client among tier 2 clients').answer,
+    /^Smallest client by users \(tier 2\): CL-008 .* 2 users/);
+  assert.match(ask('range of users among Lucia clients').answer,
+    /^Range of users \(Lucia Fernandez's clients\): 57 users, from 5 \(CL-003 .*\) to 62 \(CL-005 .*\), across 4 clients\./);
+  assert.match(ask('range of devices in BC').answer,
+    /^Range of devices \(.*BC.*\): 268 devices, from 4 \(CL-008 .* and CL-010 .*\) to 272 \(CL-007 .*\), across 6 clients\./);
+  assert.match(ask('difference between highest and lowest users in BC').answer,
+    /^Range of users \(.*BC.*\): 185 users/);
+  // Guards: working superlative/average forms keep their
+  // own readings and format.
+  assert.match(ask('most users in BC').answer,
+    /Largest client by users among those 6 clients: CL-007/);
+  assert.match(ask('fewest users in BC').answer,
+    /Smallest client by users among those 6 clients: CL-008/);
+  assert.match(ask('average devices in BC').answer,
+    /Average devices across those 6 clients: 80\.3 per client\./);
+  assert.match(ask('top 3 Lucia clients by devices per user').answer,
+    /^Top 3 by devices per user \(Lucia Fernandez's clients\): CL-001/);
+});
