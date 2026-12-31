@@ -7420,9 +7420,69 @@ test('93) ask attention/flagged group share + Hinglish aage/peeche direction', (
   // bare-share ranking unchanged.
   assert.match(ask('attention queue dikhao').answer,
     /Needs attention \(10 flagged, oldest first\): CL-001/);
-  assert.match(ask('managers by attention').answer,
+  assert.match(ask('needs attention').answer,
     /Needs attention \(10 flagged, oldest first\): CL-001/);
   assert.doesNotMatch(ask('managers by stale share').answer,
     /Highest share of stale clients/);
   assert.match(ask('top managers by share').answer, /Kevin Nakamura 276 \(32\.0% of all devices\)/);
+});
+
+test('94) ask bare by-state group form, queue front/back, Hinglish call-first karu', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-byform-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Bare by-state group form: before, "managers by attention"
+  // answered the flagged list ignoring the group, "managers
+  // by flagged" the plain managers list, "managers by stale"
+  // a generic matched list. Group + by + state is the same
+  // ranking the by-share form answers (managers Harpreet/
+  // Lucia 4, Kevin/Tom 1; cities Metro Vancouver 4).
+  assert.match(ask('managers by attention').answer,
+    /Most flagged clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.doesNotMatch(ask('managers by attention').answer,
+    /Needs attention \(10 flagged/);
+  assert.match(ask('cities by attention').answer,
+    /Most flagged clients by city: Metro Vancouver, BC \(4 of 4\)/);
+  assert.match(ask('tech leads by attention').answer,
+    /Most flagged clients by tech lead: Yuki Tanabe \(4 of 4\)/);
+  assert.match(ask('managers by flagged').answer,
+    /Most flagged clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.match(ask('managers by stale').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  // Percentage form already ranked within-group rate (all
+  // flagged, so 100% each); pin it.
+  assert.match(ask('which manager has highest percentage of attention clients').answer,
+    /Highest flagged share by manager: tie between Harpreet Gill and Lucia Fernandez and Kevin Nakamura and Tom Becker \(100%/);
+  // Queue front/back without a call token or ordinal: before,
+  // aage/peeche beside queue answered totals only or a
+  // generic matched list, and front fell out of vocabulary.
+  assert.match(ask('queue mein sabse aage kaun hai').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('attention queue mein sabse aage kaun hai').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.doesNotMatch(ask('attention queue mein sabse aage kaun hai').answer,
+    /Needs attention \(10 flagged/);
+  assert.match(ask('sabse aage wala client queue mein').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('who is at the front of the queue').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('queue ke front par kaun hai').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('queue mein peeche kaun hai').answer,
+    /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
+  // Hinglish call-first with karu: before, karu fell out of
+  // the vocabulary (only karun/karoon mapped).
+  assert.match(ask('call first kisko karu').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('sabse pehle kisko call karu').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  // Guards: bare queue/attention asks keep the flagged list,
+  // share form keeps pool-share headline.
+  assert.match(ask('attention queue dikhao').answer,
+    /Needs attention \(10 flagged, oldest first\): CL-001/);
+  assert.match(ask('managers by attention share').answer,
+    /Share of flagged clients by manager: Harpreet Gill 40\.0% \(4 of 10\)/);
 });

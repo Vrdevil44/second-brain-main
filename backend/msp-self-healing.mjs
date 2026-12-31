@@ -1745,7 +1745,7 @@ const AGGREGATE_VOCAB = new Set([
   // Queue-position-by-client asks ("what position is CL-007 in
   // the call queue?") also need position; the CL-id token itself
   // is admitted only beside queue (see buildAggregateAnswer).
-  "queue", "position",
+  "queue", "position", "front",
   // Group-share asks phrased as sitting under a group ("what
   // share of stale users sit under each compliance framework?"):
   // without sit/sits the ask fell out of the vocabulary into a
@@ -1940,7 +1940,7 @@ const HINGLISH_TOKENS = new Map([
   // vocabulary into a no-match while the English ordinal forms
   // answer direct. aakhir/aakhri = last in queue here.
   ["kisko", "which"], ["kise", "which"],
-  ["karun", "call"], ["karoon", "call"],
+  ["karun", "call"], ["karoon", "call"], ["karu", "call"],
   // Verification-window Hinglish ("30 din se verified nahi
   // hai, pehle kise call karun?"): din/kise fell out of the
   // vocabulary into a decision-record card.
@@ -2551,12 +2551,36 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful[i + 1] !== "days");
   const lastVerifiedPhrase = meaningful.some((t, i) =>
     t === "last" && meaningful[i + 1] === "verified");
-  const wantsCallLast = meaningful.some((t) =>
+  // Queue front/back forms ("queue mein sabse aage kaun
+  // hai?", "who is at the front of the queue?", "queue mein
+  // peeche kaun hai?") name the head/tail of the flagged
+  // queue without a call token or ordinal; before, aage
+  // (most) / peeche (fewest) beside queue answered totals
+  // only or a generic matched list, and front fell out of
+  // the vocabulary. Group/share/metric words keep their own
+  // ranking paths; peeche (fewest) wins over sabse (most)
+  // when both appear, as in "sabse peeche".
+  const queueEdgeGuard = meaningful.includes("queue") &&
+    !queueClientToken && queueNameMatches.length === 0 &&
+    queuePartialMatches.length === 0 &&
+    !meaningful.some((t) => ["manager", "managers", "city",
+      "cities", "stack", "stacks", "industry", "industries",
+      "compliance", "framework", "frameworks", "tech", "lead",
+      "leads", "share", "percentage", "percent", "proportion",
+      "users", "user", "devices", "device", "questions",
+      "question"].includes(t));
+  const queueBack = queueEdgeGuard &&
+    meaningful.includes("fewest");
+  const queueFront = queueEdgeGuard && !queueBack &&
+    (meaningful.includes("front") ||
+      meaningful.includes("most"));
+  const wantsCallLast = (meaningful.some((t) =>
       ["call", "contact", "queue"].includes(t)) &&
     lastIsTail &&
     !(lastVerifiedPhrase && !meaningful.some((t) =>
-      ["call", "contact"].includes(t)));
-  const wantsCallFirst = (meaningful.some((t) =>
+      ["call", "contact"].includes(t)))) || queueBack;
+  const wantsCallFirst = queueFront || queueBack ||
+    (meaningful.some((t) =>
         ["call", "contact"].includes(t)) ||
       // Queue-only scoped form ("complete queue mein sabse
       // pehle kaun hai?") names the same pick without a call
@@ -2571,7 +2595,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const callQueuePosition = !wantsCallFirst ? null
     : wantsCallLast && !callOrdinalWord
       ? Math.max(summary.openQuestions, 1)
-      : CALL_ORDINALS[callOrdinalWord];
+      : CALL_ORDINALS[callOrdinalWord] || 1;
   // Queue position by client ("what position is CL-007 in the
   // call queue?", "CL-007 queue mein kis number par hai?",
   // "where is CL-001 in the call queue?") wants that client's
@@ -2737,6 +2761,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // share wala manager") is the same ask with a direction
       // word instead of "by"; before, those answered the
       // client-count headline with no percentage.
+      // Bare by-state group form without share or a clients
+      // token ("managers by attention", "cities by flagged",
+      // "managers by stale"): group + by + state is the same
+      // ranking the by-share form answers; before, attention
+      // answered the flagged list ignoring the group, flagged
+      // the plain managers list, and stale a generic matched
+      // list.
+      tokens.includes("by") ||
       (meaningful.includes("share") && tokens.includes("by")) ||
       (meaningful.includes("share") &&
         meaningful.some((t) => ["most", "fewest", "least",
@@ -5745,7 +5777,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     // A flagged group share/ranking already answered above;
     // printing the whole flagged queue under it buries the
     // share the user asked for.
-    if (wantsAttention && !stateGroupAsk) {
+    if (wantsAttention && !stateGroupAsk && !wantsCallFirst) {
       const flagged = oldestFirst.filter((r) => r.flagged);
       parts.push(flagged.length
         ? `Needs attention (${flagged.length} flagged, oldest first): ${flagged.slice(0, 10).map(describe).join("; ")}.`
