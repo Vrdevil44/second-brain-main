@@ -2019,7 +2019,15 @@ const AGGREGATE_VOCAB = new Set([
   // "only top managers by devices", "once show ..."): same
   // fall-out as polite filler, generic matched list / stray
   // decision-record card while the bare ranking answered direct.
-  "just", "only", "once"
+  "just", "only", "once",
+  // Simple-question asks ("aaj ki date kya hai", "what is the
+  // date today", "tum kaun ho", "kaun sa client sabse zyada
+  // risk mein hai"): today/tum/aap/ho/risk fell out of the
+  // vocabulary, so the date ask got fleet totals only, the
+  // identity ask a no-match, and the risk ask a matched list
+  // instead of the at-risk roster.
+  "today", "tareekh", "tarikh", "tum", "aap", "ho", "your",
+  "risk", "risky", "khatra", "khatre"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -2759,7 +2767,7 @@ function normalizeAskTokens(cleanQ) {
     .filter(Boolean);
 }
 
-function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
+function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asOf = todayUtcDate()) {
   const tokens = normalizeAskTokens(cleanQ);
   const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
   // Explicit search for a fragment that normalization drops as
@@ -2963,6 +2971,23 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     `Synthetic MSP demo totals: ${summary.totalRecords} client records (${summary.fresh} fresh, ${summary.stale} stale, ${summary.missingInfo} missing-info, ${summary.openQuestions} open questions), ${nodes.length} things, ${factCount} facts, ${edges.length} relations.`,
     `Domains: ${domainPart}.`
   ];
+  // Simple questions get direct answers first ("aaj ki date
+  // kya hai", "what is the date today", "tum kaun ho", "who
+  // are you"): before, the date ask answered fleet totals
+  // only and the identity ask fell out to a no-match. Pure
+  // shapes only, so "last verified date" and named-person
+  // asks keep their own paths.
+  const rawLowerQ = cleanQ.toLowerCase();
+  if (/\b(aaj|today)\b/.test(rawLowerQ)
+    && /\b(date|tareekh|tarikh|din)\b/.test(rawLowerQ)
+    && !meaningful.some((t) => ["verified", "client", "clients",
+      "contract", "contracts", "stale", "fresh"].includes(t))) {
+    parts.unshift(`Today is ${asOf}.`);
+  } else if (/\b(tum|aap)\s+kaun\s+(ho|hain|hai)\b/.test(rawLowerQ)
+    || /\bwho are you\b/.test(rawLowerQ)
+    || /\b(tumhara|aapka|your)\s+(naam|name)\b/.test(rawLowerQ)) {
+    parts.unshift("I am Second Brain, the living documentation brain for this synthetic MSP demo. Ask me about clients, contracts, stale records, or what needs attention.");
+  }
   for (const domain of AGGREGATE_DOMAINS) {
     if (!meaningful.includes(domain)) continue;
     const labels = nodes.filter((n) => n?.domain === domain).map((n) => String(n.label || n.id));
@@ -12477,7 +12502,14 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       "renewal", "earliest", "pehle"));
   const sitesIntent = has("sites", "site", "multi-site", "multisite");
   const atRiskIntent = lower.includes("at-risk") || lower.includes("at risk")
-    || has("remediation");
+    || has("remediation")
+    // Bare risk beside a client ("kaun sa client sabse zyada
+    // risk mein hai", "riskiest client", "khatre wala client")
+    // is the same at-risk status roster; before, it fell into
+    // a matched-record list and the at-risk client (CL-009)
+    // was never named as the answer.
+    || ((has("risk", "risky", "riskiest", "khatra", "khatre"))
+      && has("client", "clients"));
   // Bare "active clients" / "which clients are active" is
   // the same Active-and-steady status roster; before, it
   // fell to the Aldercrest systems card ("10 active demo
@@ -14870,7 +14902,8 @@ export function askSyntheticRecords({
     graph,
     getSyntheticSummary({ graph, stateFile, windowDays: search.windowDays, asOf: search.asOf }),
     search.q,
-    evaluatedRecords
+    evaluatedRecords,
+    search.asOf
   );
 
   // Single-client footprint asks ("how many users does CL-001

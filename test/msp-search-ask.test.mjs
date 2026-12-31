@@ -11875,3 +11875,33 @@ test('200) ask possessive maturity/tier direction + relative-year expiry', (t) =
   assert.match(ask('next contract expiry kab hai').answer,
     /Earliest contract expiry: CL-003 · Rossi Foundation 2027-05-13/);
 });
+
+test('201) ask simple date/identity + bare risk Hinglish', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Simple questions direct first. Before: "aaj ki date kya
+  // hai" answered fleet totals only, "tum kaun ho" a no-match,
+  // and bare risk ("sabse zyada risk mein") a matched-record
+  // list that never named the at-risk client.
+  assert.match(ask('aaj ki date kya hai').answer,
+    /^Today is 2026-12-31\./);
+  assert.match(ask('what is the date today').answer,
+    /^Today is 2026-12-31\./);
+  assert.match(ask('tum kaun ho').answer,
+    /^I am Second Brain, the living documentation brain/);
+  assert.match(ask('who are you').answer,
+    /^I am Second Brain, the living documentation brain/);
+  assert.match(ask('kaun sa client sabse zyada risk mein hai').answer,
+    /^At-risk or remediation clients \(1 of 10\): CL-009 · Clearwaterline Chartered Accountants\./);
+  assert.match(ask('riskiest client').answer,
+    /^At-risk or remediation clients \(1 of 10\): CL-009/);
+  // Guards: verified-date and named-person asks keep paths.
+  assert.match(ask('who is Lucia Fernandez').answer,
+    /^Lucia Fernandez \(people\):/);
+  assert.match(ask('how many clients are at risk').answer,
+    /^At-risk or remediation clients \(1 of 10\): CL-009/);
+});
