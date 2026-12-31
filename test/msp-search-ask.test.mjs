@@ -11695,3 +11695,44 @@ test('196) ask contract duration + joined/oldest/newest start ranking', (t) => {
   assert.match(ask('contract expiry sabse pehle kiski hai').answer,
     /^Earliest contract expiry: CL-003 · Rossi Foundation 2027-05-13/);
 });
+
+test('197) ask named contract start-first + duration pair/three', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: Ahmed 2023-04-12 to 2029-04-12
+  // (2,192 days, about 6.0 years); Alder 2024-08-28 to
+  // 2028-08-28 (1,461 days, about 4.0 years); Rossi
+  // Fabrication 2019-06-27 to 2028-06-27 (3,288 days).
+  // Before: start/duration words were dropped and the
+  // ends-first lead answered (Alder ends first) even though
+  // Ahmed started earlier and runs longer.
+  assert.match(ask('which contract started first Ahmed or Alder').answer,
+    /^Contract: CL-007 · Ahmed Medical Clinic started first — 2023-04-12 vs CL-002 · Alder Manufacturing 2024-08-28/);
+  assert.match(ask('Ahmed aur Alder mein contract pehle kisne shuru kiya').answer,
+    /^Contract: CL-007 · Ahmed Medical Clinic started first/);
+  assert.match(ask('who joined first, Ahmed or Alder').answer,
+    /^Contract: CL-007 · Ahmed Medical Clinic started first/);
+  assert.match(ask('sabse purana client Ahmed ya Alder').answer,
+    /^Contract: CL-007 · Ahmed Medical Clinic started first/);
+  assert.match(ask('sabse naya client Ahmed ya Alder').answer,
+    /^Contract: CL-002 · Alder Manufacturing started last — 2024-08-28/);
+  assert.match(ask('which contract is longer Ahmed or Alder').answer,
+    /^Contract: CL-007 · Ahmed Medical Clinic has the longer contract — 2,192 days \(about 6\.0 years\) vs CL-002 · Alder Manufacturing 1,461 days \(about 4\.0 years/);
+  assert.match(ask('contract lamba kiska hai Ahmed ya Alder').answer,
+    /^Contract: CL-007 · Ahmed Medical Clinic has the longer contract/);
+  assert.match(ask('sabse chhota contract Ahmed ya Alder').answer,
+    /^Contract: CL-002 · Alder Manufacturing has the shorter contract — 1,461 days/);
+  assert.match(ask('Ahmed, Alder, Rossi Fabrication mein sabse lamba contract kiska hai').answer,
+    /^Contract: CL-001 · Rossi Fabrication has the longest contract — 3,288 days \(about 9\.0 years/);
+  assert.match(ask('Ahmed, Alder, Rossi Fabrication mein contract sabse pehle kisne shuru kiya').answer,
+    /^Contract: CL-001 · Rossi Fabrication started first/);
+  // Guards: expiry reading and fleet duration keep theirs.
+  assert.match(ask('which contract ends first Ahmed or Alder').answer,
+    /^Contract: CL-002 · Alder Manufacturing ends first/);
+  assert.match(ask('which client has the longest contract').answer,
+    /^Longest contract duration: CL-001 · Rossi Fabrication/);
+});

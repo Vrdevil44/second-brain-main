@@ -14219,7 +14219,24 @@ export function askSyntheticRecords({
           "expires", "expiring", "renewal", "renew", "renews")
         && hasWord("which", "who", "first", "last", "earliest",
           "latest", "pehle", "baad", "khatam", "kiska",
-          "kiski", "kab", "or"));
+          "kiski", "kab", "or", "started", "start", "shuru",
+          "joined", "join", "longer", "longest", "lamba",
+          "lambi", "shorter", "shortest", "chhota", "chhoti",
+          "duration", "vs"))
+      // Contract start over named sides without the contract
+      // word ("who joined first, Ahmed or Alder", "Ahmed aur
+      // Alder mein pehle kisne shuru kiya"): before, no compare
+      // claimed and the fleet earliest start answered instead.
+      || (hasWord("joined", "join", "started", "shuru")
+        && hasWord("which", "who", "first", "last", "pehle",
+          "kisne", "or"))
+      // Oldest/newest over named sides ("sabse purana client
+      // Ahmed ya Alder", "sabse naya client Ahmed ya Alder"):
+      // before, no compare claimed and the fleet earliest
+      // start (CL-001) answered instead of the named pair.
+      || (hasWord("oldest", "newest")
+        && hasWord("client", "clients", "contract", "contracts")
+        && hasWord("or", "which", "who"));
     if (compareIntent && explicitIds.length === 0) {
       // Short head-name sides ("Ahmed vs Alder devices per
       // user", "Ahmed vs Rossi Fabrication") resolve like the
@@ -14993,12 +15010,14 @@ export function askSyntheticRecords({
         "chhoti", "bigger", "smaller", "biggest",
         "smallest"].includes(t))
       && !rawTokens.some((t) => ["maturity", "mature", "tier",
-        "tiers"].includes(t));
+        "tiers", "contract", "contracts"].includes(t));
     const profileIntent = matches.length >= 2 && !commonIntent
       && rawTokens.some((t) => ["maturity", "mature", "tier",
         "tiers", "status", "contract", "contracts", "expiry",
         "expire", "expires", "expiring", "renewal", "renew",
-        "renews"].includes(t));
+        "renews", "joined", "join", "started", "shuru",
+        "purana", "purani", "naya", "nayi", "oldest",
+        "newest"].includes(t));
     // Lowest-direction profile verdict ("maturity sabse kam
     // kiska hai", "which has the lowest tier"): before, the
     // direction word was dropped and the highest led anyway.
@@ -15008,6 +15027,35 @@ export function askSyntheticRecords({
     // last ..."); first/earliest/pehle is the default lead.
     const contractLatest = rawTokens.some((t) => ["last",
       "latest", "baad"].includes(t));
+    // Named contract start/duration verdict ("which contract
+    // started first Ahmed or Alder", "contract lamba kiska
+    // hai Ahmed ya Alder", "sabse purana client Ahmed ya
+    // Alder"): before, the start/duration word was dropped
+    // and the ends-first lead answered a question nobody
+    // asked (Ahmed started earlier and runs longer, yet
+    // Alder "ends first" led).
+    const contractDurationAsk = rawTokens.some((t) =>
+      ["duration", "longer", "longest", "shorter", "shortest",
+        "lamba", "lambi", "lambe"].includes(t))
+      || (rawTokens.some((t) => ["chhota", "chhoti", "chhote"]
+          .includes(t))
+        && rawTokens.some((t) => ["contract", "contracts"]
+          .includes(t)));
+    const contractShortest = rawTokens.some((t) =>
+      ["shorter", "shortest", "chhota", "chhoti", "chhote"]
+        .includes(t));
+    const contractStartAsk = !contractDurationAsk
+      && rawTokens.some((t) => ["started", "start", "shuru",
+        "began", "begin", "joined", "join", "purana", "purani",
+        "naya", "nayi", "oldest", "newest"].includes(t));
+    const contractStartLatest = contractLatest
+      || rawTokens.some((t) => ["naya", "nayi", "newest",
+        "recently", "recent"].includes(t));
+    const contractDaysOf = (profile) => Math.round(
+      (Date.parse(profile.contractEnd)
+        - Date.parse(profile.contractStart)) / 86400000);
+    const contractYearsOf = (days) =>
+      `about ${(days / 365.25).toFixed(1)} years`;
     const pairBiggerIntent = matches.length === 2 && biggerIntent;
     const pairProfileIntent = matches.length === 2 && profileIntent;
     if (matches.length >= 2 && !commonIntent
@@ -15116,13 +15164,38 @@ export function askSyntheticRecords({
                 ? `Status: ${a.label} and ${b.label} are both "${a.profile.status}".`
                 : `Status: ${a.label} is "${a.profile.status}"; ${b.label} is "${b.profile.status}".`);
             }
-            if (rawTokens.some((t) => ["contract", "contracts",
+            if ((rawTokens.some((t) => ["contract", "contracts",
                 "expiry", "expire", "expires", "expiring",
                 "renewal", "renew", "renews"].includes(t))
+              || contractDurationAsk || contractStartAsk)
               && a.profile.contractEnd && b.profile.contractEnd) {
               const side = (x) =>
                 `${x.label} ends ${x.profile.contractEnd} (contract ${x.profile.contractStart} to ${x.profile.contractEnd})`;
-              if (a.profile.contractEnd === b.profile.contractEnd) {
+              if (contractDurationAsk) {
+                const daysA = contractDaysOf(a.profile);
+                const daysB = contractDaysOf(b.profile);
+                if (daysA === daysB) {
+                  leads.push(`Contract: ${a.label} and ${b.label} have the same contract duration — ${daysA.toLocaleString("en-US")} days (${contractYearsOf(daysA)} each; ${side(a)}; ${side(b)}).`);
+                } else {
+                  const longer = daysA > daysB ? a : b;
+                  const shorter = longer === a ? b : a;
+                  const winner = contractShortest ? shorter : longer;
+                  const loser = winner === a ? b : a;
+                  const winnerDays = contractDaysOf(winner.profile);
+                  const loserDays = contractDaysOf(loser.profile);
+                  leads.push(`Contract: ${winner.label} has the ${contractShortest ? "shorter" : "longer"} contract — ${winnerDays.toLocaleString("en-US")} days (${contractYearsOf(winnerDays)}) vs ${loser.label} ${loserDays.toLocaleString("en-US")} days (${contractYearsOf(loserDays)}; ${side(a)}; ${side(b)}).`);
+                }
+              } else if (contractStartAsk) {
+                if (a.profile.contractStart === b.profile.contractStart) {
+                  leads.push(`Contract: ${a.label} and ${b.label} both started ${a.profile.contractStart} — tied (${side(a)}; ${side(b)}).`);
+                } else {
+                  const earlier = a.profile.contractStart < b.profile.contractStart ? a : b;
+                  const later = earlier === a ? b : a;
+                  const winner = contractStartLatest ? later : earlier;
+                  const loser = winner === a ? b : a;
+                  leads.push(`Contract: ${winner.label} started ${contractStartLatest ? "last" : "first"} — ${winner.profile.contractStart} vs ${loser.label} ${loser.profile.contractStart} (${side(a)}; ${side(b)}).`);
+                }
+              } else if (a.profile.contractEnd === b.profile.contractEnd) {
                 leads.push(`Contract: ${a.label} and ${b.label} both end ${a.profile.contractEnd} — tied (${side(a)}; ${side(b)}).`);
               } else {
                 const earlier = a.profile.contractEnd < b.profile.contractEnd ? a : b;
@@ -15246,19 +15319,51 @@ export function askSyntheticRecords({
           }
           if (rawTokens.some((t) => ["contract", "contracts",
               "expiry", "expire", "expires", "expiring",
-              "renewal", "renew", "renews"].includes(t))) {
-            const ranked = rows.filter((r) => r.profile.contractEnd)
-              .sort((x, y) => contractLatest
-                ? y.profile.contractEnd.localeCompare(x.profile.contractEnd)
-                : x.profile.contractEnd.localeCompare(y.profile.contractEnd));
-            if (ranked.length >= 2) {
+              "renewal", "renew", "renews"].includes(t))
+            || contractDurationAsk || contractStartAsk) {
+            const withContract = rows.filter((r) =>
+              r.profile.contractEnd && r.profile.contractStart);
+            if (contractDurationAsk && withContract.length >= 2) {
+              const ranked = [...withContract].sort((x, y) =>
+                (contractShortest
+                  ? contractDaysOf(x.profile) - contractDaysOf(y.profile)
+                  : contractDaysOf(y.profile) - contractDaysOf(x.profile))
+                || x.label.localeCompare(y.label));
+              const topDays = contractDaysOf(ranked[0].profile);
               const top = ranked.filter((r) =>
-                r.profile.contractEnd === ranked[0].profile.contractEnd);
+                contractDaysOf(r.profile) === topDays);
               const ranking = ranked.map((r) =>
-                `${r.label} ends ${r.profile.contractEnd} (contract ${r.profile.contractStart} to ${r.profile.contractEnd})`).join("; ");
+                `${r.label} ${contractDaysOf(r.profile).toLocaleString("en-US")} days (${contractYearsOf(contractDaysOf(r.profile))}, contract ${r.profile.contractStart} to ${r.profile.contractEnd})`).join("; ");
               extraLeads.push(top.length > 1
-                ? `Contract: ${top.map((r) => r.label).join(" and ")} tie, ending ${contractLatest ? "last" : "first"} on ${ranked[0].profile.contractEnd} (${ranking}).`
-                : `Contract: ${ranked[0].label} ends ${contractLatest ? "last" : "first"} (${ranking}).`);
+                ? `Contract: ${top.map((r) => r.label).join(" and ")} tie for ${contractShortest ? "shortest" : "longest"} contract — ${topDays.toLocaleString("en-US")} days (${contractYearsOf(topDays)} each; ${ranking}).`
+                : `Contract: ${ranked[0].label} has the ${contractShortest ? "shortest" : "longest"} contract — ${topDays.toLocaleString("en-US")} days (${contractYearsOf(topDays)}; ${ranking}).`);
+            } else if (contractStartAsk && withContract.length >= 2) {
+              const ranked = [...withContract].sort((x, y) =>
+                (contractStartLatest
+                  ? y.profile.contractStart.localeCompare(x.profile.contractStart)
+                  : x.profile.contractStart.localeCompare(y.profile.contractStart))
+                || x.label.localeCompare(y.label));
+              const top = ranked.filter((r) =>
+                r.profile.contractStart === ranked[0].profile.contractStart);
+              const ranking = ranked.map((r) =>
+                `${r.label} started ${r.profile.contractStart} (contract ${r.profile.contractStart} to ${r.profile.contractEnd})`).join("; ");
+              extraLeads.push(top.length > 1
+                ? `Contract: ${top.map((r) => r.label).join(" and ")} tie, starting ${contractStartLatest ? "last" : "first"} on ${ranked[0].profile.contractStart} (${ranking}).`
+                : `Contract: ${ranked[0].label} started ${contractStartLatest ? "last" : "first"} (${ranking}).`);
+            } else {
+              const ranked = withContract
+                .sort((x, y) => contractLatest
+                  ? y.profile.contractEnd.localeCompare(x.profile.contractEnd)
+                  : x.profile.contractEnd.localeCompare(y.profile.contractEnd));
+              if (ranked.length >= 2) {
+                const top = ranked.filter((r) =>
+                  r.profile.contractEnd === ranked[0].profile.contractEnd);
+                const ranking = ranked.map((r) =>
+                  `${r.label} ends ${r.profile.contractEnd} (contract ${r.profile.contractStart} to ${r.profile.contractEnd})`).join("; ");
+                extraLeads.push(top.length > 1
+                  ? `Contract: ${top.map((r) => r.label).join(" and ")} tie, ending ${contractLatest ? "last" : "first"} on ${ranked[0].profile.contractEnd} (${ranking}).`
+                  : `Contract: ${ranked[0].label} ends ${contractLatest ? "last" : "first"} (${ranking}).`);
+              }
             }
           }
           if (rawTokens.includes("status")) {
