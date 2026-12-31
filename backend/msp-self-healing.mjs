@@ -9537,9 +9537,19 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
 // and the exclusion form answered the excluded client's own
 // footprint card. Person/target/profile scopes claim earlier
 // paths, so this builder only sees the unscoped remainder;
-// group nouns, share/ratio/rank and ordinal forms keep their
-// own paths. Ties name every winner; an unknown excluded ID
-// is honest and subtracts nothing.
+// group nouns and share/ratio/rank forms keep their own
+// paths. Ties name every winner; an unknown excluded ID
+// is honest and subtracts nothing. The exclusion also reads
+// a client or person NAME ("except Ahmed", "Rossi
+// Fabrication ke alawa", "except Lucia" leaves out her
+// clients) and an ordinal level ("second most devices
+// except CL-002", "second stale client by devices", Hinglish
+// "dusra sabse zyada devices wala stale client"): before,
+// the name forms fell into matched-record noise naming the
+// excluded client first, and the ordinal forms answered the
+// excluded client's own card or the stale list. Ordinal
+// ranks distinct metric levels, ties named; past the last
+// level the answer says so honestly.
 function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], explicitIds = []) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const tokens = normalizeAskTokens(cleanQ);
@@ -9551,11 +9561,19 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
   // Hinglish "sabse kam" normalizes to most+fewest together;
   // the raw "kam" is the direction, "sabse" only intensifies.
   const hinglishFewest = /\bkam\b/i.test(cleanQ);
-  const most = has("most") && !hinglishFewest;
+  const ordinalWord = ["second", "third", "fourth", "fifth"]
+    .find((w) => has(w));
+  const ordinal = ordinalWord
+    ? ["second", "third", "fourth", "fifth"].indexOf(ordinalWord) + 2
+    : 1;
+  // An ordinal beside the metric with no superlative word
+  // ("second stale client by devices") ranks largest-first.
+  const most = (has("most") || (ordinal > 1 && !has("fewest", "least")))
+    && !hinglishFewest;
   const fewest = has("fewest", "least");
   if (most === fewest) return null;
   if (has("share", "percentage", "percent", "per", "rank", "ranked",
-    "ranking", "top", "second", "third", "fourth", "fifth",
+    "ranking", "top",
     "tier", "tiers", "city", "cities", "industry", "industries",
     "manager", "managers", "stack", "stacks", "region", "regions",
     "compliance", "framework", "frameworks", "province", "provinces",
@@ -9570,8 +9588,28 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
     : hinglishMarker
       ? (/^cl-\d+$/.test(lastSide) ? [lastSide.toUpperCase()] : [])
       : explicitIds.filter((id) => side.includes(id.toLowerCase()));
-  if (!state && !excludedIds.length) return null;
-  if (explicitIds.length && !excludedIds.length) return null;
+  // Hinglish puts the excluded name right before the marker,
+  // so only the tail of that side resolves it; the rest of
+  // the question is scope, never the exclusion.
+  const sideTokens = hinglishMarker ? side.slice(-4) : side;
+  const namedExcluded = exclusion
+    ? resolveExcludedClients(nodes, sideTokens, excludedIds) : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const excludedPerson = exclusion && !namedExcluded.length
+    ? resolveExcludedPerson(nodes, edges, sideTokens) : null;
+  const unknownNames = exclusion && !namedExcluded.length
+    && !excludedPerson
+    ? findUnknownExclusions(nodes, sideTokens, excludedIds, [])
+    : [];
+  if (!state && !namedExcluded.length && !excludedPerson
+    && !unknownNames.length) return null;
+  // An exclusion that resolves to no client, person or
+  // unknown name is a group exclusion ("except stale ones")
+  // and keeps its own path.
+  if (exclusion && !namedExcluded.length && !excludedPerson
+    && !unknownNames.length) return null;
+  if (explicitIds.length && !excludedIds.length
+    && !namedExcluded.length) return null;
   const rows = nodes
     .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
     .map((n) => {
@@ -9592,34 +9630,44 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
         : null;
     })
     .filter(Boolean);
-  const knownIds = new Set(rows.map((r) =>
-    String(r.label).split(" ")[0].toUpperCase()));
-  const unknownIds = excludedIds.filter((id) => !knownIds.has(id));
-  const excluded = rows.filter((r) =>
-    excludedIds.includes(String(r.label).split(" ")[0].toUpperCase()));
+  const excludedNodeIds = new Set([
+    ...namedExcluded.map((e) => e.id),
+    ...(excludedPerson ? excludedPerson.clients.map((c) => c.id) : [])
+  ]);
+  const excluded = rows.filter((r) => excludedNodeIds.has(r.id));
   const evById = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
   const pool = rows.filter((r) =>
-    !excludedIds.includes(String(r.label).split(" ")[0].toUpperCase())
+    !excludedNodeIds.has(r.id)
     && (!state || clientInStateGroup(state, evById.get(r.id))));
   const scopeParts = [
     state ? `${stateGroupLabel(state)} clients` : "",
-    excluded.length
+    excludedPerson
+      ? `excluding ${excludedPerson.label}'s clients` : "",
+    !excludedPerson && excluded.length
       ? `excluding ${excluded.map((r) => r.label).join(" and ")}` : ""
   ].filter(Boolean);
   const scope = scopeParts.length ? ` (${scopeParts.join(", ")})` : "";
-  const unknownPart = unknownIds.length
-    ? `No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name. `
+  const unknownPart = unknownNames.length
+    ? `No client ${unknownNames.join(" or ")} is recorded, so nothing was excluded for that name. `
     : "";
-  const direction = most ? "Most" : "Fewest";
+  const direction = ordinal > 1
+    ? `${ordinalWord[0].toUpperCase()}${ordinalWord.slice(1)} ${most ? "most" : "fewest"}`
+    : most ? "Most" : "Fewest";
   if (!pool.length) {
     return {
       text: `${unknownPart}${direction} ${metric}${scope}: no clients in that set to name.`,
       clientIds: []
     };
   }
-  const extreme = most
-    ? Math.max(...pool.map((r) => r[metric]))
-    : Math.min(...pool.map((r) => r[metric]));
+  const levels = [...new Set(pool.map((r) => r[metric]))]
+    .sort((a, b) => most ? b - a : a - b);
+  if (ordinal > levels.length) {
+    return {
+      text: `${unknownPart}${direction} ${metric}${scope}: no ${ordinalWord} level, only ${levels.length} distinct ${metric} level(s) among those ${pool.length} clients.`,
+      clientIds: pool.map((r) => r.id)
+    };
+  }
+  const extreme = levels[ordinal - 1];
   const winners = pool.filter((r) => r[metric] === extreme);
   const other = metric === "devices" ? "users" : "devices";
   const ranked = [...pool].sort((a, b) =>

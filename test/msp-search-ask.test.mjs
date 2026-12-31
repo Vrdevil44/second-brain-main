@@ -10539,3 +10539,42 @@ test('165) ask metric superlative beside exclusion, person and state scope', (t)
   assert.match(ask('list all clients except CL-001').answer,
     /^Clients \(9 of 10\) besides CL-001/);
 });
+
+test('166) ask metric superlative name exclusion and ordinal level', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-166-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Client named as the exclusion, English and Hinglish:
+  // without Ahmed (CL-007, 272) the winner is CL-002 (276).
+  assert.match(ask('which client has most devices except Ahmed').answer,
+    /^Most devices \(excluding CL-007 · Ahmed Medical Clinic\): CL-002 · Alder Manufacturing \(276 devices, 164 users\)\./);
+  assert.match(ask('sabse zyada devices kis client ke paas hai Ahmed ke alawa').answer,
+    /^Most devices \(excluding CL-007 · Ahmed Medical Clinic\): CL-002/);
+  // Person named as the exclusion leaves out her clients;
+  // among the remaining 6 the winner is still CL-002.
+  assert.match(ask('which client has most devices except Lucia').answer,
+    /^Most devices \(excluding Lucia Fernandez's clients\): CL-002 · Alder Manufacturing \(276 devices/);
+  // Unknown excluded name is honest and subtracts nothing.
+  assert.match(ask('which client has most devices except Banana').answer,
+    /^No client banana is recorded, so nothing was excluded for that name\. Most devices: CL-002/);
+  // Ordinal ranks distinct levels inside the scoped pool:
+  // excluding CL-002, second is CL-005 (82), third is the
+  // CL-004/CL-006 tie at 62; stale second is CL-007 (272).
+  assert.match(ask('which client has second most devices except CL-002').answer,
+    /^Second most devices \(excluding CL-002 · Alder Manufacturing\): CL-005 · MacLeod & Lindgren Engineering \(82 devices, 62 users\)\./);
+  assert.match(ask('third most devices except CL-002').answer,
+    /^Third most devices \(excluding CL-002 · Alder Manufacturing\): CL-004 · Birchfieldline Hotel \(62 devices, 43 users\); CL-006 · Westbrook Wellness Clinic \(62 devices, 40 users\)\./);
+  assert.match(ask('second stale client by devices').answer,
+    /^Second most devices \(stale clients\): CL-007 · Ahmed Medical Clinic \(272 devices, 187 users\)\./);
+  assert.match(ask('dusra sabse zyada devices wala stale client kaun hai').answer,
+    /^Second most devices \(stale clients\): CL-007/);
+  // Guards: bare ordinal and person scope keep their paths.
+  assert.match(ask('which client has second most devices').answer,
+    /Second largest client by devices: CL-007/);
+  assert.match(ask('which of Lucia clients has most devices except CL-005').answer,
+    /Largest client by devices among those 3 clients: CL-006/);
+});
