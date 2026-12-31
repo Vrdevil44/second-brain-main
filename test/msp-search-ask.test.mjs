@@ -8621,3 +8621,30 @@ test('121) ask Hinglish ordinal spelling variants answer direct', (t) => {
   assert.match(ask('dusra sabse bada client').answer,
     /Second largest client by users: CL-002/);
 });
+
+test('122) ask two-letter metric fragments + card relations remainder', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-two-letter-metric-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Two-letter fragments beside a metric fell out: "Ro devices"
+  // matched all 10, "Jo devices" normalized "jo" away as
+  // Hinglish filler and answered totals. QA-derived from
+  // graph.json: Jo starts only CL-010 Johansson (4 devices,
+  // 2 users); Ro starts both Rossis (CL-001 36/21, CL-003 7/5);
+  // Aldercrest hub node has 27 relations, card shows 8.
+  assert.match(ask('Jo devices kitne hain').answer,
+    /CL-010 · Johansson Property Management: 4 devices \(2 users\)/);
+  assert.match(ask('Ro devices kitne hain').answer,
+    /"ro" matches 2 clients: CL-001 · Rossi Fabrication: 36 devices \(21 users\); CL-003 · Rossi Foundation: 7 devices \(5 users\)/);
+  assert.match(ask('search Aldercrest').answer, /; \+19 more\./);
+  // Guards: ordinary Hinglish "jo" is still filler, exact-name
+  // metric unchanged, small cards gain no remainder note.
+  assert.match(ask('jo client sabse bada hai').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic/);
+  assert.match(ask('Rossi ke devices kitne hain').answer,
+    /"rossi" matches 2 clients/);
+  assert.doesNotMatch(ask('search Lucia').answer, /\+\d+ more/);
+});

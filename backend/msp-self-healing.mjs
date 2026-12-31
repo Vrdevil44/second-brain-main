@@ -1812,7 +1812,8 @@ function searchGraphNodes(graph, cleanQ, cap) {
     if (score >= 4) {
       scored.push({
         id: node.id, label, domain: node.domain || null, kind: node.kind || null,
-        score, matchedFields, facts: facts.slice(0, 3), relations: relations.slice(0, 8)
+        score, matchedFields, facts: facts.slice(0, 3),
+        relations: relations.slice(0, 8), relationsTotal: relations.length
       });
     }
   }
@@ -2865,16 +2866,37 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // same rule as partial-name search. Exact name words keep
   // the exact path; a complete label word elsewhere ("alder")
   // never prefix-matches a longer word.
-  const clientMetricNameTokens = meaningful.filter((t) =>
+  // Two-letter fragments beside a metric ("Ro devices kitne",
+  // "Jo devices") are the same ask search already allows
+  // ("search Ro"): before, Ro fell into the matched list and
+  // Jo normalized away as Hinglish filler, so totals answered
+  // instead of Johansson's numbers. The pure metric shape is
+  // the guard: every other word must be metric/count filler,
+  // so ordinary Hinglish ("jo client sabse bada hai") never
+  // fires this. Jo is recovered from the raw tokens only in
+  // that pure shape, mirroring the "search Jo" stand-aside.
+  const clientMetricTrigger = meaningful.some((t) =>
+    ["users", "user", "devices", "device", "footprint",
+      "share", "percentage", "percent", "proportion", "ratio",
+      "ratios", "average", "mean", "median", "avg"].includes(t));
+  const rawMetricFragments = clientMetricTrigger &&
+      meaningful.every((t) => CLIENT_METRIC_ALLOWED.includes(t))
+    ? rawSearchTokens.filter((t) => t.length === 2 &&
+        !meaningful.includes(t) &&
+        evaluatedRecords.some((r) => clientNameTokensOf(r)
+          .some((w) => w.length > t.length && w.startsWith(t))))
+    : [];
+  const clientMetricNameTokens = [...meaningful.filter((t) =>
     !AGGREGATE_VOCAB.has(t) &&
     evaluatedRecords.some((r) => clientNameTokensOf(r).includes(t)
-      || (t.length >= 3
+      || (t.length >= 2
         && clientNameTokensOf(r).some((w) =>
-          w.length > t.length && w.startsWith(t)))));
+          w.length > t.length && w.startsWith(t))))),
+    ...rawMetricFragments];
   const clientMetricTokenMatches = (r, t) => {
     const nameTokens = clientNameTokensOf(r);
     if (nameTokens.includes(t)) return true;
-    return t.length >= 3 && !nameTokens.includes(t)
+    return t.length >= 2 && !nameTokens.includes(t)
       && nameTokens.some((w) => w.length > t.length && w.startsWith(t))
       && !evaluatedRecords.some((other) =>
         clientNameTokensOf(other).includes(t));
@@ -10363,7 +10385,14 @@ export function askSyntheticRecords({
 
   const nodeAnswer = nodeMatches.slice(0, 3).map((n) => {
     const factPart = n.facts.length ? ` ${n.facts.slice(0, 2).join(" ")}` : "";
-    const relPart = n.relations.length ? ` Relations: ${n.relations.slice(0, 8).join("; ")}.` : "";
+    // Card relations cap at 8; a hub node (Aldercrest, 27
+    // relations) silently dropped the rest with no sign more
+    // exist. Name the remainder instead of truncating quiet.
+    const relShown = n.relations.slice(0, 8);
+    const relMore = (n.relationsTotal ?? n.relations.length) - relShown.length;
+    const relPart = n.relations.length
+      ? ` Relations: ${relShown.join("; ")}${relMore > 0 ? `; +${relMore} more` : ""}.`
+      : "";
     return `${n.label} (${n.domain || n.kind || "node"}):${factPart}${relPart}`;
   }).join(" ");
 
