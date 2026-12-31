@@ -9901,3 +9901,44 @@ test('150) ask client sites ordinal, fewest and threshold', (t) => {
   assert.match(ask('sites per client').answer,
     /^Sites per client: 17 sites across 10 clients:/);
 });
+
+test('151) ask group sites by city, holder most/fewest/threshold', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-151-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json LOCATED_IN + sites: Metro
+  // Vancouver, BC 8 across 4 clients, Fraser Valley, BC 5
+  // across 2, Calgary, AB 2 across 2, Portland, OR and
+  // Seattle, WA 1 each. Before, the city word was dropped
+  // and client-level answers named a client for a city
+  // question; holder most named the top client too, and
+  // holder fewest/threshold got the unfiltered group list.
+  assert.match(ask('which city has the most sites?').answer,
+    /^Most sites per city: Metro Vancouver, BC \(8 sites total\)\. Sites by city: Metro Vancouver, BC 8 sites across 4 clients \(/);
+  assert.match(ask('sites by city').answer,
+    /^Sites by city: Metro Vancouver, BC 8 sites across 4 clients .*; Fraser Valley, BC 5 sites across 2 clients .*; Calgary, AB 2 sites across 2 clients/);
+  assert.match(ask('second largest city by sites').answer,
+    /^Second distinct level by total sites per city: Fraser Valley, BC \(5 sites total; top level 8 held by Metro Vancouver, BC\)\./);
+  assert.match(ask('which city has the fewest sites?').answer,
+    /^Fewest sites per city: Portland, OR and Seattle, WA \(1 sites total each\)\./);
+  assert.match(ask('cities with more than 4 sites').answer,
+    /^Cities with more than 4 sites \(2 of 5\): Metro Vancouver, BC 8 sites across 4 clients; Fraser Valley, BC 5 sites across 2 clients\.$/);
+  assert.match(ask('average sites by city').answer,
+    /^Sites by city: Fraser Valley, BC 5 sites across 2 clients, average 2\.5 sites per client/);
+  assert.match(ask('which manager has the most sites?').answer,
+    /^Most sites per manager: Harpreet Gill \(6 sites total\)\. Sites by manager:/);
+  assert.match(ask('which manager has the fewest sites?').answer,
+    /^Fewest sites per manager: Kevin Nakamura \(1 sites total\)\./);
+  assert.match(ask('managers with more than 4 sites').answer,
+    /^Managers with more than 4 sites \(3 of 4\): Harpreet Gill 6 sites across 4 clients; Lucia Fernandez 5 sites across 4 clients; Tom Becker 5 sites across 1 client\.$/);
+  assert.match(ask('which tech lead has the most sites?').answer,
+    /^Most sites per tech lead: Emily Sorensen \(8 sites total\)\./);
+  // Guards: client-level and ordinal group forms keep
+  // their exact readings.
+  assert.match(ask('which client has the most sites?').answer,
+    /^Most sites: CL-007 .* \(5 sites, 17 sites across 10 clients\)\.$/);
+  assert.match(ask('second manager by sites').answer,
+    /^Second distinct level by total sites per manager: Lucia Fernandez and Tom Becker/);
+});

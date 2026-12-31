@@ -11598,7 +11598,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // asks got the whole unfiltered per-client list. Role-group
     // forms ("second manager by sites") keep their path below.
     const sitesRoleAsk = has("manager", "managers")
-      || (has("tech") && has("lead", "leads"));
+      || (has("tech") && has("lead", "leads"))
+      || has("city", "cities", "location", "locations");
     if (!sitesRoleAsk) {
       const threshold = lower.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);
@@ -11668,7 +11669,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         + `${shown.length ? shown.map((r) => `${r.label} ${r.sites} sites`).join("; ") : "none"}.`,
         shown);
     }
-    if (has("most", "sabse", "highest", "largest", "biggest")) {
+    if (!sitesRoleAsk && has("most", "sabse", "highest", "largest", "biggest")) {
       if (!pool.length) {
         return finish(
           `${stateLabel}Most sites${scopeSuffix}: none (0 sites across 0 clients).${sitesSharePart}`,
@@ -11729,10 +11730,18 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // fleet per-client list answered and the grouping word was
     // dropped. A named person scope ("Lucia average sites")
     // has no role word and keeps the scoped list above.
+    // City/location groups the same way over LOCATED_IN
+    // ("which city has the most sites?", "sites by city",
+    // "second city by average sites"): before, the city word
+    // was dropped and the client-level most/ordinal/list
+    // answered a question about cities with a client name.
     const roleGroup = has("manager", "managers")
-      ? { type: "MANAGED_BY", noun: "manager" }
+      ? { type: "MANAGED_BY", noun: "manager", plural: "Managers" }
       : has("tech") && has("lead", "leads")
-        ? { type: "TECH_LEAD", noun: "tech lead" } : null;
+        ? { type: "TECH_LEAD", noun: "tech lead", plural: "Tech leads" }
+        : has("city", "cities", "location", "locations")
+          ? { type: "LOCATED_IN", noun: "city", plural: "Cities" }
+          : null;
     if (roleGroup && pool.length) {
       const poolIds = new Set(pool.map((r) => r.id));
       const byHolder = new Map();
@@ -11794,8 +11803,43 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             ordinalPart = `${capWord} distinct level by ${unit} per ${roleGroup.noun}: ${picks.map((h) => h.holder).join(" and ")} (${level} ${rankStat === "total" ? "sites total" : "sites per client"}${picks.length > 1 ? " each" : ""}; top level ${levels[0]} held by ${topNames}). `;
           }
         }
+        // Threshold / fewest / most beside a group noun
+        // ("managers with more than 4 sites", "which city
+        // has the fewest sites?", "which manager has the
+        // most sites?") rank or filter the holders like the
+        // client forms; before, threshold and fewest got
+        // the whole unfiltered group list and most named
+        // the top client instead of the top holder.
+        const groupThreshold = lower.match(
+          /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);
+        if (groupThreshold && !ordinal) {
+          const n = Number(groupThreshold[2]);
+          const kind = groupThreshold[1];
+          const test = ["more than", "greater than", "over", "above"].includes(kind)
+            ? (h) => h.total > n
+            : kind === "at least" ? (h) => h.total >= n
+            : ["fewer than", "less than", "under", "below"].includes(kind)
+              ? (h) => h.total < n
+              : kind === "at most" ? (h) => h.total <= n
+              : (h) => h.total === n;
+          const shown = holders.filter(test);
+          return finish(
+            `${stateLabel}${roleGroup.plural} with ${kind} ${n} site${n === 1 ? "" : "s"}${scopeSuffix} (${shown.length} of ${holders.length}): `
+            + `${shown.length ? shown.map((h) => `${h.holder} ${h.total} sites across ${h.list.length} client${h.list.length === 1 ? "" : "s"}`).join("; ") : "none"}.`,
+            pool);
+        }
+        let extremePart = "";
+        if (!ordinal && has("fewest", "smallest", "lowest", "least")) {
+          const min = Math.min(...holders.map((h) => h.rankValue));
+          const picks = holders.filter((h) => h.rankValue === min);
+          extremePart = `Fewest ${rankStat === "total" ? "sites" : `${rankStat} sites per client`} per ${roleGroup.noun}: ${picks.map((h) => h.holder).join(" and ")} (${min} ${rankStat === "total" ? "sites total" : "sites per client"}${picks.length > 1 ? " each" : ""}). `;
+        } else if (!ordinal && has("most", "sabse", "highest", "largest", "biggest")) {
+          const max = Math.max(...holders.map((h) => h.rankValue));
+          const picks = holders.filter((h) => h.rankValue === max);
+          extremePart = `Most ${rankStat === "total" ? "sites" : `${rankStat} sites per client`} per ${roleGroup.noun}: ${picks.map((h) => h.holder).join(" and ")} (${max} ${rankStat === "total" ? "sites total" : "sites per client"}${picks.length > 1 ? " each" : ""}). `;
+        }
         return finish(
-          `${ordinalPart}${stateLabel}Sites by ${roleGroup.noun}${scopeSuffix}: `
+          `${ordinalPart}${extremePart}${stateLabel}Sites by ${roleGroup.noun}${scopeSuffix}: `
           + `${holders.map((h) => `${h.holder} ${h.total} sites across ${h.list.length} client${h.list.length === 1 ? "" : "s"}${h.stat} (${h.list.map((r) => `${r.label} ${r.sites}`).join("; ")})`).join("; ")}.`,
           pool);
       }
