@@ -6978,3 +6978,36 @@ test('83) ask window phrase is not a slice + bare scale ordinals', (t) => {
   assert.match(ask('how many clients were verified in the last 30 days?').answer,
     /Verified in the last 30 days: 0 of 10 clients/);
 });
+
+test('84) ask week/past/Hinglish window phrases rank like last-N-days', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-window2-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, "in the last 2 weeks", "in the past 7 days" and
+  // Hinglish "pichle 7 din mein..." fell out of the aggregate
+  // vocabulary into a stray node card, while "in the last 7
+  // days" answered direct. QA-derived from graph.json:
+  // managers Kevin 276, Tom 272, Lucia 187, Harpreet 128;
+  // stale per manager tie Harpreet/Lucia 4.
+  assert.match(ask('show the top managers by devices in the last 2 weeks').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.doesNotMatch(ask('show the top managers by devices in the last 2 weeks').answer,
+    /Bottom 2 managers by devices/);
+  assert.match(ask('which managers have stale clients in the last 2 weeks?').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('show the top managers by devices in the past 7 days').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('show the top managers by devices in the last thirty days').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('pichle 7 din mein sabse zyada devices wale manager dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  // Guards: explicit slice beside the window and the verified
+  // window answer unchanged.
+  assert.match(ask('show the top 7 managers by devices in the last 7 days').answer,
+    /Top 7 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('how many clients were verified in the last 30 days?').answer,
+    /Verified in the last 30 days: 0 of 10 clients/);
+});

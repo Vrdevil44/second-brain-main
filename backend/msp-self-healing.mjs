@@ -1754,7 +1754,13 @@ const AGGREGATE_VOCAB = new Set([
   // Verification-window call asks ("which client verified
   // within 30 days should I call first?"): without within the
   // ask fell out of the vocabulary into a compliance card.
-  "within"
+  "within",
+  // Window-phrase ranking asks ("top managers by devices in
+  // the last 2 weeks", "in the past 7 days"): day/days were in
+  // the vocabulary but week/month/year/past were not, so those
+  // rankings fell out into a stray node card while the days
+  // form answered direct.
+  "week", "weeks", "month", "months", "year", "years", "past"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1922,6 +1928,15 @@ const HINGLISH_TOKENS = new Map([
   // hai, pehle kise call karun?"): din/kise fell out of the
   // vocabulary into a decision-record card.
   ["din", "days"], ["dino", "days"], ["dinon", "days"],
+  // Window-phrase Hinglish ("pichle 7 din mein sabse zyada
+  // devices wale manager dikhao", "pichle 2 hafte"): pichle
+  // fell out of the vocabulary into a node card while the
+  // English "in the last 7 days" answered direct.
+  ["pichle", "last"], ["pichhle", "last"],
+  ["pichla", "last"], ["pichhli", "last"],
+  ["hafta", "weeks"], ["hafte", "weeks"], ["hafto", "weeks"],
+  ["mahina", "months"], ["mahine", "months"], ["mahino", "months"],
+  ["saal", "years"], ["saalo", "years"], ["saalon", "years"],
   ["aakhri", "last"], ["aakhiri", "last"], ["aakhir", "last"],
   ["pehla", "first"], ["pehli", "first"],
   ["hisaab", null], ["hisab", null],
