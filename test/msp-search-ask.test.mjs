@@ -8161,3 +8161,33 @@ test('108) ask bare count forms answer counts exclusive', (t) => {
     /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
   assert.match(ask('relations count').answer, /Relation types \(11\):/);
 });
+
+test('109) ask grand total / totals / total count forms answer counts exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-grand-total-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // "grand total" / "totals" answered no-match (grand/totals
+  // missing from aggregate vocabulary); "total count" /
+  // "overall count" / "sum total" trailed a generic matched
+  // list. QA-derived from graph.json: 10 clients, 45 nodes,
+  // 81 facts, 90 relations, 7 domains.
+  for (const q of ['grand total', 'grand totals', 'grand total clients',
+    'totals', 'total count', 'count total', 'overall count',
+    'overall total', 'sum total', 'total clients', 'clients total',
+    'total nodes', 'total facts', 'total domains']) {
+    assert.match(ask(q).answer,
+      /Counts: 10 clients, 45 nodes, 81 facts, 90 relations, 7 domains \(topics 12, projects 10, people 9, patterns 5, places 5, library 3, systems 1\)\./, q);
+    assert.doesNotMatch(ask(q).answer, /Matched \d+ synthetic/, q);
+    assert.doesNotMatch(ask(q).answer, /No synthetic MSP records matched/, q);
+  }
+  // Guards: footprint/state/group total forms keep their paths.
+  assert.match(ask('verified clients total').answer,
+    /Verified clients total \(10 of 10/);
+  assert.match(ask('flagged clients total').answer,
+    /Needs attention \(10 flagged, oldest first\)/);
+  assert.doesNotMatch(ask('total users').answer, /Counts: 10 clients/);
+  assert.doesNotMatch(ask('managers total').answer, /Counts: 10 clients/);
+});

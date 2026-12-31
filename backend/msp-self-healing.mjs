@@ -1588,7 +1588,7 @@ function searchGraphNodes(graph, cleanQ, cap) {
 // fires when every word is aggregate vocabulary, so a named-entity question
 // ("who manages Rossi?") never takes this path.
 const AGGREGATE_VOCAB = new Set([
-  "which", "many", "count", "counts", "total", "number", "list", "all",
+  "which", "many", "count", "counts", "total", "totals", "grand", "number", "list", "all",
   "exist", "exists", "there", "clients", "client", "records", "record",
   "nodes", "node", "things", "thing", "facts", "fact", "relations",
   "relation", "domains", "domain", "people", "person", "places", "place",
@@ -3962,9 +3962,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // answer was not exclusive, so token search trailed a generic
   // matched list and a stray industry card. Token-set guard
   // keeps state/group/ranking count forms on their own paths.
+  // Grand-total forms ("grand total", "totals", "total count",
+  // "overall count", "sum total") are the same bare count ask:
+  // grand/totals were missing from the aggregate vocabulary, so
+  // they answered no-match, and total/overall/sum beside count
+  // trailed the generic matched list.
   const wantsBareCount =
-    meaningful.some((t) => ["count", "counts"].includes(t)) &&
-    meaningful.every((t) => ["count", "counts", "clients", "client",
+    meaningful.some((t) => ["count", "counts", "total", "totals",
+      "grand"].includes(t)) &&
+    meaningful.every((t) => ["count", "counts", "total", "totals",
+      "grand", "overall", "sum", "clients", "client",
       "records", "record", "nodes", "node", "things", "thing",
       "facts", "fact", "domains", "domain"].includes(t));
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
