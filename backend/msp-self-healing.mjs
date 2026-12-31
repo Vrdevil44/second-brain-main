@@ -2382,10 +2382,28 @@ function normalizeAskTokens(cleanQ) {
     // English "first three clients to call" is the same slice
     // beside a call/queue token, so it converts to first+digit
     // here instead of falling out of the vocabulary.
-    const sliceHead = t === "pehle" ? "first"
+    // Beside a group ranking ("pehle teen manager by
+    // devices") pehle-N is a top-N slice like English
+    // "first three managers"; only beside call/queue does
+    // it keep the queue-head first meaning. Before, pehle
+    // always became first and the distinct-level ordinal
+    // answered instead of the Top 3 list.
+    const pehleIsTopSlice = t === "pehle" &&
+      !expanded.some((x) => ["call", "queue", "karu", "karun",
+        "karo", "karna"].includes(x));
+    const sliceHead = t === "pehle"
+        ? (pehleIsTopSlice ? "top" : "first")
       : ["aakhri", "aakhiri", "aakhir"].includes(t) ? "last"
       : t === "first" && !isFirstSlice ? "first"
       : null;
+    // Digit form of the same ranking slice ("pehle 3
+    // manager by devices"): the word-number pass above
+    // never sees a digit, so pehle fell through to the
+    // Hinglish first mapping and the ordinal answered.
+    if (pehleIsTopSlice && /^\d+$/.test(expanded[i + 1] || "")) {
+      sliced.push("top");
+      continue;
+    }
     if (["top", "bottom", "last", "wale", "wali", "wala"].includes(t) ||
         isFirstSlice || sliceHead) {
       const parsed = parseNumberPhrase(i + 1);
@@ -3233,7 +3251,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "many"].includes(t)) &&
     !meaningful.some((t) => ["manages", "managed", "manager", "managers",
       "tech", "lead", "leads"].includes(t));
-  const wantsStatusList = !wantsCallFirst &&
+  const wantsStatusList = !wantsCallFirst && !queueSlice &&
     !stateGroupAsk && !stateGroupFootprintAsk && !wantsPercentage && !combinedStates && !wantsStateDifference &&
     !wantsStateFootprintTotal &&
     meaningful.some((t) => ["fresh", "stale"].includes(t)) &&
@@ -3527,7 +3545,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     && meaningful.some((t) => ["users", "user", "devices", "device",
       "clients", "client"].includes(t));
   const wantsLastVerified = !wantsVerifiedWindow && !wantsVerifiedRoster &&
-    !wantsCallFirst &&
+    !wantsCallFirst && !queueSlice &&
     meaningful.includes("verified") &&
     meaningful.some((t) => ["last", "recent", "recently", "longest",
       "ago", "each"].includes(t)) &&
@@ -5859,7 +5877,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     // A flagged group share/ranking already answered above;
     // printing the whole flagged queue under it buries the
     // share the user asked for.
-    if (wantsAttention && !stateGroupAsk && !wantsCallFirst) {
+    if (wantsAttention && !stateGroupAsk && !wantsCallFirst &&
+        !queueSlice) {
       const flagged = oldestFirst.filter((r) => r.flagged);
       parts.push(flagged.length
         ? `Needs attention (${flagged.length} flagged, oldest first): ${flagged.slice(0, 10).map(describe).join("; ")}.`
