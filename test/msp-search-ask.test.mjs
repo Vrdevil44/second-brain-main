@@ -11151,3 +11151,47 @@ test('179) ask plain-metric extreme/range inside a resolved scope', (t) => {
   assert.match(ask('top 3 Lucia clients by devices per user').answer,
     /^Top 3 by devices per user \(Lucia Fernandez's clients\): CL-001/);
 });
+
+test('180) ask metric threshold filter inside a resolved scope', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-180-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Threshold inside a scope the earlier builders resolved
+  // (BC / Lucia / tier 2) was dropped and the whole scope
+  // roster answered; the bare global threshold already
+  // worked. QA-derived from graph.json: BC users
+  // 187/62/40/39/2/2, BC devices 272/82/62/58/4/4,
+  // Lucia users 62/40/21/5, tier 2 users 187/164/62/43/2/2.
+  assert.match(ask('clients with more than 50 users in BC').answer,
+    /^Clients with more than 50 users \(.*BC.*\) \(2 of 6\): CL-007 .* 187 users; CL-005 .* 62 users\./);
+  assert.match(ask('clients in BC with fewer than 10 users').answer,
+    /^Clients with fewer than 10 users \(.*BC.*\) \(2 of 6\): CL-008 .* 2 users; CL-010 .* 2 users\./);
+  assert.match(ask('clients with at least 40 users in BC').answer,
+    /^Clients with at least 40 users \(.*BC.*\) \(3 of 6\): CL-007 .* 187 users; CL-005 .* 62 users; CL-006 .* 40 users\./);
+  assert.match(ask('how many clients in BC have more than 50 users').answer,
+    /^Clients with more than 50 users \(.*BC.*\) \(2 of 6\):/);
+  assert.match(ask('BC clients with over 50 devices').answer,
+    /^Clients with more than 50 devices \(.*BC.*\) \(4 of 6\): CL-007 .* 272 devices; CL-005 .* 82 devices; CL-006 .* 62 devices; CL-009 .* 58 devices\./);
+  assert.match(ask('clients in BC with users between 30 and 70').answer,
+    /^Clients with between 30 and 70 users \(.*BC.*\) \(3 of 6\): CL-005 .* 62 users; CL-006 .* 40 users; CL-009 .* 39 users\./);
+  assert.match(ask('BC mein 50 se zyada users wale clients').answer,
+    /^Clients with more than 50 users \(.*BC.*\) \(2 of 6\): CL-007/);
+  assert.match(ask('clients with more than 50 users among Lucia clients').answer,
+    /^Clients with more than 50 users \(Lucia Fernandez's clients\) \(1 of 4\): CL-005 .* 62 users\./);
+  assert.match(ask('tier 2 clients with fewer than 10 users').answer,
+    /^Clients with fewer than 10 users \(tier 2\) \(2 of 6\): CL-008 .* 2 users; CL-010 .* 2 users\./);
+  assert.match(ask('clients with more than 500 users in BC').answer,
+    /^Clients with more than 500 users \(.*BC.*\) \(0 of 6\): none\./);
+  // Guards: bare global threshold, superlative-in-scope and
+  // aggregate-in-scope forms keep their own readings.
+  assert.match(ask('clients with more than 50 users').answer,
+    /Clients with more than 50 users \(3 of 10\): CL-007/);
+  assert.match(ask('most users in BC').answer,
+    /Largest client by users among those 6 clients: CL-007/);
+  assert.match(ask('average devices in BC').answer,
+    /Average devices across those 6 clients: 80\.3 per client\./);
+});

@@ -10185,6 +10185,127 @@ function buildScopedMetricExtremeAnswer(graph, cleanQ, poolShortIds, scopeLabel,
     clientIds: rows.map((r) => r.id)
   };
 }
+// Metric threshold filter inside a resolved scope ("clients
+// with more than 50 users in BC", "tier 2 clients with fewer
+// than 10 users", "Lucia clients with at least 40 users",
+// "BC mein 50 se zyada users wale clients"): before, the
+// scope builder claimed the set and dropped the threshold,
+// listing every client in scope; the bare global threshold
+// list already worked. Filter the claimed pool by the named
+// metric threshold and answer the passing clients only.
+// Superlative/rank/aggregate forms keep their own builders.
+function buildScopedMetricThresholdAnswer(graph, cleanQ, poolShortIds, scopeLabel) {
+  const lower = cleanQ.toLowerCase();
+  if (/\bper\b/.test(lower)) return null;
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  // "at least/at most" and the Hinglish threshold ("50 se
+  // zyada users", zyada/kam normalize onto most/fewest) carry
+  // superlative tokens that are threshold words here, not a
+  // winner ask; only a bare most/fewest/least blocks.
+  const thresholdWords = /\b(at least|at most)\b/.test(lower)
+    || /\b\d[\d,]*\s+se\s+(zyada|kam)\s+(users?|devices?|sites?)\b/.test(lower);
+  if ((!thresholdWords && has("most", "fewest", "least"))
+    || has("largest", "smallest", "biggest",
+    "highest", "lowest", "maximum", "minimum", "max", "min", "top",
+    "bottom", "rank", "ranking", "ranked", "average", "median",
+    "total", "share", "percentage", "percent", "compare", "versus",
+    "vs", "range", "spread", "manager", "managers", "manages",
+    "manage", "managed", "city", "cities", "industry", "industries",
+    "region", "regions", "stack", "stacks", "province", "provinces",
+    "location", "locations", "maturity", "status", "statuses",
+    "contract", "contracts", "expiry", "expires", "earliest",
+    "latest", "distinct", "level", "levels", "tied", "tie", "tech",
+    "lead", "leads", "stale", "fresh", "flagged", "verified",
+    "missing", "attention", "sabse")) return null;
+  if (scopeLabel === "that profile group") return null;
+  if (has("tier", "tiers") && !/\btier\s*\d/i.test(cleanQ)) return null;
+  // Ordinal group asks ("second tier with more than 200
+  // devices", Hinglish "dusra tier 200 se zyada devices")
+  // rank profile groups, not clients in a named tier; a
+  // tier number outside the real tiers is that same form.
+  const ORDINALS = ordinalLookup();
+  if (tokens.some((t) => ORDINALS[t] && ORDINALS[t] > 1)) return null;
+  const tierNum = cleanQ.match(/\btier\s*(\d+)/i);
+  if (tierNum && !["1", "2", "3", "4"].includes(tierNum[1])) return null;
+  if (hasExclusionIntent(tokens)) return null;
+  if (/\bcl-\d+\b/i.test(cleanQ)) return null;
+  const metricOf = (w) => w.startsWith("user") ? "users"
+    : w.startsWith("device") ? "devices" : "sites";
+  let metric = null, phrase = null, testFn = null;
+  const between = lower.match(
+    /\b(users?|devices?|sites?)\s+between\s+(\d[\d,]*)\s+and\s+(\d[\d,]*)\b/)
+    || lower.match(
+      /\bbetween\s+(\d[\d,]*)\s+and\s+(\d[\d,]*)\s+(users?|devices?|sites?)\b/);
+  if (between) {
+    const flipped = /^\d/.test(between[1]);
+    metric = metricOf(flipped ? between[3] : between[1]);
+    const lo = Number((flipped ? between[1] : between[2]).replace(/,/g, ""));
+    const hi = Number((flipped ? between[2] : between[3]).replace(/,/g, ""));
+    phrase = `between ${lo} and ${hi}`;
+    testFn = (v) => v >= lo && v <= hi;
+  } else {
+    const hinglish = lower.match(
+      /\b(\d[\d,]*)\s+se\s+(zyada|kam)\s+(users?|devices?|sites?)\b/);
+    const english = lower.match(
+      /\b(more than|fewer than|less than|at least|at most|over|under|above|below)\s+(\d[\d,]*)\s+(users?|devices?|sites?)\b/);
+    const plus = lower.match(/\b(\d[\d,]*)\+\s*(users?|devices?|sites?)\b/);
+    if (hinglish) {
+      const n = Number(hinglish[1].replace(/,/g, ""));
+      metric = metricOf(hinglish[3]);
+      phrase = hinglish[2] === "zyada" ? `more than ${n}` : `fewer than ${n}`;
+      testFn = hinglish[2] === "zyada" ? (v) => v > n : (v) => v < n;
+    } else if (english) {
+      const n = Number(english[2].replace(/,/g, ""));
+      metric = metricOf(english[3]);
+      const op = english[1];
+      if (["more than", "over", "above"].includes(op)) {
+        phrase = `more than ${n}`; testFn = (v) => v > n;
+      } else if (["fewer than", "less than", "under", "below"].includes(op)) {
+        phrase = `fewer than ${n}`; testFn = (v) => v < n;
+      } else if (op === "at least") {
+        phrase = `at least ${n}`; testFn = (v) => v >= n;
+      } else {
+        phrase = `at most ${n}`; testFn = (v) => v <= n;
+      }
+    } else if (plus) {
+      const n = Number(plus[1].replace(/,/g, ""));
+      metric = metricOf(plus[2]);
+      phrase = `at least ${n}`; testFn = (v) => v >= n;
+    } else return null;
+  }
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const poolIds = new Set((poolShortIds || [])
+    .map((id) => String(id).toUpperCase()));
+  if (!poolIds.size) return null;
+  const rows = nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-")
+      && (poolIds.has(String(n.label || "").split(" ")[0].toUpperCase())
+        || poolIds.has(n.id.toUpperCase())))
+    .map((n) => {
+      for (const f of (Array.isArray(n.facts) ? n.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices(?:\s+across\s+(\d+)\s+site)?/);
+        if (m) return {
+          id: n.id, label: String(n.label || n.id),
+          users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, "")),
+          sites: m[3] ? Number(m[3]) : 0
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+  if (!rows.length) return null;
+  const passing = rows.filter((r) => testFn(r[metric]))
+    .sort((a, b) => b[metric] - a[metric]
+      || a.label.localeCompare(b.label));
+  const scope = scopeLabel ? ` (${scopeLabel})` : "";
+  return {
+    text: `Clients with ${phrase} ${metric}${scope} (${passing.length} of ${rows.length}): ${passing.length ? passing.map((r) => `${r.label} ${r[metric]} ${metric}`).join("; ") : "none"}.`,
+    clientIds: rows.map((r) => r.id)
+  };
+}
 // Superlative inside a footprint-threshold scope ("most
 // devices per user among clients with more than 50 users",
 // "fewest devices among clients with fewer than 50 users",
@@ -13724,7 +13845,9 @@ export function askSyntheticRecords({
           graph, search.q, claimed.clientIds, scopeLabel)
         || buildScopedMetricExtremeAnswer(
           graph, search.q, claimed.clientIds, scopeLabel,
-          claimed.text || "");
+          claimed.text || "")
+        || buildScopedMetricThresholdAnswer(
+          graph, search.q, claimed.clientIds, scopeLabel);
     }
   }
   if (metricSuperlative) {
