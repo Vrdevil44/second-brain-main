@@ -6258,7 +6258,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
           ? "above"
           : /\b(fewer|less|lower|below|under)\b[^?]*\b(average|mean|median)\b/.test(rawQ)
             || /\b(average|mean|median|ausat|ausatan)\s+se\s+kam\b/.test(rawQ)
-            ? "below" : null;
+            ? "below"
+            // "which clients are at the median in users" wants
+            // the exact-benchmark roster (often honestly none),
+            // mirroring the maturity at-average/at-median form;
+            // before, only the median figure + full roster
+            // answered and the at-side was dropped.
+            : /\bat\s+(?:the\s+)?(average|mean|median)\b/.test(rawQ)
+              ? "at" : null;
       const wantsBenchmark = benchmarkDir !== null &&
         !meaningful.some((t) => ["manager", "managers", "manages", "managed",
           "tech", "lead", "leads"].includes(t));
@@ -6932,10 +6939,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
         const benchmarkShown = benchmarkWord === "median" ? median : average;
         const rows = clientFootprintRanking.filter((r) =>
           benchmarkDir === "above" ? r.count > benchmarkValue
-            : r.count < benchmarkValue);
+            : benchmarkDir === "below" ? r.count < benchmarkValue
+            : r.count === benchmarkValue);
+        const benchmarkPhrase = benchmarkWord === "median"
+          ? "the median" : benchmarkDir === "at" ? "the average" : "average";
         parts.push(rows.length
-          ? `Clients ${benchmarkDir} ${benchmarkWord === "median" ? "the median" : "average"} in ${footprintMetric} (${rows.length} of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): ${rows.map((r) => `${r.label} ${r.count}`).join("; ")}.`
-          : `Clients ${benchmarkDir} ${benchmarkWord === "median" ? "the median" : "average"} in ${footprintMetric} (0 of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): none.`);
+          ? `Clients ${benchmarkDir} ${benchmarkPhrase} in ${footprintMetric} (${rows.length} of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): ${rows.map((r) => `${r.label} ${r.count}`).join("; ")}.`
+          : `Clients ${benchmarkDir} ${benchmarkPhrase} in ${footprintMetric} (0 of ${clientCount}, ${benchmarkWord} ${benchmarkShown} ${footprintMetric} per client): none.`);
       } else if (reverseOrdinal(["client", "clients"])) {
         const rev = reverseOrdinal(["client", "clients"]);
         const levels = [...new Set(ascending.map((r) => r.count))];
@@ -8119,7 +8129,12 @@ function benchmarkSubsetPart(rows, metric, cleanQ) {
     ? "above"
     : /\b(fewer|less|lower|below|under)\b[^?]*\b(average|mean|median)\b/.test(rawQ)
       || /\b(average|mean|median|ausat|ausatan)\s+se\s+kam\b/.test(rawQ)
-      ? "below" : null;
+      ? "below"
+      // "which clients are at median sites" wants the exact
+      // benchmark roster; before, only the median figure
+      // stated and the at-side list never appeared.
+      : /\bat\s+(?:the\s+)?(average|mean|median)\b/.test(rawQ)
+        ? "at" : null;
   if (!dir) return "";
   const values = rows.map((r) => r.value).sort((a, b) => a - b);
   const sum = values.reduce((acc, v) => acc + v, 0);
@@ -8130,9 +8145,12 @@ function benchmarkSubsetPart(rows, metric, cleanQ) {
   const shown = word === "median" ? benchmark
     : (Math.round(benchmark * 10) / 10).toFixed(1);
   const subset = rows
-    .filter((r) => dir === "above" ? r.value > benchmark : r.value < benchmark)
+    .filter((r) => dir === "above" ? r.value > benchmark
+      : dir === "below" ? r.value < benchmark : r.value === benchmark)
     .sort((a, b) => (b.value - a.value) || a.label.localeCompare(b.label));
-  return ` Clients ${dir} ${word === "median" ? "the median" : "average"} in ${metric} among those ${rows.length} (${subset.length} of ${rows.length}, ${word} ${shown} ${metric} per client): ${subset.length ? subset.map((r) => `${r.label} ${r.value}`).join("; ") : "none"}.`;
+  const phrase = word === "median" ? "the median"
+    : dir === "at" ? "the average" : "average";
+  return ` Clients ${dir} ${phrase} in ${metric} among those ${rows.length} (${subset.length} of ${rows.length}, ${word} ${shown} ${metric} per client): ${subset.length ? subset.map((r) => `${r.label} ${r.value}`).join("; ") : "none"}.`;
 }
 
 // Shared exclusion resolution for person and roster asks: excluded
@@ -14204,6 +14222,68 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         shown);
     }
     const pool = applyState(scoped);
+    // "average/median maturity by region/status" states that
+    // score figure per group, mirroring the by-tier form;
+    // before, only the fleet average/median answered and the
+    // grouping asked for was dropped ("which region has
+    // highest average maturity" named no region at all).
+    const maturityGroupWord = has("region", "regions", "city", "cities")
+      ? "region"
+      : has("status", "statuses") ? "status" : null;
+    if (maturityGroupWord && !profileMetric && !profileRatio
+      && has("average", "avg", "mean", "median")
+      && pool.length) {
+      const regionOf = new Map(edges
+        .filter((e) => e?.type === "LOCATED_IN")
+        .map((e) => [e.source, labelById.get(e.target) || e.target]));
+      const groupOf = (r) => maturityGroupWord === "region"
+        ? (regionOf.get(r.id) || "Unknown region") : r.status;
+      const groups = [...new Set(pool.map(groupOf))];
+      const statOf = (list, useMedian) => {
+        const scores = list.map((r) => r.maturity)
+          .sort((a, b) => a - b);
+        if (!useMedian) {
+          return Math.round((scores.reduce((sum, v) => sum + v, 0)
+            / scores.length) * 100) / 100;
+        }
+        const mid = Math.floor(scores.length / 2);
+        return scores.length % 2
+          ? scores[mid] : (scores[mid - 1] + scores[mid]) / 2;
+      };
+      const wantsAvg = has("average", "avg", "mean");
+      const wantsMedian = has("median");
+      const groupRows = groups.map((name) => {
+        const list = pool.filter((r) => groupOf(r) === name);
+        return { name, list,
+          avg: statOf(list, false), median: statOf(list, true) };
+      });
+      const parts = groupRows.map((g) => `${g.name} ${g.list.length}`
+        + (wantsAvg && wantsMedian
+          ? `, average maturity ${g.avg}/5, median maturity ${g.median}/5`
+          : wantsAvg ? `, average maturity ${g.avg}/5`
+          : `, median maturity ${g.median}/5`)
+        + ` (${listOf(g.list)})`);
+      let headline = "";
+      if (has("most", "highest", "largest", "biggest", "sabse",
+        "fewest", "least", "lowest", "smallest", "kam")) {
+        const useMedian = wantsMedian && !wantsAvg;
+        const fewest = has("fewest", "least", "lowest",
+          "smallest", "kam")
+          && !has("most", "highest", "largest", "biggest", "sabse");
+        const valueOf = (g) => useMedian ? g.median : g.avg;
+        const edge = fewest
+          ? Math.min(...groupRows.map(valueOf))
+          : Math.max(...groupRows.map(valueOf));
+        const leaders = groupRows.filter((g) => valueOf(g) === edge);
+        headline = `${fewest ? "Lowest" : "Highest"} `
+          + `${useMedian ? "median" : "average"} maturity by ${maturityGroupWord}: `
+          + `${leaders.map((g) => g.name).join(" and ")} `
+          + `(${edge}/5${leaders.length > 1 ? " each" : ` across ${leaders[0].list.length} client${leaders[0].list.length === 1 ? "" : "s"}`}). `;
+      }
+      return finish(
+        `${headline}Clients by ${maturityGroupWord}${scopeSuffix}: ${parts.join("; ")}.`,
+        pool);
+    }
     // "clients by maturity average devices" wants the average
     // devices per maturity group, not the average maturity
     // score; the score form keeps its reading only when no

@@ -12777,3 +12777,45 @@ test('217) ask maturity by tier + above/below/at average and at median roster', 
   assert.match(ask('median maturity').answer,
     /^Median maturity: 3\/5 across 10 clients \(average 2\.9\/5\)\.$/);
 });
+
+test('218) ask maturity by region/status + at median/average metric roster', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: region maturity averages Seattle 4,
+  // Calgary 2, Portland 1, Fraser Valley 4, Metro Vancouver 3;
+  // status averages Active and steady 3.25, Legacy 1, At-risk 2.
+  // Before, only the fleet average/median answered.
+  assert.match(ask('average maturity by region').answer,
+    /Seattle, WA 1, average maturity 4\/5 \(CL-001 · Rossi Fabrication\); Calgary, AB 2, average maturity 2\/5/);
+  assert.match(ask('average maturity by region').answer,
+    /Metro Vancouver, BC 4, average maturity 3\/5/);
+  assert.match(ask('median maturity by status').answer,
+    /Active and steady 8, median maturity 3\.5\/5/);
+  assert.match(ask('which region has highest average maturity').answer,
+    /^Highest average maturity by region: Seattle, WA and Fraser Valley, BC \(4\/5 each\)\. Clients by region:/);
+  assert.match(ask('which status has lowest average maturity').answer,
+    /^Lowest average maturity by status: Legacy contract \(1\/5 across 1 client\)\. Clients by status:/);
+  // Guards: bare average/median keep short readings.
+  assert.match(ask('average maturity').answer,
+    /^Average maturity: 2\.9\/5 across 10 clients\.$/);
+
+  // At-benchmark rosters were dropped before (only the figure
+  // + full roster answered). QA: median users 39.5 and average
+  // devices 86.3 have nobody exactly at them; median sites 1
+  // holds the seven single-site clients.
+  assert.match(ask('which clients are at the median in users').answer,
+    /Clients at the median in users \(0 of 10, median 39\.5 users per client\): none\./);
+  assert.match(ask('which clients are at average devices').answer,
+    /Clients at the average in devices \(0 of 10, average 86\.3 devices per client\): none\./);
+  assert.match(ask('which clients are at median sites').answer,
+    /Clients at the median in sites among those 10 \(7 of 10, median 1 sites per client\): CL-001 · Rossi Fabrication 1;/);
+  // Guards: above/below benchmark forms keep readings.
+  assert.match(ask('which clients have more users than the average?').answer,
+    /Clients above average in users \(3 of 10, average 56\.5 users per client\): CL-007 · Ahmed Medical Clinic 187;/);
+  assert.match(ask('clients with sites above the median').answer,
+    /Clients above the median in sites among those 10 \(3 of 10, median 1 sites per client\): CL-007 · Ahmed Medical Clinic 5;/);
+});
