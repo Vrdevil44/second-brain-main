@@ -11,9 +11,14 @@ npm run build
 npm test
 ```
 
-Live data: start the backend from the repo root (`npm run dev:backend`, port 3000), then serve the orb
-on the one origin the backend allows (`npm run serve`, http://127.0.0.1:4173). The wifi icon turns green.
-Stop the old portal first if it holds port 4173, or set `PORTAL_ORIGINS` on the backend to another origin.
+The orb is a secondary theme reference only. The main experience is the original Second Brain
+3D graph portal at http://127.0.0.1:4173; the orb serves at http://127.0.0.1:4174 and never
+takes the portal's port.
+
+Live data: easiest is `npm run dev:all` from the repo root, which boots portal (4173), backend
+(3000) and orb (4174) together and allows both origins. Standalone: start the backend with
+`PORTAL_ORIGINS=http://127.0.0.1:4173,http://127.0.0.1:4174 npm run dev:backend` from the repo
+root, then `npm run serve` here (http://127.0.0.1:4174). The wifi icon turns green.
 
 If the backend is down, the orb shows built-in sample data and an amber icon. It looks again every 15 seconds,
 or when you click the icon. Opening `dist/index.html` by double-click always runs on sample data, because the
