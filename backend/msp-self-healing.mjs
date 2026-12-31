@@ -9818,6 +9818,83 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
     clientIds: rankedPool.map((r) => r.id)
   };
 }
+// Ratio superlative inside a positive scope another builder
+// already resolved ("most devices per user among Lucia
+// clients", "in BC", "among tier 2 clients", "among
+// healthcare clients"): the scope builder ranked by raw
+// devices/users and dropped the ratio, so Lucia's winner
+// came back CL-005 (82 devices) instead of CL-001 (1.71 per
+// user). Re-rank that builder's own client set by the ratio;
+// group-ranking asks ("which tier/manager has most devices
+// per user") and average/ranking/top forms keep their paths.
+function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLabel) {
+  const ratioMatch = cleanQ.toLowerCase()
+    .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+  if (!ratioMatch || ratioMatch[1][0] === ratioMatch[2][0]) return null;
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  if (has("average", "median", "total", "ranking", "rank", "ranked",
+    "top", "compare", "versus", "vs", "share", "manager", "managers")) return null;
+  if (has("tier", "tiers") && !/\btier\s*\d/i.test(cleanQ)) return null;
+  if (/\b(which|kis)\s+(tier|manager|city|industry|region|stack)\b/i.test(cleanQ)) return null;
+  const num = ratioMatch[1].startsWith("device") ? "devices" : "users";
+  const den = ratioMatch[2].startsWith("device") ? "devices" : "users";
+  const hinglishFewest = /\bkam\b/i.test(cleanQ);
+  const ordinalWord = ["second", "third", "fourth", "fifth"]
+    .find((w) => has(w));
+  const ordinal = ordinalWord
+    ? ["second", "third", "fourth", "fifth"].indexOf(ordinalWord) + 2
+    : 1;
+  const most = (has("most") || (ordinal > 1 && !has("fewest", "least")))
+    && !hinglishFewest;
+  const fewest = has("fewest", "least") || hinglishFewest;
+  if (most === fewest) return null;
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const poolIds = new Set((poolShortIds || [])
+    .map((id) => String(id).toUpperCase()));
+  const rows = nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-")
+      && poolIds.has(String(n.label || "").split(" ")[0].toUpperCase()))
+    .map((n) => {
+      for (const f of (Array.isArray(n.facts) ? n.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) return {
+          id: n.id, label: String(n.label || n.id),
+          users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, ""))
+        };
+      }
+      return null;
+    })
+    .filter((r) => r && r[den] > 0);
+  if (!rows.length) return null;
+  const valueOf = (r) => r[num] / r[den];
+  const metricLabel = `${num} per ${den === "users" ? "user" : "device"}`;
+  const direction = ordinal > 1
+    ? `${ordinalWord[0].toUpperCase()}${ordinalWord.slice(1)} ${most ? "most" : "fewest"}`
+    : most ? "Most" : "Fewest";
+  const scope = scopeLabel ? ` (${scopeLabel})` : "";
+  const levels = [...new Set(rows.map((r) =>
+    Math.round(valueOf(r) * 1e9) / 1e9))]
+    .sort((a, b) => most ? b - a : a - b);
+  if (ordinal > levels.length) {
+    return {
+      text: `${direction} ${metricLabel}${scope}: no ${ordinalWord} level, only ${levels.length} distinct ${metricLabel} level(s) among those ${rows.length} clients.`,
+      clientIds: rows.map((r) => r.id)
+    };
+  }
+  const extreme = levels[ordinal - 1];
+  const winners = rows.filter((r) => Math.abs(valueOf(r) - extreme) < 1e-9);
+  const ranked = [...rows].sort((a, b) =>
+    (most ? valueOf(b) - valueOf(a) : valueOf(a) - valueOf(b))
+    || a.label.localeCompare(b.label));
+  const fmt = (r) => (Math.round(valueOf(r) * 100) / 100).toFixed(2);
+  return {
+    text: `${direction} ${metricLabel}${scope}: ${winners.map((r) => `${r.label} (${fmt(r)} ${metricLabel}, ${r.devices} devices, ${r.users} users)`).join("; ")}. ${metricLabel[0].toUpperCase()}${metricLabel.slice(1)} per client among those ${rows.length} clients: ${ranked.map((r) => `${r.label} ${fmt(r)}`).join("; ")}.`,
+    clientIds: rows.map((r) => r.id)
+  };
+}
 // Roster exclusion without a person ("list all clients except
 // CL-001", "which clients are stale except CL-001?", Hinglish "sab
 // clients CL-001 ke alawa dikhao") wants every client MINUS the named
@@ -13013,10 +13090,32 @@ export function askSyntheticRecords({
   // State/exclusion-scoped metric superlative claims only when
   // no earlier builder did, so person/target/profile winners
   // keep their own scoped answers.
-  const metricSuperlative = (profileClients || personClients
+  let metricSuperlative = (profileClients || personClients
     || siblingClients || targetFilter || rosterExclusion || compare)
     ? null
     : buildMetricSuperlativeAnswer(graph, search.q, evaluatedRecords, explicitIds);
+  // A ratio superlative inside a scope an earlier builder
+  // resolved re-ranks that builder's client set by the ratio
+  // instead of its raw-metric winner.
+  if (!metricSuperlative && !compare && !rosterExclusion) {
+    const claimed = profileClients || personClients
+      || siblingClients || targetFilter;
+    if (claimed?.clientIds?.length) {
+      const labelById = new Map((graph?.nodes || [])
+        .map((n) => [n.id, String(n.label || n.id)]));
+      const scopeLabel = personClients
+        ? `${labelById.get(personClients.personId) || "that person"}'s clients`
+        : targetFilter
+          ? (targetFilter.targetIds || [])
+            .map((id) => labelById.get(id) || id).join(" and ")
+          : profileClients
+            ? (search.q.match(/\btier\s*\d+/i)?.[0] || "that profile group")
+              .replace(/\s+/, " ")
+            : "those sibling clients";
+      metricSuperlative = buildScopedRatioSuperlativeAnswer(
+        graph, search.q, claimed.clientIds, scopeLabel);
+    }
+  }
   if (metricSuperlative) {
     matches = [];
     nodeMatches = [];
@@ -13606,6 +13705,8 @@ export function askSyntheticRecords({
   let answer;
   if (compare) {
     answer = compareAnswer;
+  } else if (metricSuperlative) {
+    answer = metricSuperlative.text;
   } else if (profileClients) {
     answer = profileClients.text;
   } else if (siblingClients) {
@@ -13614,8 +13715,6 @@ export function askSyntheticRecords({
     answer = personClients.text;
   } else if (rosterExclusion) {
     answer = rosterExclusion.text;
-  } else if (metricSuperlative) {
-    answer = metricSuperlative.text;
   } else if (connections) {
     answer = connections.text;
   } else if (clientRelation && !explicitId) {

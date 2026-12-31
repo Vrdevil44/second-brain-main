@@ -10817,3 +10817,43 @@ test('172) ask ratio superlative beside exclusion + hissa share by ID', (t) => {
   assert.match(ask('CL-001 ka devices per user kitna hai').answer,
     /^CL-001 · Rossi Fabrication: 1\.71 devices per user \(36 devices, 21 users\)\./);
 });
+
+test('173) ask ratio superlative inside positive scope', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-173-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Positive-scope ratio superlatives re-rank the scope
+  // builder's client set by the ratio; before, the raw-metric
+  // winner answered (Lucia: CL-005 by devices, not CL-001 by
+  // devices per user). QA-derived from graph.json.
+  assert.match(ask('most devices per user among Lucia clients').answer,
+    /^Most devices per user \(Lucia Fernandez's clients\): CL-001 · Rossi Fabrication \(1\.71 devices per user, 36 devices, 21 users\)\./);
+  assert.match(ask('second most devices per user among Lucia clients').answer,
+    /^Second most devices per user \(Lucia Fernandez's clients\): CL-006 · Westbrook Wellness Clinic \(1\.55 devices per user, 62 devices, 40 users\)\./);
+  assert.match(ask('sabse kam devices per user Lucia ke clients mein').answer,
+    /^Fewest devices per user \(Lucia Fernandez's clients\): CL-005 · MacLeod & Lindgren Engineering \(1\.32 devices per user, 82 devices, 62 users\)\./);
+  assert.match(ask('most users per device among Lucia clients').answer,
+    /^Most users per device \(Lucia Fernandez's clients\): CL-005 · MacLeod & Lindgren Engineering \(0\.76 users per device, 82 devices, 62 users\)\./);
+  assert.match(ask('most devices per user among Lucia clients except CL-001').answer,
+    /: CL-006 · Westbrook Wellness Clinic \(1\.55 devices per user/);
+  assert.match(ask('most devices per user in BC').answer,
+    /^Most devices per user \([^)]*BC[^)]*\): CL-008 · Juniper Machining \(2\.00 devices per user, 4 devices, 2 users\); CL-010 · Johansson Property Management \(2\.00 devices per user/);
+  assert.match(ask('fewest users per device in BC').answer,
+    /^Fewest users per device \([^)]*BC[^)]*\): CL-008 · Juniper Machining \(0\.50 users per device/);
+  assert.match(ask('most devices per user among tier 2 clients').answer,
+    /^Most devices per user \(tier 2\): CL-008 · Juniper Machining \(2\.00 devices per user/);
+  assert.match(ask('most devices per user among healthcare clients').answer,
+    /: CL-006 · Westbrook Wellness Clinic \(1\.55 devices per user, 62 devices, 40 users\)\./);
+  assert.ok(ask('most devices per user among Lucia clients').metricSuperlative);
+  // Guards: group ranking and average forms keep their paths.
+  assert.match(ask('which tier has most devices per user').answer,
+    /^Most devices by tier:/);
+  assert.match(ask('average devices per user among Lucia clients').answer,
+    /Average users across those 4 clients:/);
+  assert.match(ask('most devices among Lucia clients').answer,
+    /Largest client by devices among those 4 clients: CL-005/);
+});
