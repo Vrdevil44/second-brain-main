@@ -11252,3 +11252,38 @@ test('184) ask named-client compare, pair difference and share by full name', (t
     /^Comparing/);
   assert.match(ask('Ahmed Medical Clinic tier').answer, /CL-007 · Ahmed Medical Clinic: Tier/);
 });
+
+test('185) ask two-group compare: tier vs tier and region difference', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: Tier 2 = 6 clients, 460 users, 700
+  // devices, 13 sites; Tier 3 = 2 clients, 60 users, 94 devices,
+  // 2 sites. BC = 6 clients, 332 users, 482 devices; Alberta =
+  // 2 clients, 207 users, 338 devices; Ontario = 0 clients.
+  // Before, only the first tier answered and the region
+  // difference form merged both regions into one total.
+  assert.match(ask('How many more devices does tier 2 have than tier 3?').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3 \(Advanced Care\) \(Tier 2 \(Complete Care\) 700 vs Tier 3 \(Advanced Care\) 94\)\./);
+  assert.match(ask('Compare tier 2 and tier 3 by users and devices').answer,
+    /^Tier 2 \(Complete Care\) has 400 more users than Tier 3 \(Advanced Care\)/);
+  assert.match(ask('tier 2 vs tier 3 devices').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
+  assert.match(ask('Tier 2 aur tier 3 mein kitne zyada devices hain tier 2 ke paas?').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
+  assert.match(ask('Which tier has more clients, tier 2 or tier 3?').answer,
+    /^Tier 2 \(Complete Care\) has 4 more clients than Tier 3/);
+  assert.match(ask('How many more devices do BC clients have than Alberta clients?').answer,
+    /^BC has 144 more devices than Alberta \(AB\) \(BC 482 vs Alberta \(AB\) 338\)\./);
+  // A region with no clients answers honestly as zero.
+  assert.match(ask('How many more users do BC clients have than Ontario clients?').answer,
+    /Ontario \(ON\): no clients in the synthetic demo \(0 clients, 0 users, 0 devices, 0 sites\)\./);
+  // Guards: single-tier roster and region bare-compare keep
+  // their own readings.
+  assert.match(ask('tier 2 clients').answer, /^Tier 2 \(Complete Care\) clients \(6 of 10\)/);
+  assert.match(ask('Compare BC and Alberta clients by devices').answer,
+    /BC has more total devices than Alberta \(482 vs 338\)/);
+});

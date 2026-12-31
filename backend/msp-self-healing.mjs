@@ -11987,6 +11987,135 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
   };
 }
 
+// Two-group compare asks ("how many more devices does tier 2
+// have than tier 3?", "compare tier 2 and tier 3 by users and
+// devices", "tier 2 vs tier 3 devices", "how many more users
+// do BC clients have than Alberta clients?") want both groups'
+// totals and the difference stated, not one side's roster or
+// the union list. Before this, the tier form answered only the
+// first tier (or matched-record noise) and the region
+// difference form merged both regions into one total. Region
+// bare-compare keeps its aggregate side-by-side path; only
+// region difference forms claim here. A region with no clients
+// answers honestly as zero, never silently dropped.
+function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
+  if (explicitIds.length) return null;
+  const tokens = normalizeAskTokens(cleanQ);
+  const has = (...words) => words.some((w) => tokens.includes(w));
+  if (hasExclusionIntent(tokens)) return null;
+  const lower = ` ${cleanQ.toLowerCase()} `;
+  const compareWord = has("vs", "versus", "compare", "comparing",
+    "difference", "gap");
+  const differenceWord = has("difference", "gap")
+    || (has("more", "fewer", "less", "most", "fewest")
+      && has("than", "or", "many"));
+  if (!compareWord && !differenceWord) return null;
+
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
+  const placeOf = new Map();
+  for (const e of edges) {
+    if (e?.type === "LOCATED_IN") placeOf.set(e.source, labelById.get(e.target) || "");
+  }
+  const rows = nodes
+    .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+    .map((n) => {
+      const row = { id: n.id, label: String(n.label || n.id), place: placeOf.get(n.id) || "" };
+      row.shortId = row.label.split(" ")[0].toUpperCase();
+      row.region = (row.place.match(/,\s*([A-Z]{2})$/) || [])[1] || "";
+      for (const f of Array.isArray(n.facts) ? n.facts : []) {
+        const text = String(f?.text || "");
+        const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/);
+        if (tier) { row.tier = Number(tier[1]); row.tierName = tier[2]; }
+        const foot = text.match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices across\s+(\d+)\s+site/);
+        if (foot) {
+          row.users = Number(foot[1].replace(/,/g, ""));
+          row.devices = Number(foot[2].replace(/,/g, ""));
+          row.sites = Number(foot[3]);
+        }
+      }
+      return row;
+    })
+    .filter((r) => r.tier !== undefined && r.users !== undefined)
+    .sort((a, b) => a.shortId.localeCompare(b.shortId));
+  if (!rows.length) return null;
+
+  // Two distinct tier numbers, in the order named.
+  const tierNums = [...new Set(
+    [...lower.matchAll(/\btier[-\s]?(\d+)\b/g)].map((m) => Number(m[1])))];
+  const REGION_DEFS = [
+    { words: ["bc"], label: "BC", codes: ["BC"] },
+    { words: ["alberta", "ab"], label: "Alberta (AB)", codes: ["AB"] },
+    { words: ["ontario", "on"], label: "Ontario (ON)", codes: ["ON"] },
+    { words: ["canada", "canadian"], label: "Canada", codes: ["BC", "AB", "ON", "MB", "SK", "QC"] },
+    { words: ["usa", "america", "american"], label: "USA", codes: ["WA", "OR", "CA", "NY", "TX"] }
+  ];
+  const regions = REGION_DEFS
+    .map((d) => ({ ...d, at: Math.min(...d.words.map((w) => {
+      const i = tokens.indexOf(w);
+      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    })) }))
+    .filter((d) => d.at !== Number.MAX_SAFE_INTEGER)
+    .sort((a, b) => a.at - b.at);
+
+  let sides = null;
+  if (tierNums.length === 2) {
+    sides = tierNums.map((t) => {
+      const members = rows.filter((r) => r.tier === t);
+      return {
+        label: `Tier ${t}${members[0]?.tierName ? ` (${members[0].tierName})` : ""}`,
+        members
+      };
+    });
+  } else if (regions.length === 2 && differenceWord && !tierNums.length) {
+    sides = regions.map((d) => ({
+      label: d.label,
+      members: rows.filter((r) => d.codes.includes(r.region))
+    }));
+  }
+  if (!sides) return null;
+
+  const totals = sides.map((s) => ({
+    label: s.label,
+    members: s.members,
+    clients: s.members.length,
+    users: s.members.reduce((a, r) => a + r.users, 0),
+    devices: s.members.reduce((a, r) => a + r.devices, 0),
+    sites: s.members.reduce((a, r) => a + r.sites, 0)
+  }));
+  const ratioAsk = has("per") && has("user", "users", "device", "devices");
+  const asked = ["users", "devices", "sites", "clients"]
+    .filter((m) => tokens.includes(m) || tokens.includes(m.slice(0, -1)));
+  const metrics = ratioAsk ? [] : (asked.length ? asked : ["clients", "users", "devices", "sites"]);
+  const [a, b] = totals;
+  const parts = [];
+  for (const m of metrics) {
+    const diff = a[m] - b[m];
+    parts.push(diff === 0
+      ? `${a.label} and ${b.label} are tied on ${m} (${a[m]} each).`
+      : `${diff > 0 ? a.label : b.label} has ${Math.abs(diff)} more ${m} than ${diff > 0 ? b.label : a.label} (${a.label} ${a[m]} vs ${b.label} ${b[m]}).`);
+  }
+  if (ratioAsk) {
+    const ratioOf = (t) => t.users ? t.devices / t.users : 0;
+    const ra = ratioOf(a), rb = ratioOf(b);
+    const fmt = (x) => x.toFixed(2);
+    parts.push(ra === rb
+      ? `${a.label} and ${b.label} are tied on devices per user (${fmt(ra)} each).`
+      : `${ra > rb ? a.label : b.label} has more devices per user (${a.label} ${fmt(ra)} = ${a.devices}/${a.users} vs ${b.label} ${fmt(rb)} = ${b.devices}/${b.users}; difference ${fmt(Math.abs(ra - rb))}).`);
+  }
+  for (const t of totals) {
+    parts.push(t.members.length
+      ? `${t.label}: ${t.clients} clients, ${t.users} users, ${t.devices} devices, ${t.sites} sites (${t.members.map((r) => r.label).join("; ")}).`
+      : `${t.label}: no clients in the synthetic demo (0 clients, 0 users, 0 devices, 0 sites).`);
+  }
+  return {
+    text: parts.join(" "),
+    clientIds: totals.flatMap((t) => t.members.map((r) => r.id)),
+    nodeIds: totals.flatMap((t) => t.members.map((r) => r.id))
+  };
+}
+
 // Client-profile asks read the profile facts every client node
 // carries (Tier N (name), status, maturity score X/5, footprint
 // sites, contract start/end). Before this, "tier 2 clients",
@@ -13890,7 +14019,8 @@ export function askSyntheticRecords({
   // would otherwise answer the named scope and drop the profile
   // word ("Lucia ke tier 2 clients" listed all four of hers).
   const profileClients = compare ? null
-    : buildClientProfileAnswer(graph, search.q, evaluatedRecords, explicitIds);
+    : buildGroupCompareAnswer(graph, search.q, explicitIds)
+      || buildClientProfileAnswer(graph, search.q, evaluatedRecords, explicitIds);
   if (profileClients) {
     matches = [];
     nodeMatches = nodeMatches.filter((n) => profileClients.nodeIds.includes(n.id));
