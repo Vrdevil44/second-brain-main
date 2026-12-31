@@ -12440,3 +12440,59 @@ test('211) ask maturity score threshold, Hinglish sites threshold, site-roster m
   assert.match(ask('top 3 clients by maturity').answer,
     /Top 3 clients by maturity \(4 shown: tie at the cutoff\)/);
 });
+
+test('212) ask tier number threshold, contract year threshold, joined year threshold', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Tier-number threshold filtered nobody: distribution,
+  // exact-tier roster, or the group client-count threshold
+  // answered instead ("at most 2 clients" read as tiers with
+  // at most 2 clients).
+  for (const q of ['clients with tier at least 2',
+    'tier 2 ya usse upar wale clients',
+    'tier kam se kam 2 wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with tier at least 2 \(9 of 10\): CL-006 · Westbrook Wellness Clinic Tier 4 \(Regulated Assurance\); CL-001 · Rossi Fabrication Tier 3 \(Advanced Care\); CL-009 · Clearwaterline Chartered Accountants Tier 3 \(Advanced Care\); CL-002 · Alder Manufacturing Tier 2 \(Complete Care\);/, q);
+  }
+  for (const q of ['tier at most 2 clients',
+    'tier 3 se kam wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with tier (at most 2|below 3) \(7 of 10\): CL-002 · Alder Manufacturing Tier 2 \(Complete Care\);.*CL-003 · Rossi Foundation Tier 1 \(Foundation Care\)\./, q);
+  }
+  assert.match(ask('clients with tier more than 2').answer,
+    /Clients with tier more than 2 \(3 of 10\): CL-006 · Westbrook Wellness Clinic Tier 4 \(Regulated Assurance\); CL-001 · Rossi Fabrication Tier 3 \(Advanced Care\); CL-009 · Clearwaterline Chartered Accountants Tier 3 \(Advanced Care\)\./);
+  // Year threshold named the wrong year: the exact-year
+  // roster answered and before/after was dropped.
+  for (const q of ['contracts ending before 2028',
+    '2028 se pehle expire hone wale contracts',
+    'contracts expiring by 2027',
+    'contracts expiring in or before 2027']) {
+    assert.match(ask(q).answer,
+      /Contracts expiring (before 2028|by 2027|in or before 2027) \(4 of 10\): CL-003 · Rossi Foundation 2027-05-13; CL-005 · MacLeod & Lindgren Engineering 2027-06-19; CL-008 · Juniper Machining 2027-09-24; CL-009 · Clearwaterline Chartered Accountants 2027-10-18\./, q);
+  }
+  assert.match(ask('contracts expiring after 2027').answer,
+    /Contracts expiring after 2027 \(6 of 10\): CL-006 · Westbrook Wellness Clinic 2028-04-10; CL-001 · Rossi Fabrication 2028-06-27; CL-002 · Alder Manufacturing 2028-08-28; CL-004 · Birchfieldline Hotel 2028-10-17; CL-007 · Ahmed Medical Clinic 2029-04-12; CL-010 · Johansson Property Management 2029-08-27\./);
+  for (const q of ['how many clients joined before 2024',
+    '2024 se pehle joined clients']) {
+    assert.match(ask(q).answer,
+      /Clients joined before 2024 \(8 of 10\): CL-001 · Rossi Fabrication 2019-06-27; CL-009 · Clearwaterline Chartered Accountants 2019-10-18; CL-010 · Johansson Property Management 2020-08-27; CL-003 · Rossi Foundation 2021-05-13; CL-005 · MacLeod & Lindgren Engineering 2021-06-19; CL-008 · Juniper Machining 2021-09-24; CL-006 · Westbrook Wellness Clinic 2022-04-10; CL-007 · Ahmed Medical Clinic 2023-04-12\./, q);
+  }
+  assert.match(ask('clients joined after 2024').answer,
+    /Clients joined after 2024 \(0 of 10\): none\./);
+  assert.match(ask('clients joined since 2025').answer,
+    /Clients joined since 2025 \(0 of 10\): none\./);
+  // Guards: group client-count threshold, exact tier,
+  // exact-year expiry and joined rosters keep their readings.
+  assert.match(ask('tiers with more than 2 clients').answer,
+    /Tiers with more than 2 clients \(1 of 4\)/);
+  assert.match(ask('tier 2 clients').answer,
+    /Tier 2 \(Complete Care\) clients \(6 of 10\):/);
+  assert.match(ask('contracts expiring in 2027').answer,
+    /Contracts expiring in 2027 \(4 of 10\):/);
+  assert.match(ask('clients joined in 2024').answer,
+    /Clients joined in 2024 \(2 of 10\):/);
+});

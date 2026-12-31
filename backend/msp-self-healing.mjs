@@ -13542,6 +13542,55 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // tier ("tier 2 sites") keeps this branch and states its
   // sites total beside the roster.
   if (tierIntent && !(sitesIntent && !tierNumberMatch && !tierNameAsk)) {
+    // Tier-number threshold ("clients with tier at least 2",
+    // "tier at most 2 clients", Hinglish "tier 2 ya usse upar
+    // wale clients", "tier 3 se kam wale clients") filters
+    // clients by tier number, mirroring the maturity score
+    // threshold; before, the distribution, the exact-tier
+    // roster, or the group client-count threshold ("at most 2
+    // clients" read as tiers with at most 2 clients) answered
+    // and the threshold was dropped or inverted. The group
+    // form "tiers with more than 2 clients" keeps its reading
+    // (phrase not beside "tier").
+    const tierThresholdEn = lower.match(
+      /\btier\s+(at least|at most|more than|greater than|over|above|below|under|less than|fewer than)\s+(\d)\b/);
+    const tierThresholdHi = tierThresholdEn ? null
+      : lower.match(/\btier\s+(\d)\s+ya\s+usse\s+(zyada|kam|upar|neeche)\b/)
+        || lower.match(/\btier\s+(\d)\s+se\s+(kam|zyada|jyada|adhik|upar|neeche)\s+wale\b/)
+        || lower.match(/\btier\s+(kam se kam|zyada se zyada)\s+(\d)\b/);
+    const tierThreshold = tierThresholdEn
+      ? { phrase: tierThresholdEn[1], n: Number(tierThresholdEn[2]) }
+      : tierThresholdHi
+        ? (/^\d$/.test(tierThresholdHi[1])
+          ? { phrase: ["kam", "neeche"].includes(tierThresholdHi[2])
+              ? (/\bya\s+usse\s+(kam|neeche)\b/.test(lower)
+                ? "at most" : "below")
+              : (/\bya\s+usse\s+(zyada|upar)\b/.test(lower)
+                ? "at least" : "more than"),
+              n: Number(tierThresholdHi[1]) }
+          : { phrase: tierThresholdHi[1] === "kam se kam"
+              ? "at least" : "at most",
+              n: Number(tierThresholdHi[2]) })
+        : null;
+    if (tierThreshold) {
+      const { phrase, n } = tierThreshold;
+      const passes = phrase === "at least" ? (r) => r.tier >= n
+        : phrase === "at most" ? (r) => r.tier <= n
+        : ["more than", "greater than", "over", "above"].includes(phrase)
+          ? (r) => r.tier > n
+          : (r) => r.tier < n;
+      const shown = applyState(scoped.filter(passes))
+        .sort((a, b) => b.tier - a.tier
+          || a.shortId.localeCompare(b.shortId));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
+        : `${shown.length} of ${scoped.length}`;
+      return finish(
+        `Clients with tier ${phrase} ${n}${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} Tier ${r.tier} (${r.tierName})`).join("; ") : "none"}.`
+        + profileMetricSentence(shown),
+        shown);
+    }
     const wanted = tierNumberMatch ? Number(tierNumberMatch[1])
       : tierNameAsk ? tierNameAsk[1] : null;
     if (wanted !== null) {
@@ -14115,6 +14164,52 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         + `${tied.map((r) => `${r.label} (contract ${r.contractStart} to ${r.contractEnd})`).join(" and ")}`
         + ` — ${topDays.toLocaleString("en-US")} days (about ${years} years${tied.length > 1 ? " each" : ""}).`,
         tied);
+    }
+    // Year threshold ("contracts ending before 2028",
+    // "contracts expiring after 2027", "expiring by 2027",
+    // "how many clients joined before 2024", "joined since
+    // 2025", Hinglish "2028 se pehle expire hone wale
+    // contracts", "2024 se pehle joined clients") filters by
+    // contract year against the boundary, mirroring the tier
+    // and maturity thresholds; before, the exact-year roster
+    // (or the first-joined headline) answered and the
+    // before/after direction was dropped, naming the wrong
+    // year entirely. "before YYYY" is year < YYYY, "after
+    // YYYY" is year > YYYY, "by/until/tak YYYY" and "in or
+    // before YYYY" are year <= YYYY, "since YYYY" and "in or
+    // after YYYY" are year >= YYYY.
+    const yearThresholdEn = lower.match(
+      /\b(in or before|in or after|on or before|on or after|before|after|by|until|since)\s+(20\d{2})\b/);
+    const yearThresholdHi = yearThresholdEn ? null
+      : lower.match(/\b(20\d{2})\s+se\s+(pehle|baad)\b/)
+        || lower.match(/\b(20\d{2})\s+ke\s+(baad)\b/)
+        || lower.match(/\b(20\d{2})\s+(tak)\b/);
+    const yearThreshold = yearThresholdEn
+      ? { phrase: yearThresholdEn[1], year: Number(yearThresholdEn[2]) }
+      : yearThresholdHi
+        ? { phrase: yearThresholdHi[2] === "pehle" ? "before"
+            : yearThresholdHi[2] === "tak" ? "by" : "after",
+            year: Number(yearThresholdHi[1]) }
+        : null;
+    if (yearThreshold && pool.length) {
+      const { phrase, year } = yearThreshold;
+      const passesYear = (y) => phrase === "before" ? y < year
+        : phrase === "after" ? y > year
+        : ["by", "until", "in or before", "on or before"].includes(phrase)
+          ? y <= year
+          : y >= year;
+      const shown = ordered.filter((r) =>
+        passesYear(Number(dateOf(r).slice(0, 4))));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+        : `${shown.length} of ${pool.length}`;
+      const subject = startAsk
+        ? `${joinedAsk ? "Clients joined" : "Contracts starting"} ${phrase} ${year}`
+        : `Contracts expiring ${phrase} ${year}`;
+      return finish(
+        `${subject}${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${dateOf(r)}`).join("; ") : "none"}.`,
+        shown);
     }
     if (yearMatch && !startAsk) {
       const year = yearMatch[1];
