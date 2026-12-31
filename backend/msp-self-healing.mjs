@@ -12010,7 +12010,11 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
 // many more devices do ARCH-02 clients have than ARCH-01
 // clients?", "compare Appliance Continuity and Harbour
 // Standard clients by users") is the same shape: before,
-// both stacks intersected into zero clients. Manager vs
+// both stacks intersected into zero clients. Compliance vs
+// compliance ("how many more devices do BC PIPA clients have
+// than PIPEDA clients?", "compare PCI DSS and cyber
+// insurance clients by users") is the same shape: before,
+// both labels intersected into zero clients. Manager vs
 // manager stays with the existing person-compare path.
 function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   if (explicitIds.length) return null;
@@ -12031,10 +12035,16 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   const placeOf = new Map();
   const industryOf = new Map();
   const stackOf = new Map();
+  const complianceOf = new Map();
   for (const e of edges) {
     if (e?.type === "LOCATED_IN") placeOf.set(e.source, labelById.get(e.target) || "");
     if (e?.type === "IN_INDUSTRY") industryOf.set(e.source, labelById.get(e.target) || "");
     if (e?.type === "RUNS_STACK") stackOf.set(e.source, labelById.get(e.target) || "");
+    if (e?.type === "SUBJECT_TO") {
+      const label = labelById.get(e.target) || "";
+      if (label) complianceOf.set(e.source,
+        [...(complianceOf.get(e.source) || []), label]);
+    }
   }
   const rows = nodes
     .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
@@ -12043,7 +12053,8 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
         id: n.id, label: String(n.label || n.id),
         place: placeOf.get(n.id) || "",
         industry: industryOf.get(n.id) || "",
-        stack: stackOf.get(n.id) || ""
+        stack: stackOf.get(n.id) || "",
+        compliance: complianceOf.get(n.id) || []
       };
       // "Decision Record DR-ARCH-02: Appliance Continuity"
       const stackMatch = row.stack.match(/(ARCH-\d+):\s*(.+)$/i);
@@ -12139,6 +12150,38 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
       sides = stacks.map((s) => ({
         label: `${s.code} (${s.name}) clients`,
         members: rows.filter((r) => r.stackCode === s.code)
+      }));
+    }
+  }
+  if (!sides && !tierNums.length && !maturityNums.length) {
+    // Compliance groups, derived from SUBJECT_TO labels. A
+    // label is named by its full text, any two-word phrase
+    // from it ("BC PIPA", "PCI DSS", "cyber insurance",
+    // "health privacy"), or a distinctive head word of 4+
+    // letters ("PIPEDA", "cyber") — never a bare short head
+    // like "BC", which is a region. A client can sit in both
+    // groups; each side still totals its own members.
+    const labels = [...new Set(rows.flatMap((r) => r.compliance))];
+    const named = labels
+      .map((label) => {
+        const words = label.toLowerCase().split(/[^a-z0-9-]+/)
+          .filter(Boolean);
+        const phrases = [label.toLowerCase(),
+          ...words.slice(0, -1).map((w, i) => `${w} ${words[i + 1]}`),
+          ...(words[0]?.length >= 4 ? [words[0]] : [])];
+        const at = Math.min(...phrases.map((p) => {
+          const i = lower.search(new RegExp(
+            `(?<![a-z0-9-])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9-])`));
+          return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+        }));
+        return { label, at };
+      })
+      .filter((g) => g.at !== Number.MAX_SAFE_INTEGER)
+      .sort((a, b) => a.at - b.at);
+    if (named.length === 2) {
+      sides = named.map((g) => ({
+        label: `${g.label} clients`,
+        members: rows.filter((r) => r.compliance.includes(g.label))
       }));
     }
   }

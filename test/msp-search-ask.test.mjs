@@ -11384,3 +11384,31 @@ test('188) ask two-group compare: stack vs stack', (t) => {
   assert.match(ask('tier 2 vs tier 3 devices').answer,
     /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
 });
+
+test('189) ask two-group compare: compliance vs compliance', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json SUBJECT_TO: BC PIPA privacy = 2 clients,
+  // 79 users, 120 devices, 2 sites; PIPEDA privacy = 1 client,
+  // 43 users, 62 devices, 1 site; PCI DSS card payments = 43
+  // users; Cyber insurance = 2 clients, 226 users, 330 devices.
+  // Before, both labels intersected into zero clients.
+  assert.match(ask('How many more devices do BC PIPA clients have than PIPEDA clients?').answer,
+    /^BC PIPA privacy clients have 58 more devices than PIPEDA privacy clients \(BC PIPA privacy clients 120 vs PIPEDA privacy clients 62\)\./);
+  assert.match(ask('Compare PCI DSS and cyber insurance clients by users').answer,
+    /^Cyber insurance security requirements clients have 183 more users than PCI DSS card payments clients/);
+  assert.match(ask('Which compliance group has more clients, BC PIPA or PIPEDA?').answer,
+    /^BC PIPA privacy clients have 1 more client than PIPEDA privacy clients/);
+  assert.match(ask('provincial health privacy vs bc pipa devices').answer,
+    /^Provincial health privacy law clients have 214 more devices than BC PIPA privacy clients \(Provincial health privacy law clients 334 vs BC PIPA privacy clients 120\)\./);
+  // Guards: single-compliance roster and tier compare keep
+  // their own readings; bare "BC" stays a region, not PIPA.
+  assert.match(ask('BC PIPA clients').answer,
+    /^Clients subject to BC PIPA privacy \(2\):/);
+  assert.match(ask('tier 2 vs tier 3 devices').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
+});
