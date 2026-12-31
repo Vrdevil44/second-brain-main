@@ -2028,6 +2028,14 @@ function ordinalValueOf(token) {
       }
       return undefined;
     }
+    // Bare-scale composite ("thousand-first" = 1001, like
+    // "one-thousand-first" without the head): the scale alone
+    // is one unit, the ordinal rest adds on top.
+    const bareComposite = token.match(new RegExp(`^${name}-(.+)$`));
+    if (bareComposite) {
+      const rest = ordinalValueOf(bareComposite[1]);
+      if (rest !== undefined && rest < scale) return scale + rest;
+    }
     const composite = token.match(new RegExp(`^(.+)-${name}-(.+)$`));
     if (composite) {
       const rest = ordinalValueOf(composite[2]);
@@ -2076,7 +2084,13 @@ function normalizeAskTokens(cleanQ) {
     // hyphenated token so they rank like "twenty-first" instead
     // of the bare "first" hijacking the ask into call-first.
     .replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s](first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)\b/g,
-      "$1-$2");
+      "$1-$2")
+    // Spaced scale ordinals ("one thousand first manager",
+    // "thousand first city") collapse onto the hyphenated
+    // token the same way, instead of the bare "first"
+    // hijacking the ask or a stray node card answering.
+    .replace(/\b((?:one|two|three|four|five|six|seven|eight|nine)[-\s])?(thousand|million|billion)[-\s](?:and[-\s])?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth)\b/g,
+      (m, head, scale, rest) => `${head ? head.replace(/[-\s]+$/, "") + "-" : ""}${scale}-${rest}`);
   const expanded = phraseFixed.split(/[^a-z0-9-]+/).filter(Boolean)
     // "devices-to-users ratio" is one hyphenated token; expand it
     // so the ratio intent sees both metrics like "devices per user".
@@ -2796,7 +2810,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // keeps its own headline below.
       const sliceAt = meaningful.findIndex((t, i) =>
         ["top", "bottom", "last"].includes(t) &&
-        /^\d+$/.test(meaningful[i + 1] || ""));
+        /^\d+$/.test(meaningful[i + 1] || "") &&
+        // "in the last 30 days" is a window, never a bottom-30
+        // slice; an explicit top/bottom beside it still slices.
+        !(t === "last" && ["day", "days", "week", "weeks",
+          "month", "months", "year", "years"]
+          .includes(meaningful[i + 2])));
       // Hinglish slice ("sabse zyada stale wale 2 manager",
       // "sabse kam stale wale 2 manager"): digit before the
       // group noun; sabse normalizes to most in both forms,
@@ -3274,7 +3293,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // fewest/least/lowest word.
   const bottomAt = meaningful.findIndex((t, i) =>
     (t === "bottom" || t === "last") &&
-    /^\d+$/.test(meaningful[i + 1] || ""));
+    /^\d+$/.test(meaningful[i + 1] || "") &&
+    // "in the last 30 days" is a window, never a bottom-30
+    // slice (it flipped "top managers ... in the last 30
+    // days" into a Bottom 30 headline).
+    !(t === "last" && ["day", "days", "week", "weeks",
+      "month", "months", "year", "years"]
+      .includes(meaningful[i + 2])));
   const bottomN = bottomAt >= 0
     ? Number(meaningful[bottomAt + 1])
     : meaningful.some((t) => ["fewest", "least", "lowest"].includes(t))

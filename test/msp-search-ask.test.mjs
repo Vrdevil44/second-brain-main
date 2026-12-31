@@ -6939,3 +6939,42 @@ test('82) ask scale ordinals + million/lakh slices', (t) => {
   assert.doesNotMatch(ask('which manager has the most devices?').answer,
     /Top \d+ managers by devices/);
 });
+
+test('83) ask window phrase is not a slice + bare scale ordinals', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-window-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, "in the last 30 days" was misread as a bottom-30
+  // slice, flipping "top managers ... in the last 30 days" to
+  // a Bottom 30 headline; bare/spaced scale ordinals
+  // ("thousand-first", "one thousand first") fell into a
+  // generic matched list / node card. QA-derived from
+  // graph.json: managers Kevin 276, Tom 272, Lucia 187,
+  // Harpreet 128 (4 distinct levels); stale per manager tie
+  // Harpreet/Lucia 4; stale per city Metro Vancouver 4.
+  assert.match(ask('show the top managers by devices in the last 30 days').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.doesNotMatch(ask('show the top managers by devices in the last 30 days').answer,
+    /Bottom 30 managers by devices/);
+  assert.match(ask('which managers have stale clients in the last 30 days?').answer,
+    /Most stale clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('in the last 30 days, which city has the most stale clients?').answer,
+    /Most stale clients by city: Metro Vancouver, BC \(4 of 4\)\./);
+  assert.match(ask('who is the thousand-first manager by devices?').answer,
+    /One-thousand-first distinct level by devices per manager: none, there are only 4 distinct levels \(276, 272, 187, 128\)\./);
+  assert.match(ask('who is the one thousand first manager by devices?').answer,
+    /One-thousand-first distinct level by devices per manager: none/);
+  // Guards: explicit bottom slice beside the window, crore /
+  // billion slices, and the verified-window answer unchanged.
+  assert.match(ask('show the bottom 30 managers by devices in the last 30 days').answer,
+    /Bottom 30 managers by devices: Harpreet Gill 128 devices;/);
+  assert.match(ask('show the top one crore managers by devices').answer,
+    /Top 10000000 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the top one billion managers by devices').answer,
+    /Top 1000000000 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('how many clients were verified in the last 30 days?').answer,
+    /Verified in the last 30 days: 0 of 10 clients/);
+});
