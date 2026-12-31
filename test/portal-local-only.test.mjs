@@ -208,7 +208,9 @@ test('Ask submit clears the live search dropdown, no stale "No matches" over the
 
 test('portal shows a live/fallback needs-you line and a proof line under Ask answers', () => {
   assert.match(app, /async function refreshNeedsYou\(\)/);
-  assert.match(app, /FALLBACK · backend offline/);
+  // 0ee60e8: offline fallback is DEMO MODE on the synthetic snapshot, not a dead end.
+  assert.match(app, /DEMO MODE · synthetic data/);
+  assert.match(app, /el\.dataset\.mode = 'fallback'/);
   assert.match(app, /Proof: answered by the local/);
 });
 
