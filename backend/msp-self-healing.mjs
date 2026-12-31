@@ -12446,8 +12446,22 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // "legacy contract wala client" names the legacy stack/status,
   // not an expiry ask; only an expiry/year/earliest word beside
   // legacy keeps this path, otherwise the stack answer stands.
+  // Joined / oldest / newest client ("which client joined
+  // most recently", "sabse purana client kaun hai", "sabse
+  // naya client") is the contract-start ranking; before, it
+  // fell to fleet totals or a matched-record list. A
+  // freshness word beside oldest/newest keeps its own path.
+  const joinedAsk = has("joined", "join", "onboarded", "onboarding");
+  // Superlative only: plural "kaun se client purane hain"
+  // is the oldest-record roster and keeps its own path.
+  const ageAsk = has("oldest", "newest")
+    && (has("most") || /\b(oldest|newest)\b/.test(lower))
+    && has("client", "clients", "contract", "contracts")
+    && !has("verified", "stale", "fresh", "record", "records",
+      "question", "questions");
   const contractIntent = (has("contract", "contracts", "expiry", "expire",
-    "expires", "expiring", "renewal", "renew", "renews"))
+    "expires", "expiring", "renewal", "renew", "renews")
+    || joinedAsk || ageAsk)
     && !(has("legacy") && !has("expiry", "expire", "expires", "expiring",
       "renewal", "earliest", "pehle"));
   const sitesIntent = has("sites", "site", "multi-site", "multisite");
@@ -13376,10 +13390,35 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   if (contractIntent) {
     const pool = applyState(scoped).filter((r) => r.contractEnd);
     const yearMatch = lower.match(/\b(20\d{2})\b/);
-    const startAsk = has("start", "started", "shuru", "began", "begin");
+    const startAsk = has("start", "started", "shuru", "began", "begin",
+      "oldest", "newest", "joined", "join", "onboarded", "onboarding");
     const dateOf = (r) => startAsk ? r.contractStart : r.contractEnd;
     const ordered = [...pool].sort((a, b) =>
       dateOf(a).localeCompare(dateOf(b)) || a.shortId.localeCompare(b.shortId));
+    // Duration superlative ("longest contract", "contract
+    // duration sabse lambi kiski hai", "shortest contract",
+    // "contract sabse chhota kiska hai") ranks end minus
+    // start; before, the expiry list answered and the
+    // duration word was dropped.
+    const durationAsk = /\b(duration|longest|shortest|lambi|lamba|lambe)\b/.test(lower)
+      || (has("smallest") && has("contract", "contracts"));
+    if (durationAsk && pool.length) {
+      const daysOf = (r) => Math.round(
+        (Date.parse(r.contractEnd) - Date.parse(r.contractStart)) / 86400000);
+      const shortest = /\b(shortest|chhota|chhoti|chhote)\b/.test(lower)
+        || has("smallest");
+      const ranked = [...pool].sort((a, b) =>
+        (shortest ? daysOf(a) - daysOf(b) : daysOf(b) - daysOf(a))
+        || a.shortId.localeCompare(b.shortId));
+      const topDays = daysOf(ranked[0]);
+      const tied = ranked.filter((r) => daysOf(r) === topDays);
+      const years = (topDays / 365.25).toFixed(1);
+      return finish(
+        `${shortest ? "Shortest" : "Longest"} contract duration${scopeSuffix}: `
+        + `${tied.map((r) => `${r.label} (contract ${r.contractStart} to ${r.contractEnd})`).join(" and ")}`
+        + ` — ${topDays.toLocaleString("en-US")} days (about ${years} years${tied.length > 1 ? " each" : ""}).`,
+        tied);
+    }
     if (yearMatch && !startAsk) {
       const year = yearMatch[1];
       const shown = ordered.filter((r) => r.contractEnd.startsWith(year));
@@ -13507,12 +13546,17 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         `${contractHeadline}Clients by contract status${scopeSuffix}: ${parts.length ? parts.join("; ") : "none"}.`,
         pool);
     }
-    const earliest = has("earliest", "first", "pehle", "soonest", "jaldi", "next");
-    const latest = has("latest", "last", "baad", "furthest");
+    const earliest = has("earliest", "first", "pehle", "soonest", "jaldi", "next",
+      "oldest");
+    const latest = has("latest", "last", "baad", "furthest", "newest")
+      || (joinedAsk && !earliest);
     if ((earliest || latest) && ordered.length) {
       const pick = latest ? ordered[ordered.length - 1] : ordered[0];
+      const headline = joinedAsk
+        ? (latest ? "Most recently joined" : "First joined")
+        : `${latest ? "Latest" : "Earliest"} contract ${startAsk ? "start" : "expiry"}`;
       return finish(
-        `${latest ? "Latest" : "Earliest"} contract ${startAsk ? "start" : "expiry"}${scopeSuffix}: `
+        `${headline}${scopeSuffix}: `
         + `${pick.label} ${dateOf(pick)} (contract ${pick.contractStart} to ${pick.contractEnd}).`,
         [pick]);
     }

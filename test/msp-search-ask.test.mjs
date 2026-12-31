@@ -11653,3 +11653,45 @@ test('195) ask named contract expiry pair/three + lowest maturity/tier direction
   assert.match(ask('Ahmed, Alder, Rossi Fabrication mein maturity sabse zyada kiska hai').answer,
     /^Maturity: CL-001 · Rossi Fabrication leads/);
 });
+
+test('196) ask contract duration + joined/oldest/newest start ranking', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: earliest start CL-001 Rossi
+  // Fabrication 2019-06-27 to 2028-06-27 (3,288 days, about
+  // 9.0 years, also the longest); latest start CL-004
+  // Birchfieldline Hotel 2024-10-17 to 2028-10-17; shortest
+  // tie CL-002 Alder Manufacturing and CL-004, 1,461 days
+  // (about 4.0 years each). Before: purana/longest answered
+  // the expiry list, joined/oldest/newest fell to fleet
+  // totals or a matched-record list.
+  assert.match(ask('sabse purana contract kiska hai').answer,
+    /^Earliest contract start: CL-001 · Rossi Fabrication 2019-06-27 \(contract 2019-06-27 to 2028-06-27\)\./);
+  assert.match(ask('sabse purana client kaun hai').answer,
+    /^Earliest contract start: CL-001 · Rossi Fabrication 2019-06-27/);
+  assert.match(ask('sabse naya client kaun hai').answer,
+    /^Latest contract start: CL-004 · Birchfieldline Hotel 2024-10-17 \(contract 2024-10-17 to 2028-10-17\)\./);
+  assert.match(ask('which client joined most recently').answer,
+    /^Most recently joined: CL-004 · Birchfieldline Hotel 2024-10-17/);
+  assert.match(ask('who joined first').answer,
+    /^First joined: CL-001 · Rossi Fabrication 2019-06-27/);
+  assert.match(ask('sabse pehle join kisne kiya').answer,
+    /^First joined: CL-001 · Rossi Fabrication 2019-06-27/);
+  assert.match(ask('which client has the longest contract').answer,
+    /^Longest contract duration: CL-001 · Rossi Fabrication \(contract 2019-06-27 to 2028-06-27\) — 3,288 days \(about 9\.0 years\)\./);
+  assert.match(ask('contract duration sabse lambi kiski hai').answer,
+    /^Longest contract duration: CL-001 · Rossi Fabrication/);
+  assert.match(ask('shortest contract kiski hai').answer,
+    /^Shortest contract duration: CL-002 · Alder Manufacturing \(contract 2024-08-28 to 2028-08-28\) and CL-004 · Birchfieldline Hotel \(contract 2024-10-17 to 2028-10-17\) — 1,461 days \(about 4\.0 years each\)\./);
+  assert.match(ask('contract sabse chhota kiska hai').answer,
+    /^Shortest contract duration: CL-002 · Alder Manufacturing/);
+  // Guards: expiry year/earliest keep their readings.
+  assert.match(ask('which contracts expire in 2027').answer,
+    /^Contracts expiring in 2027 \(4 of 10\): CL-003 · Rossi Foundation 2027-05-13/);
+  assert.match(ask('contract expiry sabse pehle kiski hai').answer,
+    /^Earliest contract expiry: CL-003 · Rossi Foundation 2027-05-13/);
+});
