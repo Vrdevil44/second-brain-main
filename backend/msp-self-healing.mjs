@@ -5330,18 +5330,38 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const groupReverse = reverseOrdinal(group.words);
       let headline = "";
       // Threshold group asks ("cities with more than 100
-      // users", "stacks with fewer than 50 devices") want the
-      // groups whose summed footprint passes the comparison;
-      // before, the threshold was dropped and the full ranking
-      // answered with no filter stated.
-      const groupThreshold = !wantsGroupAverage && !wantsGroupMedian
+      // users", "stacks with fewer than 50 devices", Hinglish
+      // "100 se zyada users wale sheher", "50 se kam devices
+      // wale sheher", "kam se kam 100 users wale sheher") want
+      // the groups whose summed footprint passes the
+      // comparison; before, the threshold was dropped and the
+      // full ranking (or a most/fewest headline, zyada/kam
+      // normalizing to most/fewest) answered with no filter
+      // stated. Hinglish forms parse on the raw question like
+      // the client threshold patterns.
+      const groupThresholdRaw = !wantsGroupAverage && !wantsGroupMedian
         && !groupOrdinal && !groupReverse
-        ? cleanQ.toLowerCase().match(
-          /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/)
-        : null;
-      if (groupThreshold && groupThreshold[3].startsWith(metric.slice(0, -1))) {
-        const phrase = groupThreshold[1];
-        const n = Number(groupThreshold[2].replace(/,/g, ""));
+        ? cleanQ.toLowerCase() : "";
+      const groupThresholdEn = groupThresholdRaw.match(
+        /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+      const groupThresholdHi = groupThresholdEn ? null
+        : groupThresholdRaw.match(
+          /\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+          || groupThresholdRaw.match(
+            /\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+      const groupThreshold = groupThresholdEn
+        ? { phrase: groupThresholdEn[1], value: groupThresholdEn[2],
+            metricWord: groupThresholdEn[3] }
+        : groupThresholdHi
+          ? (/^\d/.test(groupThresholdHi[1])
+            ? { phrase: groupThresholdHi[2] === "kam" ? "fewer than" : "more than",
+                value: groupThresholdHi[1], metricWord: groupThresholdHi[3] }
+            : { phrase: groupThresholdHi[1] === "kam se kam" ? "at least" : "at most",
+                value: groupThresholdHi[2], metricWord: groupThresholdHi[3] })
+          : null;
+      if (groupThreshold && groupThreshold.metricWord.startsWith(metric.slice(0, -1))) {
+        const phrase = groupThreshold.phrase;
+        const n = Number(groupThreshold.value.replace(/,/g, ""));
         const passes = (v) => phrase === "exactly" ? v === n
           : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
           : phrase === "at least" ? v >= n
@@ -11504,26 +11524,45 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? `, ${sharePercent(inTier.length, scoped.length)}` : "";
       return `Tier ${tier} (${name}) ${inTier.length}${sharePart}${metricPart} (${listOf(inTier)})`;
     });
-    // Metric winner / threshold beside the distribution
-    // ("which tier has the most users?", "tiers with more
-    // than 100 users") names the winning or passing tiers
-    // first, like the sites-by-tier form; before, only the
-    // distribution answered and the superlative/threshold
-    // was dropped.
+    // Metric winner / threshold / ordinal beside the
+    // distribution ("which tier has the most users?", "tiers
+    // with more than 100 users", Hinglish "100 se zyada users
+    // wale tiers", "second tier by users", "dusra tier users
+    // ke hisaab se") names the winning, passing, or ranked
+    // tiers first, like the sites-by-tier form; before, only
+    // the distribution answered and the superlative,
+    // threshold, or ordinal was dropped.
     let tierHeadline = "";
-    if (metric && !has("average", "avg", "mean", "median",
-      "second", "third", "fourth", "fifth", "last")) {
+    if (metric && !has("average", "avg", "mean", "median")) {
       const tierRows = tiers.map((tier) => {
         const inTier = applyState(scoped.filter((r) => r.tier === tier));
         return { tier, name: scoped.find((r) => r.tier === tier)?.tierName || "",
           clients: inTier.length,
           sum: inTier.reduce((sum, r) => sum + r[metric], 0) };
       });
-      const tierThreshold = lower.match(
+      const tierThresholdEn = lower.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
-      if (tierThreshold && tierThreshold[3].startsWith(metric.slice(0, -1))) {
-        const phrase = tierThreshold[1];
-        const n = Number(tierThreshold[2].replace(/,/g, ""));
+      const tierThresholdHi = tierThresholdEn ? null
+        : lower.match(
+          /\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+          || lower.match(
+            /\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+      const tierThreshold = tierThresholdEn
+        ? { phrase: tierThresholdEn[1], value: tierThresholdEn[2],
+            metricWord: tierThresholdEn[3] }
+        : tierThresholdHi
+          ? (/^\d/.test(tierThresholdHi[1])
+            ? { phrase: tierThresholdHi[2] === "kam" ? "fewer than" : "more than",
+                value: tierThresholdHi[1], metricWord: tierThresholdHi[3] }
+            : { phrase: tierThresholdHi[1] === "kam se kam" ? "at least" : "at most",
+                value: tierThresholdHi[2], metricWord: tierThresholdHi[3] })
+          : null;
+      const TIER_ORDINALS = ordinalLookup();
+      const tierOrdinalWord = tokens.find((t) => TIER_ORDINALS[t]);
+      const tierOrdinal = tierOrdinalWord ? TIER_ORDINALS[tierOrdinalWord] : null;
+      if (tierThreshold && tierThreshold.metricWord.startsWith(metric.slice(0, -1))) {
+        const phrase = tierThreshold.phrase;
+        const n = Number(tierThreshold.value.replace(/,/g, ""));
         const passes = (v) => phrase === "exactly" ? v === n
           : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
           : phrase === "at least" ? v >= n
@@ -11531,6 +11570,26 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         const shown = tierRows.filter((r) => passes(r.sum))
           .sort((a, b) => b.sum - a.sum);
         tierHeadline = `Tiers with ${phrase} ${n} ${metric} (${shown.length} of ${tierRows.length}): ${shown.length ? shown.map((r) => `Tier ${r.tier} (${r.name}) ${r.sum} ${metric} across ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
+      } else if (tierOrdinal && tierOrdinal > 1) {
+        // Ordinal ranks distinct metric levels, ties named
+        // together, like the group ordinal branch; "first
+        // tier" keeps the winner reading below.
+        const ascending = has("fewest", "least", "lowest", "smallest", "kam")
+          && !has("most", "highest", "largest", "biggest", "sabse");
+        const levels = [...new Set(tierRows.map((r) => r.sum))]
+          .sort((a, b) => ascending ? a - b : b - a);
+        const word = tierOrdinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+          ordinalWordFor(parseInt(d, 10)));
+        const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+        if (tierOrdinal <= levels.length) {
+          const level = levels[tierOrdinal - 1];
+          const picks = tierRows.filter((r) => r.sum === level);
+          const topNames = tierRows.filter((r) => r.sum === levels[0])
+            .map((r) => `Tier ${r.tier} (${r.name})`);
+          tierHeadline = `${capWord} distinct level by total ${metric} per tier: ${picks.map((r) => `Tier ${r.tier} (${r.name})`).join(" and ")} (${level} ${metric} total${picks.length > 1 ? " each" : ` across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}`}; ${ascending ? "bottom" : "top"} level ${levels[0]} held by ${topNames.join(" and ")}). `;
+        } else {
+          tierHeadline = `${capWord} distinct level by total ${metric} per tier: none, there are only ${levels.length} distinct levels (${levels.join(", ")}). `;
+        }
       } else if (has("most", "highest", "largest", "biggest", "sabse")
         || has("fewest", "least", "lowest", "smallest", "kam")) {
         const fewest = has("fewest", "least", "lowest", "smallest", "kam")

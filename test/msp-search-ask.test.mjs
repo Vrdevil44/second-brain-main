@@ -10066,3 +10066,41 @@ test('154) ask holder/group threshold and tier metric winner', (t) => {
   assert.match(ask('clients with more than 100 users').answer,
     /Clients with more than 100 users \(2 of 10\)/);
 });
+
+test('155) ask Hinglish group/tier threshold and ordinal tier by metric', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-155-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: cities Metro Vancouver 268,
+  // Calgary 207, Fraser Valley 64, Seattle 21, Portland 5
+  // users; devices Seattle 36, Portland 7 (2 of 5 under 50).
+  // Tiers users 460/60/40/5, devices 700/94/62/7. Before,
+  // Hinglish thresholds dropped on group/tier paths (zyada/kam
+  // normalized to a most/fewest headline) and ordinal tier
+  // answered only the distribution.
+  assert.match(ask('100 se zyada users wale sheher').answer,
+    /Locations with more than 100 users \(2 of 5\): Metro Vancouver, BC 268; Calgary, AB 207\. Locations by total users:/);
+  assert.match(ask('50 se kam devices wale sheher').answer,
+    /Locations with fewer than 50 devices \(2 of 5\): Seattle, WA 36; Portland, OR 7\. Locations by total devices:/);
+  assert.match(ask('kam se kam 100 users wale sheher').answer,
+    /Locations with at least 100 users \(2 of 5\): Metro Vancouver, BC 268; Calgary, AB 207\./);
+  assert.match(ask('100 se zyada users wale tiers').answer,
+    /^Tiers with more than 100 users \(1 of 4\): Tier 2 \(Complete Care\) 460 users across 6 clients\. Clients by tier:/);
+  assert.match(ask('second tier by users').answer,
+    /^Second distinct level by total users per tier: Tier 3 \(Advanced Care\) \(60 users total across 2 clients; top level 460 held by Tier 2 \(Complete Care\)\)\. Clients by tier:/);
+  assert.match(ask('third tier by users').answer,
+    /^Third distinct level by total users per tier: Tier 4 \(Regulated Assurance\) \(40 users total across 1 client; top level 460 held by Tier 2 \(Complete Care\)\)\./);
+  assert.match(ask('second tier by devices').answer,
+    /^Second distinct level by total devices per tier: Tier 3 \(Advanced Care\) \(94 devices total across 2 clients; top level 700 held by Tier 2 \(Complete Care\)\)\./);
+  assert.match(ask('dusra tier users ke hisaab se').answer,
+    /^Second distinct level by total users per tier: Tier 3 \(Advanced Care\)/);
+  assert.match(ask('fifth tier by users').answer,
+    /^Fifth distinct level by total users per tier: none, there are only 4 distinct levels \(460, 60, 40, 5\)\./);
+  // Guards: winner and bare distribution keep readings.
+  assert.match(ask('sabse zyada users wala tier').answer,
+    /^Most users by tier: Tier 2 \(Complete Care\) \(460 users total across 6 clients\)\./);
+  assert.match(ask('users by tier').answer,
+    /^Clients by tier: Tier 1 \(Foundation Care\) 1, 5 users/);
+});
