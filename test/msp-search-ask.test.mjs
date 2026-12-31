@@ -8488,3 +8488,34 @@ test('117) ask client-name average + full-name relation narrowing', (t) => {
   assert.match(ask('average devices per client').answer,
     /Average devices per client: 86\.3 \(863 devices total across 10 clients, median 60\)/);
 });
+
+test('118) ask search token word-match + script median', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-search-word-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // "search Alder" led with the Aldercrest (the MSP itself)
+  // card and matched all 10 records: substring matching hit
+  // "alder" inside "Aldercrest" in every SERVED_BY relation.
+  // QA-derived: CL-002 Alder Manufacturing is the only Alder
+  // client (276 devices, 164 users); median devices across
+  // the two Rossis is 21.5 (36 and 7).
+  assert.match(ask('search Alder').answer,
+    /^Matched 1 synthetic MSP record\(s\) for "search Alder".*CL-002 · Alder Manufacturing/);
+  assert.match(ask('Alder search karo').answer,
+    /^Matched 1 synthetic MSP record\(s\).*CL-002 · Alder Manufacturing/);
+  assert.doesNotMatch(ask('search Alder').answer,
+    /Aldercrest Technology Group \(systems\)/);
+  assert.match(ask('रोसी के डिवाइस का मीडियन कितना है').answer,
+    /Median 21\.5 devices per client across the 2 matched clients/);
+  assert.match(ask('ਰੋਸੀ ਦੇ ਡਿਵਾਈਸ ਦਾ ਮੀਡੀਅਨ ਕਿੰਨਾ ਹੈ').answer,
+    /Median 21\.5 devices per client across the 2 matched clients/);
+  // Guards: naming Aldercrest itself still finds its card,
+  // and the Rossi search still matches both Rossis.
+  assert.match(ask('search Aldercrest').answer,
+    /Aldercrest Technology Group \(systems\)/);
+  assert.match(ask('search Rossi').answer,
+    /^Matched 2 synthetic MSP record\(s\)/);
+});

@@ -1402,6 +1402,28 @@ const ASK_STOPWORDS = new Set([
   "s"
 ]);
 
+// Token-to-text match is word-based, not substring: "alder"
+// is a client name word (CL-002 Alder Manufacturing) but only
+// a substring of "Aldercrest", the MSP itself, so substring
+// matching made "search Alder" lead with the Aldercrest card
+// and match all 10 records through their SERVED_BY relation.
+// Exact word, plus a simple plural tail either way ("device"
+// ~ "devices", "clients" ~ "client").
+function tokenInText(text, tok) {
+  if (!text || !tok) return false;
+  for (const word of text.split(/[^a-z0-9-]+/)) {
+    if (!word) continue;
+    if (word === tok || word === `${tok}s` || word === `${tok}es`
+      || tok === `${word}s` || tok === `${word}es`) return true;
+    // Hyphen compounds match on a segment boundary: "arch-08"
+    // finds "DR-ARCH-08", "cl-001" finds "client-cl-001".
+    if (word.includes("-")
+      && (word.startsWith(`${tok}-`) || word.endsWith(`-${tok}`)
+        || word.includes(`-${tok}-`))) return true;
+  }
+  return false;
+}
+
 function buildGraphContextIndex(graph) {
   const nodesById = new Map();
   for (const n of Array.isArray(graph?.nodes) ? graph.nodes : []) {
@@ -1502,7 +1524,10 @@ const DEVANAGARI_WORDS = new Map([
   ["क्लियरवाटरलाइन", "clearwaterline"],
   ["खोज", "search"], ["सेटिंग", "settings"],
   ["बदला", "badla"], ["बदले", "badle"],
-  ["हिस्सा", "hissa"]
+  ["हिस्सा", "hissa"],
+  // Median in script ("रोसी के डिवाइस का मीडियन") dropped the
+  // median line; Roman "median" already answered direct.
+  ["मीडियन", "median"]
 ]);
 // Punjabi in Gurmukhi script gets the same treatment onto
 // Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
@@ -1569,7 +1594,9 @@ const GURMUKHI_WORDS = new Map([
   ["ਜੋਹਾਨਸਨ", "johansson"], ["ਵੈਸਟਬਰੁੱਕ", "westbrook"],
   ["ਖੋਜ", "search"], ["ਸੈਟਿੰਗ", "settings"],
   ["ਬਦਲਿਆ", "badla"], ["ਹਾਲ", "haal"],
-  ["ਹਿੱਸਾ", "hissa"]
+  ["ਹਿੱਸਾ", "hissa"],
+  // Median in script, same fall-out as Devanagari above.
+  ["ਮੀਡੀਅਨ", "median"]
 ]);
 function transliterateDevanagari(text) {
   let out = text;
@@ -1647,12 +1674,12 @@ export function searchSyntheticRecords({
 
     if (labelText.includes(qLower)) mark("label", 10);
     for (const tok of tokens) {
-      if (labelText.includes(tok)) mark("label", 4);
-      if (domainText.includes(tok)) mark("domain", 3);
-      if (relText.includes(tok)) mark("relations", 3);
-      if (factText.includes(tok)) mark("facts", 2);
-      if (notesText.includes(tok)) mark("notes", 2);
-      if (staleText.includes(tok)) mark("staleness", 1);
+      if (tokenInText(labelText, tok)) mark("label", 4);
+      if (tokenInText(domainText, tok)) mark("domain", 3);
+      if (tokenInText(relText, tok)) mark("relations", 3);
+      if (tokenInText(factText, tok)) mark("facts", 2);
+      if (tokenInText(notesText, tok)) mark("notes", 2);
+      if (tokenInText(staleText, tok)) mark("staleness", 1);
     }
 
     if (score > 0) {
@@ -1730,10 +1757,10 @@ function searchGraphNodes(graph, cleanQ, cap) {
     };
     if (labelLower && qLower.includes(labelLower)) mark("label", 20);
     for (const tok of tokens) {
-      if (labelLower.includes(tok)) mark("label", 6);
-      if (domainText.includes(tok)) mark("domain", 3);
-      if (factText.includes(tok)) mark("facts", 2);
-      if (relText.includes(tok)) mark("relations", 1);
+      if (tokenInText(labelLower, tok)) mark("label", 6);
+      if (tokenInText(domainText, tok)) mark("domain", 3);
+      if (tokenInText(factText, tok)) mark("facts", 2);
+      if (tokenInText(relText, tok)) mark("relations", 1);
     }
     // Threshold keeps relation-only noise out (e.g. "Rossi" must not pull in
     // every person related to a Rossi client).
