@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-31.2",
+  "version": "2026-12-31.3",
   "imported_from": "box /root/brain/backend (live, 2026-10-26)",
   "files": {
     "server.mjs": "c64cd1da1e0c1293a0e6700ef1b923f2d315d98b7ecefa8e3d577f6608f94b01",
@@ -7,7 +7,7 @@
     "localmind.sh": "5ed6e4c581c3b4002890eae63958618c1c5b4d4168902c1fff285df41279ae67",
     "history-catchup.mjs": "966b56469e6a7663ee8d5158709686916ce1301e9f3f00e9ffd9747f4ede86e6",
     "portal-auth.mjs": "fc181a2bc8a6bf5d73e09285650708bb2d621ed4918acd7cc8cfdd75d9eb6956",
-    "counts.mjs": "74fb949fabbf91e8208f857ac2fc785e5599b5fedb7ac7ce781ed539d93466b4",
+    "counts.mjs": "c1cb5a34d9f4f4b540f0bf1b2025c584c73ed66316b857534bbce8163bb091ab",
     "thread-store.mjs": "9d606e6351be93e655b98f4ab2be43077cd5cdd5309e0786da03172c59b4f8f2",
     "thread-ops.mjs": "ca451e78a3aab22b6e80bc95f96663198f6547b71f888a43cf0468f6e407bb16",
     "process-events.mjs": "22c2334486bc0d5a8151a815263662e46578a68a2c542189206d1e50b2d551e2",

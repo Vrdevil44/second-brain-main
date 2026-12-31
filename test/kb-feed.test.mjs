@@ -212,7 +212,7 @@ test('wiring: stateHash counts the new blocks discretely (window-block pattern)'
 
 test('wiring: the manifest pins kb-feed.mjs and the bumped server.mjs by sha256', () => {
   const man = JSON.parse(read('backend/backend-manifest.json'));
-  assert.equal(man.version, '2026-12-31.2', 'manifest version bumps past 2026-11-18.1 (server.mjs ask changes re-pinned by sha256)');
+  assert.equal(man.version, '2026-12-31.3', 'manifest version bumps past 2026-11-18.1 (server.mjs ask changes re-pinned by sha256; counts.mjs pin corrected to scripts/ source)');
   for (const name of ['server.mjs', 'kb-feed.mjs']) {
     assert.ok(man.files[name], 'manifest entry exists for ' + name);
     const sha = createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'backend', name))).digest('hex');
