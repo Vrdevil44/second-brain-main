@@ -2333,6 +2333,17 @@ function normalizeAskTokens(cleanQ) {
         continue;
       }
     }
+    // Bare "bottom" with no slice N ("bottom managers by
+    // devices", "bottom cities by stale clients") is the
+    // fewest direction, mirroring bare "top" answering Most;
+    // before, it fell through and the Most headline answered a
+    // bottom ask. "bottom half" (median quadrant, read from the
+    // raw question) and "from the bottom" keep the word.
+    if (t === "bottom" && expanded[i + 1] !== "half" &&
+        expanded[i - 1] !== "from") {
+      sliced.push("fewest");
+      continue;
+    }
     sliced.push(t);
   }
   return sliced

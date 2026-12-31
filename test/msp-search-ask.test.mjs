@@ -7011,3 +7011,47 @@ test('84) ask week/past/Hinglish window phrases rank like last-N-days', (t) => {
   assert.match(ask('how many clients were verified in the last 30 days?').answer,
     /Verified in the last 30 days: 0 of 10 clients/);
 });
+
+test('85) ask bare bottom ranks fewest, window months/year rank like days', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-bottom-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, bare "bottom" with no slice N fell through and the
+  // Most headline answered ("bottom managers by devices" named
+  // Kevin, the most). QA-derived from graph.json: managers
+  // Kevin 276, Tom 272, Lucia 187, Harpreet 128; cities Metro
+  // Vancouver 396 ... Portland 7; stale per manager Harpreet/
+  // Lucia 4, Kevin/Tom 1.
+  assert.match(ask('bottom managers by devices').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('show bottom managers by devices').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('bottom cities by devices').answer,
+    /Fewest devices by location: Portland, OR \(7 devices/);
+  assert.match(ask('bottom managers by stale clients').answer,
+    /Fewest stale clients by manager: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('bottom managers by workload').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('bottom managers by ratio').answer,
+    /Lowest devices per user ratio by manager: Tom Becker \(1\.45/);
+  // Window phrases in months/years and Hinglish weeks/months/
+  // years rank like last-N-days (no Bottom-N flip, no node card).
+  assert.match(ask('show the top managers by devices in the last 3 months').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('show the top managers by devices in the last 1 year').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('pichle 2 hafte mein sabse zyada devices wale manager dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('pichle 1 saal mein sabse zyada devices wale manager dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  // Guards: bottom-N slice, bottom-half quadrant, bare top.
+  assert.match(ask('show the bottom 2 managers by devices').answer,
+    /Bottom 2 managers by devices: Harpreet Gill 128 devices;/);
+  assert.match(ask('which clients are in the top half by users but bottom half by devices?').answer,
+    /Clients in the top half by users but bottom half by devices/);
+  assert.match(ask('top managers by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+});
