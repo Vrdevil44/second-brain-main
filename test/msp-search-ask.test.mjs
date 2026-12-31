@@ -9979,3 +9979,50 @@ test('152) ask group sites by industry', (t) => {
   assert.match(ask('healthcare average sites').answer,
     /^Sites per client \(in Healthcare and dental\): 6 sites across 2 clients:/);
 });
+
+test('153) ask group sites by stack and tier', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-153-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json RUNS_STACK + tier fact + sites:
+  // stack Harbour Standard 6 across 2 clients, Lean Essentials
+  // 5 across 2, Appliance Continuity 3 across 3, Legacy Mixed
+  // 2 across 2, Practical Value 1 (5 stacks, 17 sites); tier
+  // Tier 2 (Complete Care) 13 across 6, Tier 3 2 across 2,
+  // Tier 1 and Tier 4 1 each (4 tiers). Before, stack fell
+  // into the client-level forms ("which stack has the most
+  // sites?" -> CL-007) and tier answered client counts per
+  // tier with the sites word dropped.
+  assert.match(ask('which stack has the most sites?').answer,
+    /^Most sites per stack: Decision Record DR-ARCH-01: Harbour Standard \(6 sites total\)\. Sites by stack: Decision Record DR-ARCH-01: Harbour Standard 6 sites across 2 clients \(/);
+  assert.match(ask('sites by stack').answer,
+    /^Sites by stack: Decision Record DR-ARCH-01: Harbour Standard 6 sites across 2 clients .*; Decision Record DR-ARCH-03: Lean Essentials 5 sites across 2 clients .*; Decision Record DR-ARCH-02: Appliance Continuity 3 sites across 3 clients/);
+  assert.match(ask('second largest stack by sites').answer,
+    /^Second distinct level by total sites per stack: Decision Record DR-ARCH-03: Lean Essentials \(5 sites total; top level 6 held by Decision Record DR-ARCH-01: Harbour Standard\)\./);
+  assert.match(ask('stacks with more than 3 sites').answer,
+    /^Stacks with more than 3 sites \(2 of 5\): Decision Record DR-ARCH-01: Harbour Standard 6 sites across 2 clients; Decision Record DR-ARCH-03: Lean Essentials 5 sites across 2 clients\.$/);
+  assert.match(ask('average sites by stack').answer,
+    /^Sites by stack: Decision Record DR-ARCH-01: Harbour Standard 6 sites across 2 clients, average 3\.0 sites per client/);
+  assert.match(ask('which tier has the most sites?').answer,
+    /^Most sites per tier: Tier 2 \(Complete Care\) \(13 sites total\)\. Sites by tier: Tier 2 \(Complete Care\) 13 sites across 6 clients \(/);
+  assert.match(ask('sites by tier').answer,
+    /^Sites by tier: Tier 2 \(Complete Care\) 13 sites across 6 clients .*; Tier 3 \(Advanced Care\) 2 sites across 2 clients/);
+  assert.match(ask('second largest tier by sites').answer,
+    /^Second distinct level by total sites per tier: Tier 3 \(Advanced Care\) \(2 sites total; top level 13 held by Tier 2 \(Complete Care\)\)\./);
+  assert.match(ask('tiers with more than 3 sites').answer,
+    /^Tiers with more than 3 sites \(1 of 4\): Tier 2 \(Complete Care\) 13 sites across 6 clients\.$/);
+  assert.match(ask('average sites by tier').answer,
+    /^Sites by tier: Tier 2 \(Complete Care\) 13 sites across 6 clients, average 2\.2 sites per client/);
+  assert.match(ask('tier 2 sites').answer,
+    /Total sites across those 6 clients: 13 of 17 sites \(76\.5%\)\.$/);
+  // Guards: tier distribution without sites, client-level
+  // most, and industry group keep their exact readings.
+  assert.match(ask('clients by tier').answer,
+    /^Clients by tier: Tier 1 \(Foundation Care\) 1 \(/);
+  assert.match(ask('which client has the most sites?').answer,
+    /^Most sites: CL-007 .* \(5 sites, 17 sites across 10 clients\)\.$/);
+  assert.match(ask('which industry has the most sites?').answer,
+    /^Most sites per industry: Healthcare and dental \(6 sites total\)\./);
+});

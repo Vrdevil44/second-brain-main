@@ -11412,7 +11412,14 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const wantsRole = has("manager", "managers", "tech", "lead", "leads")
     && !people.length;
 
-  if (tierIntent) {
+  // Sites grouped by tier ("which tier has the most sites?",
+  // "sites by tier", "tiers with more than 3 sites") fall
+  // through to the sites grouping below; before, this tier
+  // distribution answered and the sites word was dropped, so
+  // a sites question got client counts per tier. A named
+  // tier ("tier 2 sites") keeps this branch and states its
+  // sites total beside the roster.
+  if (tierIntent && !(sitesIntent && !tierNumberMatch && !tierNameAsk)) {
     const wanted = tierNumberMatch ? Number(tierNumberMatch[1])
       : tierNameAsk ? tierNameAsk[1] : null;
     if (wanted !== null) {
@@ -11440,7 +11447,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       // not just the client-count share; before, the count
       // answered and the server doc fallback then replaced it.
       const metricSentence = profileMetricSentence(shown);
-      return finish(`${subject} (${count}): ${body}.${metricSentence}`, shown);
+      const sitesSentence = sitesIntent
+        ? ` Total sites across those ${shown.length} clients: `
+          + `${shown.reduce((sum, r) => sum + r.sites, 0)} of `
+          + `${scoped.reduce((sum, r) => sum + r.sites, 0)} sites `
+          + `(${sharePercent(
+            shown.reduce((sum, r) => sum + r.sites, 0),
+            scoped.reduce((sum, r) => sum + r.sites, 0))}).`
+        : "";
+      return finish(`${subject} (${count}): ${body}.${metricSentence}${sitesSentence}`, shown);
     }
     // Distribution: every tier with its clients; a metric word
     // adds that metric's total per tier.
@@ -11600,7 +11615,9 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const sitesRoleAsk = has("manager", "managers")
       || (has("tech") && has("lead", "leads"))
       || has("city", "cities", "location", "locations")
-      || has("industry", "industries");
+      || has("industry", "industries")
+      || has("stack", "stacks", "archetype", "archetypes")
+      || has("tier", "tiers");
     if (!sitesRoleAsk) {
       const threshold = lower.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+)\s+sites?\b/);
@@ -11741,6 +11758,11 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // "industries with more than 3 sites"): before, the
     // industry word was dropped and the client-level forms
     // answered an industry question with a client name.
+    // Stack groups over RUNS_STACK and tier over the profile
+    // fact the same way ("which stack / tier has the most
+    // sites?", "sites by stack / tier"): before, stack fell
+    // into the client-level forms and tier answered client
+    // counts per tier, sites dropped in both.
     const roleGroup = has("manager", "managers")
       ? { type: "MANAGED_BY", noun: "manager", plural: "Managers" }
       : has("tech") && has("lead", "leads")
@@ -11749,15 +11771,27 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           ? { type: "LOCATED_IN", noun: "city", plural: "Cities" }
           : has("industry", "industries")
             ? { type: "IN_INDUSTRY", noun: "industry", plural: "Industries" }
-            : null;
+            : has("stack", "stacks", "archetype", "archetypes")
+              ? { type: "RUNS_STACK", noun: "stack", plural: "Stacks" }
+              : has("tier", "tiers")
+                ? { type: null, noun: "tier", plural: "Tiers" }
+                : null;
     if (roleGroup && pool.length) {
       const poolIds = new Set(pool.map((r) => r.id));
       const byHolder = new Map();
-      for (const e of edges) {
-        if (e?.type !== roleGroup.type || !poolIds.has(e.source)) continue;
-        const holder = labelById.get(e.target) || String(e.target);
-        if (!byHolder.has(holder)) byHolder.set(holder, []);
-        byHolder.get(holder).push(pool.find((r) => r.id === e.source));
+      if (roleGroup.type) {
+        for (const e of edges) {
+          if (e?.type !== roleGroup.type || !poolIds.has(e.source)) continue;
+          const holder = labelById.get(e.target) || String(e.target);
+          if (!byHolder.has(holder)) byHolder.set(holder, []);
+          byHolder.get(holder).push(pool.find((r) => r.id === e.source));
+        }
+      } else {
+        for (const r of pool) {
+          const holder = `Tier ${r.tier} (${r.tierName})`;
+          if (!byHolder.has(holder)) byHolder.set(holder, []);
+          byHolder.get(holder).push(r);
+        }
       }
       if (byHolder.size) {
         // Rank by the stat asked for, like the devices/users
