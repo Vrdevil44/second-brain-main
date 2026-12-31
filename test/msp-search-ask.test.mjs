@@ -11612,3 +11612,44 @@ test('194) ask three-client maturity/tier/status leader, pair status, biggest', 
   assert.match(ask('clients by status').answer, /status/i);
   assert.doesNotMatch(ask('clients by status').answer, /^Status: CL-/);
 });
+
+test('195) ask named contract expiry pair/three + lowest maturity/tier direction', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: Ahmed CL-007 contract 2023-04-12 to
+  // 2029-04-12, maturity 3/5 Tier 2; Alder CL-002 2024-08-28
+  // to 2028-08-28, 2/5 Tier 2; Rossi Fabrication CL-001
+  // 2019-06-27 to 2028-06-27, 4/5 Tier 3. Before: named
+  // contract expiry answered the fleet earliest/latest
+  // (CL-003/CL-010), and lowest maturity/tier led with the
+  // highest anyway.
+  assert.match(ask('which contract ends first Ahmed or Alder').answer,
+    /^Contract: CL-002 · Alder Manufacturing ends first \(CL-007 · Ahmed Medical Clinic ends 2029-04-12 \(contract 2023-04-12 to 2029-04-12\); CL-002 · Alder Manufacturing ends 2028-08-28 \(contract 2024-08-28 to 2028-08-28\)\)\./);
+  assert.match(ask('Ahmed aur Alder mein contract pehle kiska khatam hoga').answer,
+    /^Contract: CL-002 · Alder Manufacturing ends first/);
+  assert.match(ask('which contract ends last Ahmed Alder Rossi Fabrication').answer,
+    /^Contract: CL-007 · Ahmed Medical Clinic ends last \(CL-007 · Ahmed Medical Clinic ends 2029-04-12/);
+  assert.match(ask('Ahmed, Alder, Rossi Fabrication mein contract sabse pehle kiska khatam hoga').answer,
+    /^Contract: CL-001 · Rossi Fabrication ends first/);
+  assert.match(ask('which contract ends first CL-007 or CL-002').answer,
+    /^Contract: CL-002 · Alder Manufacturing ends first/);
+  assert.match(ask('Ahmed, Alder, Rossi Fabrication mein maturity sabse kam kiska hai').answer,
+    /^Maturity: CL-002 · Alder Manufacturing is lowest \(CL-002 · Alder Manufacturing 2\/5; CL-007 · Ahmed Medical Clinic 3\/5; CL-001 · Rossi Fabrication 4\/5\)\./);
+  assert.match(ask('which of Ahmed, Alder and Rossi Fabrication has the lowest maturity').answer,
+    /^Maturity: CL-002 · Alder Manufacturing is lowest/);
+  assert.match(ask('Ahmed aur Alder mein maturity kam kiska hai').answer,
+    /^Maturity: CL-002 · Alder Manufacturing is lowest \(CL-007 · Ahmed Medical Clinic 3\/5 vs CL-002 · Alder Manufacturing 2\/5, 1 point lower\)\./);
+  assert.match(ask('Ahmed Alder Rossi Fabrication mein tier sabse kam kiska hai').answer,
+    /^Tier: CL-007 · Ahmed Medical Clinic and CL-002 · Alder Manufacturing tie on the lowest tier \(Tier 2;/);
+  assert.match(ask('which of Ahmed Alder Rossi Fabrication has lowest tier').answer,
+    /tie on the lowest tier/);
+  // Guards: fleet expiry and highest direction keep readings.
+  assert.match(ask('contract expiry sabse pehle kiski hai').answer,
+    /CL-003 · Rossi Foundation 2027-05-13/);
+  assert.match(ask('Ahmed, Alder, Rossi Fabrication mein maturity sabse zyada kiska hai').answer,
+    /^Maturity: CL-001 · Rossi Fabrication leads/);
+});

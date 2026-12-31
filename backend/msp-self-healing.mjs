@@ -14165,7 +14165,17 @@ export function askSyntheticRecords({
       // no compare claimed and matched-record noise answered.
       || (hasWord("status")
         && hasWord("what", "which", "who", "give", "list",
-          "show", "or"));
+          "show", "or"))
+      // Contract expiry over named sides ("which contract
+      // ends first Ahmed or Alder", "Ahmed aur Alder mein
+      // contract pehle kiska khatam hoga"): before, the
+      // named clients were dropped and the fleet earliest
+      // expiry (CL-003) answered instead.
+      || (hasWord("contract", "contracts", "expiry", "expire",
+          "expires", "expiring", "renewal", "renew", "renews")
+        && hasWord("which", "who", "first", "last", "earliest",
+          "latest", "pehle", "baad", "khatam", "kiska",
+          "kiski", "kab", "or"));
     if (compareIntent && explicitIds.length === 0) {
       // Short head-name sides ("Ahmed vs Alder devices per
       // user", "Ahmed vs Rossi Fabrication") resolve like the
@@ -14942,7 +14952,18 @@ export function askSyntheticRecords({
         "tiers"].includes(t));
     const profileIntent = matches.length >= 2 && !commonIntent
       && rawTokens.some((t) => ["maturity", "mature", "tier",
-        "tiers", "status"].includes(t));
+        "tiers", "status", "contract", "contracts", "expiry",
+        "expire", "expires", "expiring", "renewal", "renew",
+        "renews"].includes(t));
+    // Lowest-direction profile verdict ("maturity sabse kam
+    // kiska hai", "which has the lowest tier"): before, the
+    // direction word was dropped and the highest led anyway.
+    const profileLowest = rawTokens.some((t) => ["lowest",
+      "least", "fewest", "lower", "kam"].includes(t));
+    // Latest-direction contract verdict ("which contract ends
+    // last ..."); first/earliest/pehle is the default lead.
+    const contractLatest = rawTokens.some((t) => ["last",
+      "latest", "baad"].includes(t));
     const pairBiggerIntent = matches.length === 2 && biggerIntent;
     const pairProfileIntent = matches.length === 2 && profileIntent;
     if (matches.length >= 2 && !commonIntent
@@ -14965,19 +14986,32 @@ export function askSyntheticRecords({
       const profileOf = (clientId) => {
         const node = (graph?.nodes || [])
           .find((n) => n?.id === clientId);
+        // Tier/maturity/status sit in one fact, the contract
+        // dates in the footprint fact, so scan every fact and
+        // accumulate instead of returning on the first hit.
+        const profile = { tier: null, tierName: null,
+          maturity: null, status: null,
+          contractStart: null, contractEnd: null };
         for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
           const text = String(f?.text || f || "");
           const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/i);
+          if (tier) {
+            profile.tier = Number(tier[1]);
+            profile.tierName = tier[2];
+          }
           const maturity = text.match(/maturity score\s+(\d+)\/5/i);
+          if (maturity) profile.maturity = Number(maturity[1]);
           const status = text.match(/status:\s*([^,]+),/i);
-          if (tier || maturity || status) return {
-            tier: tier ? Number(tier[1]) : null,
-            tierName: tier ? tier[2] : null,
-            maturity: maturity ? Number(maturity[1]) : null,
-            status: status ? status[1].trim() : null
-          };
+          if (status) profile.status = status[1].trim();
+          const contract = text.match(
+            /contract\s+(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/i);
+          if (contract) {
+            profile.contractStart = contract[1];
+            profile.contractEnd = contract[2];
+          }
         }
-        return null;
+        return (profile.tier !== null || profile.maturity !== null
+          || profile.status || profile.contractEnd) ? profile : null;
       };
       const ordered = explicitIds
         .map((id) => matches.find((m) =>
@@ -15019,20 +15053,40 @@ export function askSyntheticRecords({
               const gap = a.profile.maturity - b.profile.maturity;
               leads.push(gap === 0
                 ? `Maturity: ${a.label} and ${b.label} are tied at ${a.profile.maturity}/5.`
-                : `Maturity: ${gap > 0 ? a.label : b.label} leads (${a.label} ${a.profile.maturity}/5 vs ${b.label} ${b.profile.maturity}/5, ${Math.abs(gap)} point${Math.abs(gap) === 1 ? "" : "s"} ahead).`);
+                : profileLowest
+                  ? `Maturity: ${gap < 0 ? a.label : b.label} is lowest (${a.label} ${a.profile.maturity}/5 vs ${b.label} ${b.profile.maturity}/5, ${Math.abs(gap)} point${Math.abs(gap) === 1 ? "" : "s"} lower).`
+                  : `Maturity: ${gap > 0 ? a.label : b.label} leads (${a.label} ${a.profile.maturity}/5 vs ${b.label} ${b.profile.maturity}/5, ${Math.abs(gap)} point${Math.abs(gap) === 1 ? "" : "s"} ahead).`);
             }
             if (rawTokens.some((t) => ["tier", "tiers"].includes(t))
               && a.profile.tier !== null && b.profile.tier !== null) {
               const gap = a.profile.tier - b.profile.tier;
               leads.push(gap === 0
                 ? `Tier: ${a.label} and ${b.label} are both Tier ${a.profile.tier} (${a.profile.tierName}) — tied.`
-                : `Tier: ${gap > 0 ? a.label : b.label} is on the higher tier (${a.label} Tier ${a.profile.tier} (${a.profile.tierName}) vs ${b.label} Tier ${b.profile.tier} (${b.profile.tierName})).`);
+                : profileLowest
+                  ? `Tier: ${gap < 0 ? a.label : b.label} is on the lower tier (${a.label} Tier ${a.profile.tier} (${a.profile.tierName}) vs ${b.label} Tier ${b.profile.tier} (${b.profile.tierName})).`
+                  : `Tier: ${gap > 0 ? a.label : b.label} is on the higher tier (${a.label} Tier ${a.profile.tier} (${a.profile.tierName}) vs ${b.label} Tier ${b.profile.tier} (${b.profile.tierName})).`);
             }
             if (rawTokens.includes("status")
               && a.profile.status && b.profile.status) {
               leads.push(a.profile.status === b.profile.status
                 ? `Status: ${a.label} and ${b.label} are both "${a.profile.status}".`
                 : `Status: ${a.label} is "${a.profile.status}"; ${b.label} is "${b.profile.status}".`);
+            }
+            if (rawTokens.some((t) => ["contract", "contracts",
+                "expiry", "expire", "expires", "expiring",
+                "renewal", "renew", "renews"].includes(t))
+              && a.profile.contractEnd && b.profile.contractEnd) {
+              const side = (x) =>
+                `${x.label} ends ${x.profile.contractEnd} (contract ${x.profile.contractStart} to ${x.profile.contractEnd})`;
+              if (a.profile.contractEnd === b.profile.contractEnd) {
+                leads.push(`Contract: ${a.label} and ${b.label} both end ${a.profile.contractEnd} — tied (${side(a)}; ${side(b)}).`);
+              } else {
+                const earlier = a.profile.contractEnd < b.profile.contractEnd ? a : b;
+                const later = earlier === a ? b : a;
+                leads.push(contractLatest
+                  ? `Contract: ${later.label} ends last (${side(a)}; ${side(b)}).`
+                  : `Contract: ${earlier.label} ends first (${side(a)}; ${side(b)}).`);
+              }
             }
           }
         }
@@ -15114,28 +15168,53 @@ export function askSyntheticRecords({
           })).filter((r) => r.profile);
           if (rawTokens.some((t) => ["maturity", "mature"].includes(t))) {
             const ranked = rows.filter((r) => r.profile.maturity !== null)
-              .sort((x, y) => y.profile.maturity - x.profile.maturity);
+              .sort((x, y) => profileLowest
+                ? x.profile.maturity - y.profile.maturity
+                : y.profile.maturity - x.profile.maturity);
             if (ranked.length >= 2) {
               const top = ranked.filter((r) =>
                 r.profile.maturity === ranked[0].profile.maturity);
               const ranking = ranked.map((r) =>
                 `${r.label} ${r.profile.maturity}/5`).join("; ");
               extraLeads.push(top.length > 1
-                ? `Maturity: ${top.map((r) => r.label).join(" and ")} tie for highest (${ranked[0].profile.maturity}/5 each; ${ranking}).`
-                : `Maturity: ${ranked[0].label} leads (${ranking}).`);
+                ? `Maturity: ${top.map((r) => r.label).join(" and ")} tie for ${profileLowest ? "lowest" : "highest"} (${ranked[0].profile.maturity}/5 each; ${ranking}).`
+                : profileLowest
+                  ? `Maturity: ${ranked[0].label} is lowest (${ranking}).`
+                  : `Maturity: ${ranked[0].label} leads (${ranking}).`);
             }
           }
           if (rawTokens.some((t) => ["tier", "tiers"].includes(t))) {
             const ranked = rows.filter((r) => r.profile.tier !== null)
-              .sort((x, y) => y.profile.tier - x.profile.tier);
+              .sort((x, y) => profileLowest
+                ? x.profile.tier - y.profile.tier
+                : y.profile.tier - x.profile.tier);
             if (ranked.length >= 2) {
               const top = ranked.filter((r) =>
                 r.profile.tier === ranked[0].profile.tier);
               const ranking = ranked.map((r) =>
                 `${r.label} Tier ${r.profile.tier} (${r.profile.tierName})`).join("; ");
               extraLeads.push(top.length > 1
-                ? `Tier: ${top.map((r) => r.label).join(" and ")} tie on the highest tier (Tier ${ranked[0].profile.tier}; ${ranking}).`
-                : `Tier: ${ranked[0].label} is on the highest tier (${ranking}).`);
+                ? `Tier: ${top.map((r) => r.label).join(" and ")} tie on the ${profileLowest ? "lowest" : "highest"} tier (Tier ${ranked[0].profile.tier}; ${ranking}).`
+                : profileLowest
+                  ? `Tier: ${ranked[0].label} is on the lowest tier (${ranking}).`
+                  : `Tier: ${ranked[0].label} is on the highest tier (${ranking}).`);
+            }
+          }
+          if (rawTokens.some((t) => ["contract", "contracts",
+              "expiry", "expire", "expires", "expiring",
+              "renewal", "renew", "renews"].includes(t))) {
+            const ranked = rows.filter((r) => r.profile.contractEnd)
+              .sort((x, y) => contractLatest
+                ? y.profile.contractEnd.localeCompare(x.profile.contractEnd)
+                : x.profile.contractEnd.localeCompare(y.profile.contractEnd));
+            if (ranked.length >= 2) {
+              const top = ranked.filter((r) =>
+                r.profile.contractEnd === ranked[0].profile.contractEnd);
+              const ranking = ranked.map((r) =>
+                `${r.label} ends ${r.profile.contractEnd} (contract ${r.profile.contractStart} to ${r.profile.contractEnd})`).join("; ");
+              extraLeads.push(top.length > 1
+                ? `Contract: ${top.map((r) => r.label).join(" and ")} tie, ending ${contractLatest ? "last" : "first"} on ${ranked[0].profile.contractEnd} (${ranking}).`
+                : `Contract: ${ranked[0].label} ends ${contractLatest ? "last" : "first"} (${ranking}).`);
             }
           }
           if (rawTokens.includes("status")) {
