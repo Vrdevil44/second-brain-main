@@ -2373,11 +2373,25 @@ function normalizeAskTokens(cleanQ) {
     // call") keep their call-first meaning.
     const isFirstSlice = t === "first" &&
       !expanded.some((x) => ["call", "queue"].includes(x));
+    // Hinglish slice heads carry the N as a word too ("queue ke
+    // pehle teen client", "aakhri teen ko call karu", "pehle do
+    // client"): pehle/aakhri only map to first/last in the
+    // Hinglish pass AFTER this slice pass, so the word number
+    // never converted and the ask fell to a stray card or a
+    // generic matched list, while the digit forms sliced fine.
+    // English "first three clients to call" is the same slice
+    // beside a call/queue token, so it converts to first+digit
+    // here instead of falling out of the vocabulary.
+    const sliceHead = t === "pehle" ? "first"
+      : ["aakhri", "aakhiri", "aakhir"].includes(t) ? "last"
+      : t === "first" && !isFirstSlice ? "first"
+      : null;
     if (["top", "bottom", "last", "wale", "wali", "wala"].includes(t) ||
-        isFirstSlice) {
+        isFirstSlice || sliceHead) {
       const parsed = parseNumberPhrase(i + 1);
       if (parsed) {
-        sliced.push(isFirstSlice ? "top" : t, String(parsed.value));
+        sliced.push(isFirstSlice ? "top" : sliceHead || t,
+          String(parsed.value));
         i = parsed.next - 1;
         continue;
       }
@@ -2616,14 +2630,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // head. Word numbers already normalize to digits ("top
   // two" -> top 2); a last-N-days window is never a slice.
   // Group/metric words keep their ranking paths via the same
-  // queue edge guard.
+  // queue edge guard. The call form without a queue token
+  // ("pehle 3 ko call karu", "aakhri 3 ko call karu", "call
+  // the first 3 clients", "first three clients to call") is
+  // the same slice: before, pehle-N named only the head and
+  // aakhri-N fell to a stray decision-record card. A time unit
+  // after the N ("first 3 days") is a window, never a slice.
+  const callSliceGuard = meaningful.some((t) =>
+      ["call", "contact"].includes(t)) &&
+    !queueClientToken && queueNameMatches.length === 0 &&
+    queuePartialMatches.length === 0 &&
+    !meaningful.some((t) => ["manager", "managers", "city",
+      "cities", "stack", "stacks", "industry", "industries",
+      "compliance", "framework", "frameworks", "tech", "lead",
+      "leads", "share", "percentage", "percent", "proportion",
+      "users", "user", "devices", "device", "questions",
+      "question", "count", "counts", "many"].includes(t));
   const queueSlice = (() => {
-    if (!queueEdgeGuard) return null;
+    if (!queueEdgeGuard && !callSliceGuard) return null;
     for (let i = 0; i < meaningful.length - 1; i++) {
       const dir = meaningful[i];
       if (!["top", "first", "bottom", "last"].includes(dir)) continue;
       if (!/^\d+$/.test(meaningful[i + 1])) continue;
-      if (dir === "last" && ["days", "day", "weeks", "week",
+      if (["days", "day", "weeks", "week",
         "months", "month", "years", "year"]
         .includes(meaningful[i + 2] || "")) continue;
       const n = Number(meaningful[i + 1]);
@@ -6240,21 +6269,47 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // pick ("missing queue ke top 3", "complete queue ke
       // aakhri 2"); fresh clients hold no queue position, so
       // a fresh slice is honestly empty. Stale/attention name
-      // the flagged queue itself.
+      // the flagged queue itself. A verified/unverified word
+      // scopes it too ("top 3 unverified clients in the
+      // queue" is honestly empty here, never the unscoped
+      // head three; before, the scope word was ignored and
+      // CL-001..CL-003 answered an unverified ask), and
+      // verified + completeness intersect like the scoped
+      // call pick.
+      const sliceVerified = (meaningful.includes("verified") &&
+          !stateWordNegated(meaningful, ["verified"])) ||
+        (meaningful.includes("unverified") &&
+          stateWordNegated(meaningful, ["unverified"]));
+      const sliceUnverified = !sliceVerified &&
+        ((meaningful.includes("unverified") &&
+            !stateWordNegated(meaningful, ["unverified"])) ||
+          (meaningful.includes("verified") &&
+            stateWordNegated(meaningful, ["verified"])));
+      const sliceComplete = meaningful.includes("complete") &&
+        !meaningful.includes("incomplete") &&
+        !stateWordNegated(meaningful, ["complete"]);
+      const sliceMissing = !sliceComplete &&
+        (meaningful.includes("incomplete") ||
+          (meaningful.includes("missing") &&
+            !stateWordNegated(meaningful, ["missing"])));
       const scope = meaningful.includes("fresh") &&
           !stateWordNegated(meaningful, ["fresh"])
         ? { label: "fresh", queue: [] }
-        : meaningful.includes("complete") &&
-            !meaningful.includes("incomplete") &&
-            !stateWordNegated(meaningful, ["complete"])
-          ? { label: "complete", queue: flagged.filter((r) =>
-              !hasMissingInfoReasons(r.reasons)) }
-          : meaningful.includes("incomplete") ||
-              (meaningful.includes("missing") &&
-                !stateWordNegated(meaningful, ["missing"]))
-            ? { label: "missing-info", queue: flagged.filter((r) =>
-                hasMissingInfoReasons(r.reasons)) }
-            : null;
+        : (sliceComplete || sliceMissing ||
+            sliceVerified || sliceUnverified)
+          ? { label: [sliceComplete ? "complete"
+                : sliceMissing ? "missing-info" : null,
+              sliceVerified ? "verified"
+                : sliceUnverified ? "unverified" : null]
+              .filter(Boolean).join(" and "),
+              queue: flagged.filter((r) =>
+                (!sliceComplete ||
+                  !hasMissingInfoReasons(r.reasons)) &&
+                (!sliceMissing ||
+                  hasMissingInfoReasons(r.reasons)) &&
+                (!sliceVerified || r.ageDays !== null) &&
+                (!sliceUnverified || r.ageDays === null)) }
+          : null;
       const pool = scope ? scope.queue : flagged;
       const dirWord = queueSlice.fromTail ? "Bottom" : "Top";
       const scopeNote = scope ? ` among ${scope.label} clients` : "";

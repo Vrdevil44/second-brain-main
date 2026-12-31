@@ -6849,12 +6849,13 @@ test('80) ask hundred / Hinglish 21+ / first-N slices', (t) => {
     /Top 15 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices;/);
   assert.match(ask('show the first two managers by devices').answer,
     /Top 2 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices\./);
-  // Guards: bare first stays the distinct level, queue asks keep
-  // call-first, most headline unchanged.
+  // Guards: bare first stays the distinct level, most
+  // headline unchanged. (First-N clients to call now lists
+  // that slice, test 98; it used to name only the head.)
   assert.match(ask('first manager by devices').answer,
     /First distinct level by devices per manager: Kevin Nakamura/);
   assert.match(ask('show the first 2 clients to call').answer,
-    /Call first: CL-001/);
+    /Top 2 in the flagged queue \(10 flagged\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing\./);
   assert.doesNotMatch(ask('which manager has the most devices?').answer,
     /Top \d+ managers by devices/);
 });
@@ -7617,4 +7618,57 @@ test('97) ask queue top/bottom-N slice forms', (t) => {
     /Most devices by manager: Kevin Nakamura \(276 devices/);
   assert.match(ask('sabse neeche wala manager by devices').answer,
     /Fewest devices by manager: Harpreet Gill \(128 devices/);
+});
+
+test('98) ask queue slice beside call, Hinglish word-number slice, verified scope', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-queueslice2-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Call form without a queue token is the same slice:
+  // before, pehle-N named only the head and aakhri-N fell
+  // to a stray decision-record card. Top-3 CL-001..CL-003,
+  // bottom-3 CL-008..CL-010 in queue order (QA-derived).
+  for (const q of ['pehle 3 ko call karu', 'call the first 3 clients',
+    'first 3 clients to call', 'first three clients to call']) {
+    assert.match(ask(q).answer,
+      /Top 3 in the flagged queue \(10 flagged\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing; 3\. CL-003 · Rossi Foundation\./, q);
+  }
+  assert.match(ask('aakhri 3 ko call karu').answer,
+    /Bottom 3 in the flagged queue \(10 flagged\): 8\. CL-008 · Juniper Machining; 9\. CL-009 · Clearwaterline Chartered Accountants; 10\. CL-010 · Johansson Property Management\./);
+  // Hinglish word-number slice: pehle/aakhri map to
+  // first/last only after the slice-number pass, so teen/do
+  // never converted and the ask fell to a stray card or a
+  // generic matched list.
+  for (const q of ['queue ke pehle teen client',
+    'pehle teen client queue mein']) {
+    assert.match(ask(q).answer,
+      /Top 3 in the flagged queue \(10 flagged\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing; 3\. CL-003 · Rossi Foundation\./, q);
+  }
+  assert.match(ask('queue ke pehle do client').answer,
+    /Top 2 in the flagged queue \(10 flagged\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing\./);
+  assert.match(ask('queue ke aakhri teen client').answer,
+    /Bottom 3 in the flagged queue \(10 flagged\): 8\. CL-008 · Juniper Machining; 9\. CL-009 · Clearwaterline Chartered Accountants; 10\. CL-010 · Johansson Property Management\./);
+  // Verified/unverified scope slices inside that subset:
+  // before, the scope word was ignored and the unscoped
+  // head three answered an unverified ask.
+  assert.match(ask('top 3 verified clients in the queue').answer,
+    /Top 3 in the flagged queue among verified clients \(10 verified\): 1\. CL-001 · Rossi Fabrication; 2\. CL-002 · Alder Manufacturing; 3\. CL-003 · Rossi Foundation\./);
+  for (const q of ['top 3 unverified clients in the queue',
+    'queue ke pehle 3 unverified client']) {
+    assert.match(ask(q).answer,
+      /Top 3 in the flagged queue among unverified clients: nobody, there are 0 unverified clients in the queue \(10 flagged\)/, q);
+  }
+  assert.match(ask('top 3 verified complete clients in the queue').answer,
+    /Top 3 in the flagged queue among complete and verified clients \(3 complete and verified/);
+  // Guards: group slice beside call keeps its ranking, the
+  // bare call-first pick and head pick are unchanged.
+  assert.match(ask('call the top 3 managers by devices').answer,
+    /Top 3 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices; Lucia Fernandez 187 devices\./);
+  assert.match(ask('call first kisko karu').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
+  assert.match(ask('who is at the head of the queue').answer,
+    /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/);
 });
