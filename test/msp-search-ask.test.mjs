@@ -9412,3 +9412,54 @@ test('140) ask region-scoped profile, contract share forms', (t) => {
   assert.match(ask('recently complete share').answer,
     /Complete: 30% \(3 of 10 records\)\./);
 });
+
+test('141) ask status share, person region roster scope', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-141-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: BC = 6 clients (CL-005..CL-010),
+  // BC status Active and steady 5 (83.3%), At-risk 1 (CL-009,
+  // 16.7%); Lucia manages 4, of which BC holds CL-005 + CL-006;
+  // Kevin Nakamura manages only CL-002 (Calgary, AB), so BC = 0.
+  // Before, "status share" never triggered the profile builder
+  // (roster/totals answered) and "Lucia BC clients" dropped the
+  // region word and listed all 4 of her clients.
+  assert.match(ask('BC status share').answer,
+    /^Clients by status \(in BC\): Active and steady 5, 83\.3% \(CL-005 .*CL-010 .*\); At-risk or remediation 1, 16\.7% \(CL-009 .*\)\.$/);
+  assert.match(ask('status share kitna hai').answer,
+    /^Clients by status: Active and steady 8, 80% \(CL-001 .*CL-010 .*\); Legacy contract 1, 10% \(CL-003 .*\); At-risk or remediation 1, 10% \(CL-009 .*\)\.$/);
+  assert.match(ask('Lucia BC status share').answer,
+    /^Clients by status \(Lucia Fernandez manages, in BC\): Active and steady 2, 100% \(CL-005 .*CL-006 .*\)\.$/);
+  assert.match(ask('Rossi Fabrication status share').answer,
+    /^CL-001 · Rossi Fabrication: .*Status "Active and steady" holds 8 of 10 clients \(80%\)\.$/);
+  assert.match(ask('Ontario status share').answer,
+    /^Clients by status \(in Ontario \(ON\)\): none\.$/);
+  assert.match(ask('Lucia BC clients').answer,
+    /^Lucia Fernandez manages 2 clients in BC: CL-005 .*; CL-006 .*\.$/);
+  assert.match(ask('Lucia Canada clients').answer,
+    /^Lucia Fernandez manages 2 clients in Canada: CL-005 .*; CL-006 .*\.$/);
+  assert.match(ask('Kevin BC clients').answer,
+    /^Kevin Nakamura manages no clients in BC: none\.$/);
+  assert.match(ask('Lucia not in BC clients').answer,
+    /^Lucia Fernandez manages 2 clients not in BC: CL-001 .*; CL-003 .*\.$/);
+  assert.match(ask('Lucia clients except BC').answer,
+    /^Lucia Fernandez manages 2 clients not in BC: CL-001 .*; CL-003 .*\.$/);
+  assert.match(ask('Lucia BC ke alawa clients').answer,
+    /^Lucia Fernandez manages 2 clients not in BC: CL-001 .*; CL-003 .*\.$/);
+  assert.match(ask('Lucia BC clients except CL-005').answer,
+    /^Lucia Fernandez manages 1 other client in BC besides CL-005 .*: CL-006 .*\.$/);
+  // Guards: plain distribution keeps counts-only form, named
+  // place target and unscoped person roster keep their forms,
+  // contract status share keeps the contract reading.
+  assert.match(ask('clients by status').answer,
+    /^Clients by status: Active and steady 8 \(CL-001/);
+  assert.match(ask('Lucia Seattle clients').answer,
+    /^Lucia Fernandez manages 1 client in Seattle, WA: CL-001 .*\.$/);
+  assert.match(ask('Lucia clients').answer,
+    /^Lucia Fernandez manages 4 clients: CL-001 .*CL-006 .*\.$/);
+  assert.match(ask('BC contract status share').answer,
+    /^Clients by contract status \(in BC\): Active and steady 5, 83\.3%/);
+});

@@ -8871,7 +8871,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // pair ("except Seattle or Portland") already complements the
   // union through the per-target negation below.
   const orUnion = !negated && targetsJoinedByOr(matchedTargets, tokens);
-  const targetPhrase = [
+  let targetPhrase = [
     matchedTargets.length
       ? targetPhraseFor(matchedTargets, negIds, orUnion ? " or " : " and ")
       : "",
@@ -8891,6 +8891,93 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     managed = managed.filter(keep);
     techLead = techLead.filter(keep);
   }
+  // Region scope beside the person ("Lucia BC clients",
+  // "Lucia ke Canada wale clients"): a province/state/country
+  // is the union of its place nodes, like the profile builder;
+  // before, no single place target matched "BC" (two letters)
+  // or "Canada", so the person's whole list answered and the
+  // region word was silently dropped. Only when no named
+  // place target matched, so "Lucia Seattle clients" keeps
+  // its exact target reading. "not in BC" / "outside BC" /
+  // "except BC" scope to the complement inside her list.
+  let regionScoped = false;
+  // "BC share except Lucia" names the person as the exclusion
+  // object and the region as the roster scope; that form
+  // belongs to the target path (region minus her clients),
+  // so region-scoping her own list here would invert it.
+  const regionPersonParts = label.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+  const personIsExclusionObject = exclusion
+    && regionPersonParts.some((p) => side.includes(p))
+    && !regionPersonParts.some((p) =>
+      exclusionOutsideTokens(tokens, cleanQ).includes(p))
+    // Hinglish "Lucia BC ke alawa clients" puts person AND
+    // region on the exclusion side; there the region is the
+    // excluded scope inside her list, not the roster scope.
+    && !side.some((t) => ["bc", "alberta", "ab", "washington", "wa",
+      "oregon", "ontario", "manitoba", "saskatchewan", "quebec",
+      "california", "texas", "canada", "canadian", "usa", "america",
+      "american"].includes(t));
+  if (!personIsExclusionObject
+    && !matchedTargets.some((t) => t.type === "LOCATED_IN")) {
+    const joinedTokens = ` ${tokens.join(" ")} `;
+    const regionDefs = [
+      { label: "BC", suffixes: ["BC"], words: ["bc"],
+        hit: has("bc") || joinedTokens.includes(" british columbia ") },
+      { label: "Alberta (AB)", suffixes: ["AB"], words: ["alberta", "ab"],
+        hit: has("alberta", "ab") },
+      { label: "Washington (WA)", suffixes: ["WA"], words: ["washington", "wa"],
+        hit: has("washington", "wa") },
+      { label: "Oregon (OR)", suffixes: ["OR"], words: ["oregon"],
+        hit: has("oregon") },
+      { label: "Ontario (ON)", suffixes: ["ON"], words: ["ontario"],
+        hit: has("ontario") },
+      { label: "Manitoba (MB)", suffixes: ["MB"], words: ["manitoba"],
+        hit: has("manitoba") },
+      { label: "Saskatchewan (SK)", suffixes: ["SK"], words: ["saskatchewan"],
+        hit: has("saskatchewan") },
+      { label: "Quebec (QC)", suffixes: ["QC"], words: ["quebec"],
+        hit: has("quebec") },
+      { label: "California (CA)", suffixes: ["CA"], words: ["california"],
+        hit: has("california") },
+      { label: "Texas (TX)", suffixes: ["TX"], words: ["texas"],
+        hit: has("texas") },
+      { label: "Canada", suffixes: ["BC", "AB"], words: ["canada", "canadian"],
+        hit: has("canada", "canadian") },
+      { label: "the US", suffixes: ["WA", "OR"],
+        words: ["usa", "america", "american"],
+        hit: has("usa", "america", "american")
+          || joinedTokens.includes(" united states ") }
+    ].filter((r) => r.hit);
+    const regions = regionDefs.filter((r) =>
+      !(regionDefs.some((c) => c.label === "Canada")
+        && ["BC", "Alberta (AB)"].includes(r.label))
+      && !(regionDefs.some((c) => c.label === "the US")
+        && ["Washington (WA)", "Oregon (OR)"].includes(r.label)));
+    if (regions.length) {
+      const suffixes = new Set(regions.flatMap((r) => r.suffixes));
+      const placeIds = new Set(nodes
+        .filter((n) => n.domain === "places"
+          && suffixes.has(String(n.label || "").split(", ").pop().trim()))
+        .map((n) => n.id));
+      const held = new Set(edges
+        .filter((e) => e?.type === "LOCATED_IN" && placeIds.has(e.target))
+        .map((e) => e.source));
+      const regionWordIdx = regions.flatMap((r) => r.words)
+        .map((w) => tokens.indexOf(w)).filter((i) => i >= 0);
+      const negatedRegion = has("outside")
+        || regionWordIdx.some((i) =>
+          ["not", "except"].includes(tokens[i - 1])
+          || ["not", "except"].includes(tokens[i - 2])
+          || tokens[i + 1] === "besides"
+          || (tokens[i + 1] === "ke" && tokens[i + 2] === "besides"));
+      const inRegion = (c) => negatedRegion ? !held.has(c.id) : held.has(c.id);
+      managed = managed.filter(inRegion);
+      techLead = techLead.filter(inRegion);
+      const regionPhrase = `${negatedRegion ? "not " : ""}in ${regions.map((r) => r.label).join(" and ")}`;
+      targetPhrase = [targetPhrase, regionPhrase].filter(Boolean).join(" and ");
+      regionScoped = true;
+    }
+  }
   let excluded = [];
   let unknownIds = [];
   let notHeld = [];
@@ -8904,7 +8991,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // "Except <target>" with no client named is target negation
     // (handled above), not a failed client exclusion. A state group
     // on the exclusion side ("except stale ones") is the exclusion.
-    if (!excluded.length && !unknownIds.length && !negated && !stateGroup) return null;
+    if (!excluded.length && !unknownIds.length && !negated && !stateGroup && !regionScoped) return null;
     // An excluded client this person does not hold excludes nothing:
     // "Lucia's clients except CL-002" must not claim "4 other clients
     // besides CL-002" when CL-002 was never hers to leave out.
@@ -9202,7 +9289,7 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     if (managed.length) {
       parts.push(describe(managed, "manages", managedBefore));
       for (const c of applyWindow(inState(managed))) shownIds.add(String(c.label).split(" ")[0]);
-    } else if (wantsManaged || stateGroup || unknownComplianceTerm || (matchedTargets.length && !anyShown)) {
+    } else if (wantsManaged || stateGroup || unknownComplianceTerm || regionScoped || (matchedTargets.length && !anyShown)) {
       const besidesPart = besidesFor(managedBefore);
       parts.push(besidesPart
         ? `${label} manages no other clients${targetPart}${besidesPart}: none.`
@@ -10788,7 +10875,9 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const steadyIntent = lower.includes("active and steady")
     || (has("steady") && has("clients", "client"));
   const statusIntent = atRiskIntent || steadyIntent
-    || (has("status") && (has("by", "distribution", "wise", "groups", "group")
+    || (has("status") && (has("by", "distribution", "wise", "groups", "group",
+        "share")
+      || wantsPercentageAsk(tokens)
       || explicitIds.length === 1 || namedClient));
   // Yes/no state form beside one named client ("Rossi
   // Fabrication stale hai kya", "MacLeod verified hai kya",
@@ -10987,6 +11076,11 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const contractShareClause = wantsShare && contractIntent
       ? ` Contract status "${row.status}" holds ${rows.filter((r) => r.status === row.status).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.status === row.status).length, rows.length)}).`
       : "";
+    // Same for status ("Rossi Fabrication status share"):
+    // that status slice of the fleet beside the profile.
+    const statusShareClause = wantsShare && statusIntent && !contractIntent
+      ? ` Status "${row.status}" holds ${rows.filter((r) => r.status === row.status).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.status === row.status).length, rows.length)}).`
+      : "";
     // Window beside the name ("Rossi Fabrication verified
     // last 30 days tier") states inside/outside that window
     // for this client; a bare recent/recently uses the
@@ -11007,7 +11101,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
       + `maturity ${row.maturity}/5, ${row.sites} site${row.sites === 1 ? "" : "s"}, `
       + `${row.users} users, ${row.devices} devices, `
-      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}${maturityShareClause}${contractShareClause}`,
+      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}${maturityShareClause}${contractShareClause}${statusShareClause}`,
       [row]);
   }
 
@@ -11220,9 +11314,16 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const statuses = [...new Set(pool.map((r) => r.status))];
   const parts = statuses.map((status) => {
     const inStatus = pool.filter((r) => r.status === status);
-    return `${status} ${inStatus.length} (${listOf(inStatus)})`;
+    // Share beside the distribution ("BC status share",
+    // "status share kitna hai") states each status slice,
+    // mirroring tier/maturity/contract share; before, the
+    // share word never triggered this builder at all and a
+    // plain roster or fleet totals answered instead.
+    const sharePart = wantsShare
+      ? `, ${sharePercent(inStatus.length, pool.length)}` : "";
+    return `${status} ${inStatus.length}${sharePart} (${listOf(inStatus)})`;
   });
-  return finish(`Clients by status${scopeSuffix}: ${parts.join("; ")}.`, pool);
+  return finish(`Clients by status${scopeSuffix}: ${parts.length ? parts.join("; ") : "none"}.`, pool);
 }
 
 export function askSyntheticRecords({
