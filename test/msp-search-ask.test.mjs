@@ -12290,3 +12290,61 @@ test('208) ask capacity/free/work/load/balance and next-client assignment rank h
   assert.match(ask('busiest person').answer,
     /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe/);
 });
+
+test('209) ask loaded/lightest-load + workload spread difference rank holders', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // "loaded" was outside the vocabulary and "lightest load"
+  // pushed a second most-busy marker, so these fell to
+  // matched-record noise or a no-match while "overloaded"
+  // and "lightest workload" answered direct.
+  assert.match(ask('who is the most loaded account manager').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('who is the least loaded account manager').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('sabse kam loaded account manager kaun hai').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('who is the most loaded tech lead').answer,
+    /Most clients: Yuki Tanabe \(4\)\. Tech leads \(5\):/);
+  assert.match(ask('least loaded tech lead').answer,
+    /Fewest clients: Aisha Bello and Chris Petrakis and Marcus Whitfield \(1 each\)\./);
+  for (const q of ['sabse zyada loaded kaun hai', 'who has the heaviest load']) {
+    assert.match(ask(q).answer,
+      /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe \(4 each, managed \+ tech-led combined\)\./, q);
+  }
+  for (const q of ['who carries the lightest load', 'who has the lightest load']) {
+    assert.match(ask(q).answer,
+      /Fewest clients overall: Aisha Bello, Chris Petrakis, Kevin Nakamura, Marcus Whitfield and Tom Becker \(1 each, managed \+ tech-led combined\)\./, q);
+  }
+  // Spread asks want both ends plus the difference, not
+  // only the fewest headline.
+  for (const q of [
+    'what is the difference between the busiest and least busy account manager',
+    'how big is the gap between the most and fewest clients per manager',
+    'what is the range of clients per account manager',
+    'busiest vs least busy account manager',
+    'how many clients does the busiest account manager have compared to the least busy',
+    'managers mein sabse zyada aur sabse kam clients ka farak kitna hai',
+  ]) {
+    assert.match(ask(q).answer,
+      /Workload spread per manager: most Harpreet Gill and Lucia Fernandez \(4 each\), fewest Kevin Nakamura and Tom Becker \(1 each\), difference 3 clients\. Clients per manager:/, q);
+  }
+  for (const q of [
+    'what is the difference between the busiest and least busy tech lead',
+    'range of clients per tech lead',
+  ]) {
+    assert.match(ask(q).answer,
+      /Workload spread per tech lead: most Yuki Tanabe \(4\), fewest Aisha Bello, Chris Petrakis and Marcus Whitfield \(1 each\), difference 3 clients\. Tech leads \(5\):/, q);
+  }
+  assert.match(ask('busiest vs least busy person').answer,
+    /Workload spread per person overall: most Harpreet Gill, Lucia Fernandez and Yuki Tanabe \(4 each\), fewest Aisha Bello, Chris Petrakis, Kevin Nakamura, Marcus Whitfield and Tom Becker \(1 each\), difference 3 clients \(managed \+ tech-led combined\)\./);
+  // Guards: average and single-direction paths unchanged.
+  assert.match(ask('average clients per manager').answer,
+    /Average clients per manager: 2\.5 \(10 clients across 4 managers, median 2\.5\)\./);
+  assert.match(ask('least busy manager').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+});

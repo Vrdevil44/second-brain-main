@@ -1968,6 +1968,7 @@ const AGGREGATE_VOCAB = new Set([
   // vocabulary into node cards or generic matched lists.
   "two", "pair", "pairs", "documentation", "appears", "appear",
   "before", "after", "since", "vs", "versus", "compare", "comparing",
+  "compared",
   "canada", "canadian", "usa", "america", "american", "bc", "alberta",
   "january", "february", "march", "april", "may", "june", "july",
   "august", "september", "october", "november", "december",
@@ -2925,9 +2926,47 @@ function normalizeAskTokens(cleanQ) {
       }
     }
     if (t === "load") {
+      // "lightest/heaviest load" already carries its direction
+      // in the busy marker; pushing a second most-busy here
+      // cancelled the lightest reading into a no-match.
+      if (sliced.includes("busy")) continue;
       const light = expanded.some((x) =>
         ["kam", "least", "fewest"].includes(x));
       sliced.push(light ? "fewest" : "most", "busy");
+      continue;
+    }
+    // "most/least loaded", "sabse zyada/kam loaded" is the
+    // same workload direction; loaded was outside the
+    // vocabulary, so these fell to matched-record noise or
+    // a no-match while "overloaded" answered direct.
+    if (t === "loaded") {
+      const prev = sliced[sliced.length - 1];
+      if (prev === "least") {
+        sliced[sliced.length - 1] = "fewest";
+      } else if (prev === "kam") {
+        sliced.pop();
+        if (sliced[sliced.length - 1] === "sabse") sliced.pop();
+        sliced.push("fewest");
+      } else if (prev === "zyada" || prev === "jyada") {
+        sliced.pop();
+        if (sliced[sliced.length - 1] === "sabse") sliced.pop();
+        sliced.push("most");
+      } else if (!["most", "sabse", "fewest"].includes(prev)) {
+        sliced.push("most");
+      }
+      sliced.push("busy");
+      continue;
+    }
+    // "how big is the gap" / "who carries the lightest load":
+    // big/carries are filler beside the spread/load words and
+    // fell out of the vocabulary into noise / no-match.
+    if (t === "big" && expanded.some((x) =>
+        ["gap", "difference", "range", "spread"].includes(x))) {
+      continue;
+    }
+    if ((t === "carries" || t === "carry") && expanded.some((x) =>
+        ["lightest", "heaviest", "load", "loaded", "busy",
+          "workload"].includes(x))) {
       continue;
     }
     if (t === "balance" || t === "balanced" || t === "barabar") {
@@ -4891,6 +4930,36 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
       ? `Relation types (${relationTypes.length}): ${relationTypes.map((r) => `${r.type} ${r.count}`).join(", ")}.`
       : "No relations in the graph yet.");
   }
+  // Spread asks ("difference/gap/range between the busiest
+  // and least busy manager", "busiest vs least busy") want
+  // BOTH ends of the holder ranking plus the difference;
+  // before, only the fewest headline answered (or matched-
+  // record noise when no role noun carried the ranking).
+  const wantsHolderSpread =
+    (meaningful.some((t) => ["difference", "gap", "range",
+      "spread"].includes(t)) ||
+      (meaningful.includes("most") &&
+        meaningful.some((t) => ["fewest", "least"].includes(t)))) &&
+    !meaningful.some((t) => ["average", "mean", "median",
+      "users", "user", "devices", "device", "sites", "site"]
+      .includes(t));
+  const spreadHeadline = (ranking, nameOf, noun) => {
+    const topCount = ranking[0].count;
+    const bottomCount = ranking[ranking.length - 1].count;
+    const joinNames = (names) => names.length > 2
+      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+      : names.join(" and ");
+    const top = ranking.filter((r) => r.count === topCount)
+      .map(nameOf);
+    const bottom = ranking.filter((r) => r.count === bottomCount)
+      .map(nameOf);
+    return `Workload spread per ${noun}: most ${joinNames(top)} ` +
+      `(${topCount}${top.length > 1 ? " each" : ""}), fewest ` +
+      `${joinNames(bottom)} (${bottomCount}` +
+      `${bottom.length > 1 ? " each" : ""}), difference ` +
+      `${topCount - bottomCount} client` +
+      `${topCount - bottomCount === 1 ? "" : "s"}.`;
+  };
   let managerRanking = null;
   if (wantsManagerRanking || wantsSharedManager || (wantsManagerList && !roleCoverage.length)) {
     const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
@@ -4951,6 +5020,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
         : leaders.length > 1
           ? `Most clients: tie between ${leaders.join(" and ")} (${edgeCount} each).`
           : `Most clients: ${leaders[0]} (${edgeCount}).`;
+      if (wantsHolderSpread &&
+          meaningful.some((t) => ["manager", "managers"].includes(t))) {
+        headline = spreadHeadline(managerRanking, (r) => r.manager,
+          "manager");
+      }
       if (wantsOverallPersonClients) {
         // Distinct clients per person across MANAGED_BY + TECH_LEAD:
         // a manager-only headline would drop a tied tech lead.
@@ -4976,6 +5050,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
           : topHolders.length > 1
             ? `Most clients overall: tie between ${names} (${topCount} each, managed + tech-led combined).`
             : `Most clients overall: ${names} (${topCount}, managed + tech-led combined).`;
+        if (wantsHolderSpread) {
+          headline = spreadHeadline(overall, (r) => r.holder,
+            "person overall")
+            .replace(/\.$/, " (managed + tech-led combined).");
+        }
         // Ordinal busy asks ("second busiest person") want
         // that distinct level across both roles, not the
         // most-clients tie the bare form answers.
@@ -5133,6 +5212,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
           : leaders.length > 1
             ? `Most clients: tie between ${leaders.join(" and ")} (${edgeCount} each). `
             : `Most clients: ${leaders[0]} (${edgeCount}). `;
+      }
+      if (wantsHolderSpread && meaningful.includes("tech") &&
+          meaningful.some((t) => ["lead", "leads"].includes(t)) &&
+          !wantsOverallPersonClients) {
+        headline = `${spreadHeadline(techLeadRanking,
+          (r) => r.lead, "tech lead")} `;
       }
       // Ordinal tech-lead workload, same distinct-level rule
       // as the manager workload branch above.
