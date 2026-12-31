@@ -7955,3 +7955,67 @@ test('104) ask state group footprint bare by/wise form', (t) => {
   assert.match(ask('which manager has most stale devices').answer,
     /Most devices in stale clients by manager: Kevin Nakamura \(276 devices across 1 stale client\)\./);
 });
+
+test('105) ask attention/flagged/verified group footprint and bare state group metric', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-flagged-footprint-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Attention/flagged/verified beside a group footprint
+  // ("attention manager wise devices", "flagged managers by
+  // devices", "verified managers by users") answered the
+  // flagged list or the unscoped ranking, and the bare
+  // state+group+metric form ("managers stale devices",
+  // "tech leads stale devices") answered the matched record
+  // list. QA-derived from graph.json: managers Kevin 276,
+  // Tom 272, Lucia 187, Harpreet 128 devices (863 total);
+  // users Tom 187, Kevin 164, Lucia 128, Harpreet 86 (565);
+  // tech leads Yuki 378, Emily 361; industries Healthcare
+  // 334, Manufacturing 316. All 10 clients are flagged and
+  // carry a verified date at asOf, so those pools sum to
+  // the same totals with the scope named.
+  for (const q of ['attention manager wise devices',
+    'flagged managers by devices', 'attention managers devices',
+    'flagged managers devices', 'top manager by flagged devices']) {
+    assert.match(ask(q).answer,
+      /Most devices in flagged clients by manager: Kevin Nakamura \(276 devices across 1 flagged client\)\./, q);
+    assert.match(ask(q).answer,
+      /Devices in flagged clients per manager: Kevin Nakamura 276 devices .*Tom Becker 272 devices .*Lucia Fernandez 187 devices .*Harpreet Gill 128 devices/, q);
+    assert.doesNotMatch(ask(q).answer, /Needs attention \(/, q);
+    assert.doesNotMatch(ask(q).answer, /Devices per client \(/, q);
+  }
+  for (const q of ['verified managers by users',
+    'verified managers users']) {
+    assert.match(ask(q).answer,
+      /Most users in verified clients by manager: Tom Becker \(187 users across 1 verified client\)\./, q);
+    assert.match(ask(q).answer,
+      /Users in verified clients per manager: Tom Becker 187 users .*Kevin Nakamura 164 users .*Lucia Fernandez 128 users .*Harpreet Gill 86 users/, q);
+    assert.doesNotMatch(ask(q).answer, /Users per client \(/, q);
+  }
+  assert.match(ask('verified managers by devices share').answer,
+    /Share of devices in verified clients by manager: Kevin Nakamura 32\.0% \(276 of 863 devices\)/);
+  // Bare state+group+metric, no by/wise/ranking word.
+  for (const q of ['managers stale devices',
+    'stale managers devices']) {
+    assert.match(ask(q).answer,
+      /Most devices in stale clients by manager: Kevin Nakamura \(276 devices across 1 stale client\)\./, q);
+  }
+  assert.match(ask('tech leads stale devices').answer,
+    /Devices in stale clients per tech lead: Yuki Tanabe 378 devices .*Emily Sorensen 361 devices/);
+  assert.match(ask('industries stale devices').answer,
+    /Devices in stale clients per industry: Healthcare and dental 334 devices .*Manufacturing and distribution 316 devices/);
+  assert.match(ask('managers fresh devices').answer,
+    /Devices in fresh clients per manager: Harpreet Gill 0 devices \(0 fresh clients\)/);
+  // Guards: attention list, last-verified roster and the
+  // verified window keep their own paths.
+  assert.match(ask('which clients need attention').answer,
+    /Needs attention \(10 flagged, oldest first\)/);
+  assert.match(ask('last verified managers by users').answer,
+    /Last verified: every dated client was last verified on the same date, 2026-11-24/);
+  assert.match(ask('verified in the last 30 days managers by users').answer,
+    /Verified in the last 30 days: 0 of 10 clients\./);
+  assert.match(ask('manager wise devices batao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)\./);
+});
