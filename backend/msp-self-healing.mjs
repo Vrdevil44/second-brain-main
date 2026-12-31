@@ -14895,6 +14895,13 @@ export function askSyntheticRecords({
         || rawTokens.some((t) => ["difference", "farak", "antar", "gap"].includes(t))
         || (rawTokens.includes("kitne")
           && rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t)))
+        // Hinglish pair verdict without kitne ("Ahmed aur Alder
+        // mein zyada devices kiske hain?", "kiske zyada devices
+        // hain Ahmed ya Alder", kam form likewise) wants the
+        // same gap lead; before, only the side-by-side lines
+        // answered and the winner was never stated.
+        || (rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t))
+          && rawTokens.some((t) => ["kiske", "kis", "kaun", "ya"].includes(t)))
         || (pairRatioAsk && pairRatioAsk[1][0] !== pairRatioAsk[2][0]));
     if (matches.length >= 2 && !commonIntent && pairMetrics.length
       && (pairDifferenceIntent || matches.length > 2)) {

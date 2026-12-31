@@ -11500,3 +11500,43 @@ test('191) ask short-name compare, pair sites lead, three-client ratio leader', 
   assert.match(ask('Lucia vs Harpreet clients').answer,
     /^Lucia Fernandez vs Harpreet Gill: tied on clients \(4 each\)/);
 });
+
+test('192) ask Hinglish pair verdict zyada/kam kiske, short-name share guards', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: CL-007 Ahmed 187 users / 272 devices /
+  // 5 sites; CL-002 Alder 164/276/1; CL-001 Rossi Fabrication
+  // 21/36/1. Before: the Hinglish pair verdict without kitne
+  // ("zyada devices kiske hain") answered only the side-by-side
+  // Comparing lines and never stated the winner, while the
+  // English more/vs/compare and three-client sabse forms led.
+  assert.match(ask('Ahmed aur Alder mein zyada devices kiske hain').answer,
+    /^CL-007 · Ahmed Medical Clinic has 4 fewer devices than CL-002 · Alder Manufacturing \(272 vs 276 devices\)\./);
+  assert.match(ask('Ahmed aur Alder mein zyada users kiske hain').answer,
+    /^CL-007 · Ahmed Medical Clinic has 23 more users than CL-002 · Alder Manufacturing \(187 vs 164 users\)\./);
+  assert.match(ask('Ahmed aur Alder mein kam devices kiske hain').answer,
+    /^CL-007 · Ahmed Medical Clinic has 4 fewer devices than CL-002 · Alder Manufacturing/);
+  assert.match(ask('Ahmed aur Alder mein zyada sites kiske hain').answer,
+    /^CL-007 · Ahmed Medical Clinic has 4 more sites than CL-002 · Alder Manufacturing \(5 vs 1 sites\)\./);
+  assert.match(ask('kiske zyada devices hain Ahmed ya Alder').answer,
+    /has 4 fewer devices than CL-002 · Alder Manufacturing \(272 vs 276 devices\)\./);
+  assert.match(ask('Ahmed ya Alder, zyada users kiske').answer,
+    /has 23 more users than CL-002 · Alder Manufacturing \(187 vs 164 users\)\./);
+  // Guards: short-name share/profile, Hinglish ratio verdict,
+  // three-client sabse leader and plain named compare keep
+  // their readings.
+  assert.match(ask('Ahmed ka hissa kitna hai').answer,
+    /CL-007 · Ahmed Medical Clinic: 31\.5% of all devices \(272 of 863\), 33\.1% of all users \(187 of 565\)\./);
+  assert.match(ask('Rossi ka hissa kitna hai').answer,
+    /"rossi" matches 2 clients: CL-001 · Rossi Fabrication: 4\.2% of all devices/);
+  assert.match(ask('Ahmed aur Alder mein zyada devices per user kiske hain').answer,
+    /^CL-002 · Alder Manufacturing has more devices per user than CL-007 · Ahmed Medical Clinic \(1\.68 vs 1\.45/);
+  assert.match(ask('Ahmed, Alder aur Rossi Fabrication mein sabse zyada devices kiske hain').answer,
+    /^CL-002 · Alder Manufacturing leads by devices \(CL-002 · Alder Manufacturing 276; CL-007 · Ahmed Medical Clinic 272; CL-001 · Rossi Fabrication 36 devices\)\./);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
+    /^Comparing CL-007 vs CL-001:/);
+});
