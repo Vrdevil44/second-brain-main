@@ -8253,3 +8253,38 @@ test('111) ask Devanagari-script forms transliterate and answer like Roman Hingl
     /Most devices by manager: Kevin Nakamura \(276 devices/);
   assert.equal(ask('नमस्ते').ok, false);
 });
+
+test('112) ask Devanagari state/call/name + Punjabi Gurmukhi/Roman forms answer', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-gurmukhi-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Devanagari state plurals/call/name fell out ("कौन से
+  // क्लाइंट पुराने हैं" generic matched list, "किस क्लाइंट को
+  // पहले कॉल करूँ" stray person card) and every Gurmukhi
+  // form 400'd like Devanagari did before test 111.
+  // QA-derived from graph.json: 10 clients, 863 devices,
+  // Kevin Nakamura 276 devices / 1 client.
+  assert.match(ask('कौन से क्लाइंट पुराने हैं').answer,
+    /Oldest record: CL-001/);
+  assert.match(ask('कौन से क्लाइंट अधूरे हैं').answer,
+    /Incomplete records \(7/);
+  assert.match(ask('किस क्लाइंट को पहले कॉल करूँ').answer,
+    /Call first: CL-001/);
+  assert.match(ask('केविन के क्लाइंट कितने हैं').answer,
+    /Kevin Nakamura manages 1 client: CL-002/);
+  assert.match(ask('ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ').answer,
+    /Counts: 10 clients, 45 nodes, 81 facts, 90 relations, 7 domains/);
+  assert.match(ask('ਮੈਨੇਜਰ ਵਾਈਜ਼ ਡਿਵਾਈਸ ਦੱਸੋ').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('ਕਿਹੜੇ ਕਲਾਇੰਟ ਪੁਰਾਣੇ ਹਨ').answer,
+    /Oldest record: CL-001/);
+  assert.match(ask('kul kinne client han').answer,
+    /Counts: 10 clients/);
+  assert.match(ask('purane client dasso').answer,
+    /Oldest record: CL-001/);
+  // Guards: unknown Gurmukhi alone still honest-400s.
+  assert.equal(ask('ਸਤਿ').ok, false);
+});

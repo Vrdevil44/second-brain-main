@@ -1460,13 +1460,71 @@ const DEVANAGARI_WORDS = new Map([
   ["नहीं", "nahi"], ["बिना", "bina"], ["अलावा", "alawa"],
   ["छोड़", "chhod"], ["बाकी", "baaki"], ["हाल", "haal"],
   ["अगला", "agla"], ["जगह", "jagah"], ["संबंध", "sambandh"],
-  ["बीच", "beech"], ["खुले", "khule"], ["बदलाव", "badlaav"]
+  ["बीच", "beech"], ["खुले", "khule"], ["बदलाव", "badlaav"],
+  // State plurals + call forms ("कौन से क्लाइंट पुराने/अधूरे
+  // हैं", "किस क्लाइंट को पहले कॉल करूँ") and demo manager
+  // names in script ("केविन के क्लाइंट"): the singulars were
+  // mapped, these fell out into a generic matched list.
+  ["से", "se"], ["पुराने", "purane"], ["पुरानी", "purani"],
+  ["अधूरे", "adhure"], ["अधूरी", "adhoori"], ["पूरे", "poore"],
+  ["नए", "naye"], ["बड़े", "bade"], ["बड़ी", "badi"],
+  ["छोटे", "chhote"], ["छोटी", "chhoti"], ["कॉल", "call"],
+  ["करूँ", "karu"], ["करूं", "karu"], ["करना", "karna"],
+  ["केविन", "kevin"], ["टॉम", "tom"], ["लूसिया", "lucia"],
+  ["हरप्रीत", "harpreet"]
+]);
+// Punjabi in Gurmukhi script gets the same treatment onto
+// Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
+// ਵਾਈਜ਼ ਡਿਵਾਈਸ ਦੱਸੋ" 400'd exactly like Devanagari did).
+const GURMUKHI_WORDS = new Map([
+  ["ਕੁੱਲ", "kul"], ["ਕਿੰਨੇ", "kinne"], ["ਕਿੰਨਾ", "kinna"],
+  ["ਕਿੰਨੀ", "kinni"], ["ਕਲਾਇੰਟ", "client"],
+  ["ਕਲਾਇੰਟਾਂ", "clients"], ["ਡਿਵਾਈਸ", "devices"],
+  ["ਯੂਜ਼ਰ", "users"], ["ਮੈਨੇਜਰ", "manager"],
+  ["ਮੈਨੇਜਰਾਂ", "managers"], ["ਵਾਈਜ਼", "wise"],
+  ["ਦੱਸੋ", "dasso"], ["ਵਿਖਾਓ", "dikhao"],
+  ["ਸੰਖਿਆ", "sankhya"], ["ਗਿਣਤੀ", "ginati"],
+  ["ਜੋੜ", "jod"], ["ਸਾਰੇ", "saare"], ["ਸਭ", "sab"],
+  ["ਮਿਲਾ", "mila"], ["ਦੇ", "de"], ["ਦਾ", "da"],
+  ["ਦੀ", "di"], ["ਨੂੰ", "nu"], ["ਵਿੱਚ", "vich"],
+  ["ਹੈ", "hai"], ["ਹਨ", "han"], ["ਅਤੇ", "ate"],
+  ["ਵੀ", "vi"], ["ਤੋਂ", "ton"], ["ਜ਼ਿਆਦਾ", "zyada"],
+  ["ਘੱਟ", "ghatt"], ["ਕੌਣ", "kaun"], ["ਕਿਹੜੇ", "kehde"],
+  ["ਕਿਹੜਾ", "kehda"], ["ਕਿਸ", "kis"], ["ਕੀ", "ki"],
+  ["ਕਦੋਂ", "kadon"], ["ਕਿੱਥੇ", "kitthe"],
+  ["ਸ਼ਹਿਰ", "sheher"], ["ਲੋਕ", "log"],
+  ["ਧਿਆਨ", "dhyaan"], ["ਮਦਦ", "madad"],
+  ["ਚਾਹੀਦਾ", "chahida"], ["ਜ਼ਰੂਰੀ", "zaroori"],
+  ["ਜਾਣਕਾਰੀ", "jaankari"], ["ਅਧੂਰੇ", "adhure"],
+  ["ਅਧੂਰਾ", "adhura"], ["ਪੂਰਾ", "pura"],
+  ["ਸਵਾਲ", "sawaal"], ["ਪੁਰਾਣੇ", "purane"],
+  ["ਪੁਰਾਣਾ", "purana"], ["ਨਵਾਂ", "nava"],
+  ["ਨਵੇਂ", "nave"], ["ਵੱਡਾ", "vadda"],
+  ["ਛੋਟਾ", "chhota"], ["ਪਹਿਲਾਂ", "pehlan"],
+  ["ਪਹਿਲੇ", "pehle"], ["ਦੂਜਾ", "dooja"],
+  ["ਤੀਜਾ", "teeja"], ["ਟੈਕ", "tech"],
+  ["ਲੀਡ", "lead"], ["ਇੰਡਸਟਰੀ", "industry"],
+  ["ਹਰ", "har"], ["ਔਸਤ", "ausat"], ["ਅੱਗੇ", "agge"],
+  ["ਪਿੱਛੇ", "pichhe"], ["ਉੱਪਰ", "upar"],
+  ["ਹੇਠਾਂ", "hethan"], ["ਨਹੀਂ", "nahi"],
+  ["ਬਿਨਾਂ", "bina"], ["ਬਾਕੀ", "baaki"],
+  ["ਅਗਲਾ", "agla"], ["ਕਾਲ", "call"],
+  ["ਕਰਾਂ", "karan"], ["ਕੇਵਿਨ", "kevin"],
+  ["ਹਰਪ੍ਰੀਤ", "harpreet"]
 ]);
 function transliterateDevanagari(text) {
-  if (!/[\u0900-\u097F]/.test(text)) return text;
-  return text
-    .replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d)))
-    .replace(/[\u0900-\u097F]+/g, (w) => DEVANAGARI_WORDS.get(w) || w);
+  let out = text;
+  if (/[\u0900-\u097F]/.test(out)) {
+    out = out
+      .replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d)))
+      .replace(/[\u0900-\u097F]+/g, (w) => DEVANAGARI_WORDS.get(w) || w);
+  }
+  if (/[\u0A00-\u0A7F]/.test(out)) {
+    out = out
+      .replace(/[੦-੯]/g, (d) => String("੦੧੨੩੪੫੬੭੮੯".indexOf(d)))
+      .replace(/[\u0A00-\u0A7F]+/g, (w) => GURMUKHI_WORDS.get(w) || w);
+  }
+  return out;
 }
 
 export function searchSyntheticRecords({
@@ -1834,6 +1892,12 @@ const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns",
 // untouched, so "Lucia ke clients dikhao" still resolves the person.
 const HINGLISH_TOKENS = new Map([
   ["kitne", "many"], ["kitna", "many"], ["kitni", "many"],
+  // Roman Punjabi equivalents ("kul kinne client han",
+  // "purane client dasso", "kehde client purane han"):
+  // same fall-out as Hinglish before its map existed.
+  ["kinne", "many"], ["kinna", "many"], ["kinni", "many"],
+  ["dasso", "give"], ["dass", "give"],
+  ["kehde", "which"], ["kehda", "which"], ["kehdi", "which"],
   ["sab", "all"], ["saare", "all"], ["sabhi", "all"],
   ["saari", "all"], ["saara", "all"],
   ["dikhao", "list"], ["dikha", "list"], ["batao", "give"], ["bata", "give"],
@@ -2060,6 +2124,8 @@ const HINGLISH_TOKENS = new Map([
   ["bas", "only"], ["sirf", "only"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
   ["hai", null], ["hain", null], ["tha", null], ["thi", null],
+  ["han", null], ["vich", null], ["nu", null], ["da", null],
+  ["di", null], ["ate", null], ["ton", null],
   ["the", null], ["sa", null], ["se", null], ["par", null],
   ["ke", null], ["ka", null], ["ki", null], ["ko", null],
   ["mein", null], ["aur", null], ["ya", "or"], ["bhi", null],
