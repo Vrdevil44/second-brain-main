@@ -9279,3 +9279,53 @@ test('137) ask named yes/no state, named window, named tier share, recently veri
   assert.match(ask('which clients were verified most recently?').answer,
     /every dated client was last verified on the same date, 2026-11-24/);
 });
+
+test('138) ask region/target-scoped superlative ranks inside scope, not fleet', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-138-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: BC = 6 clients (CL-005 62u/82d,
+  // CL-006 40/62, CL-007 187/272, CL-008 2/4, CL-009 39/58,
+  // CL-010 2/4); fleet devices leader CL-002 (276, Calgary) and
+  // fleet second-by-users CL-002 (164) are both outside BC, so a
+  // fleet-wide ranking answers those two forms wrong. Before,
+  // region superlatives ranked the whole fleet and named-target
+  // superlatives fell into matched-record noise.
+  assert.match(ask('BC mein sabse bada client').answer,
+    /^Clients in BC .*\(6\):.*Largest client by users among those 6 clients: CL-007 · Ahmed Medical Clinic \(187 users, 272 devices\)\.$/);
+  assert.match(ask('largest client by devices in BC').answer,
+    /Largest client by devices among those 6 clients: CL-007 · Ahmed Medical Clinic \(272 devices, 187 users\)\./);
+  assert.match(ask('second largest client in BC').answer,
+    /Second largest client by users among those 6 clients: CL-005 · MacLeod & Lindgren Engineering \(62 users, 82 devices\), rank 2 of 6\./);
+  assert.match(ask('BC mein doosra sabse bada client').answer,
+    /Second largest client by users among those 6 clients: CL-005/);
+  assert.match(ask('BC mein sabse chhota client').answer,
+    /Smallest client by users among those 6 clients: CL-008 · Juniper Machining \(2 users, 4 devices\) and CL-010 · Johansson Property Management \(2 users, 4 devices\) \(tie\)\./);
+  assert.match(ask('largest client in Seattle').answer,
+    /^Clients in Seattle, WA \(1\): CL-001 · Rossi Fabrication\. Largest client by users among those 1 client: CL-001 · Rossi Fabrication \(21 users, 36 devices\)\.$/);
+  assert.match(ask('healthcare mein sabse bada client').answer,
+    /Largest client by users among those 2 clients: CL-007 · Ahmed Medical Clinic \(187 users, 272 devices\)\./);
+  assert.match(ask('largest client not in BC').answer,
+    /Largest client by users among those 4 clients: CL-002 · Alder Manufacturing \(164 users, 276 devices\)\./);
+  assert.match(ask('largest client in Ontario').answer,
+    /^Clients in Ontario \(ON\) \(0\): none\. No largest client to name: that set is empty\.$/);
+  assert.match(ask('most users in BC').answer,
+    /Largest client by users among those 6 clients: CL-007/);
+  assert.equal(ask('BC mein sabse bada client').targetFilter.clientIds.length, 6);
+  // Guards: fleet superlative, group-noun superlatives, role-of-
+  // edge and share-of-edge forms keep their aggregate readings.
+  assert.match(ask('sabse bada client').answer, /Most users: CL-007/);
+  assert.match(ask('largest city in BC by users').answer,
+    /Most users by location: Metro Vancouver, BC \(268 users total across 4 clients\)/);
+  assert.match(ask('second largest city by total users').answer,
+    /Second largest location by total users: Calgary, AB/);
+  assert.match(ask('who manages the largest client in BC').answer,
+    /Largest client by users: CL-007 · Ahmed Medical Clinic \(187 users; manager: Tom Becker/);
+  assert.match(ask('largest share of clients in BC').answer,
+    /holds 187 of 565 users \(33\.1% of all users/);
+  assert.match(ask('clients in Seattle').answer,
+    /^Clients in Seattle, WA \(1\): CL-001 · Rossi Fabrication\.$/);
+});

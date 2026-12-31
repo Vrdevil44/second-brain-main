@@ -9518,7 +9518,8 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const bareShareAsk = wantsPercentageAsk(tokens)
     || (shareAt >= 0
       && !["a", "an", "the", "same"].includes(tokens[shareAt + 1]));
-  if (!has("clients", "client", "records", "record")
+  if (!has("clients", "client", "records", "record",
+      "biggest", "largest", "smallest")
     && !footprintMetrics.length && !bareShareAsk) return null;
   const sideTokens = hasExclusionIntent(tokens)
     ? exclusionSideTokens(tokens, cleanQ) : [];
@@ -9532,8 +9533,34 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // the bare queue form names no target/region and returns null
   // below, so the attention queue keeps its own path.
   if (has("questions", "question",
-    "oldest", "newest", "most", "fewest", "least", "biggest", "largest",
-    "smallest", "changed", "changelog")) return null;
+    "oldest", "newest", "changed", "changelog")) return null;
+  // Scoped superlatives ("BC mein sabse bada client", "largest
+  // client in Seattle", "second largest client in BC", "most
+  // users in BC") rank inside the named target/region set below;
+  // before, the superlative words returned null here and the
+  // fleet-wide ranking (or node noise) answered as if the scope
+  // had never been named. Group-noun superlatives keep their
+  // aggregate path ("largest city by users", "most common
+  // industry in BC", "which industry has the most clients"):
+  // a group noun not introduced by "by" is the thing being
+  // ranked, while "largest client in BC by industry" ranks the
+  // client and groups the scoped list. Role-of-edge and
+  // share-of-edge forms ("who manages the largest client",
+  // "largest share of clients in BC") also keep the aggregate
+  // reading that names the manager / the share.
+  const scopedSuperlative = has("biggest", "largest", "smallest")
+    || (has("most", "fewest", "least") && footprintMetrics.length);
+  if (scopedSuperlative || has("most", "fewest", "least")) {
+    const GROUP_NOUNS = ["city", "cities", "location", "locations",
+      "industry", "industries", "stack", "stacks", "compliance",
+      "framework", "frameworks", "standard", "standards", "region",
+      "regions", "province", "provinces", "manager", "managers",
+      "tech", "lead", "leads"];
+    const groupRanked = tokens.some((t, i) =>
+      GROUP_NOUNS.includes(t) && tokens[i - 1] !== "by");
+    if (groupRanked || has("manages", "manage", "managed")
+      || has("share", "percentage", "percent")) return null;
+  }
   // Distribution / distinct-count asks ("distribution of clients
   // by industry", "how many unique cities") are aggregate group
   // questions; "distribution" also sits inside the industry name
@@ -9558,6 +9585,67 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const clientEdges = edges.filter((e) =>
     REL_PHRASE[e?.type] && typeof e?.source === "string" && e.source.startsWith("client-"));
   const matchedTargets = matchClientTargets(nodes, edges, tokens);
+  // Scoped superlative suffix: rank only the ids this path
+  // resolved (region union, named target, complement, state-
+  // filtered), never the whole fleet. Metric defaults to users,
+  // matching the aggregate biggest/largest reading, and is named
+  // in the sentence so the basis is never hidden. An ordinal
+  // beside a single direction picks that rank inside the scope
+  // ("second largest client in BC" = CL-005, not fleet CL-002);
+  // ties at the extreme are all named; an empty scope says so
+  // instead of borrowing a fleet winner ("largest client in
+  // Ontario" answered CL-007 before).
+  const superlativePartFor = (ids) => {
+    if (!scopedSuperlative) return "";
+    const directions = [
+      ...(has("biggest", "largest")
+        || (has("most") && footprintMetrics.length) ? ["largest"] : []),
+      ...(has("smallest")
+        || (has("fewest", "least") && footprintMetrics.length)
+        ? ["smallest"] : [])
+    ];
+    if (!directions.length) return "";
+    if (!ids.length) {
+      return ` No ${directions.join(" or ")} client to name: that set is empty.`;
+    }
+    const metric = footprintMetrics[0] || "users";
+    const other = metric === "users" ? "devices" : "users";
+    const footprintOf = (clientId) => {
+      const node = nodes.find((n) => n?.id === clientId);
+      for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+        const m = String(f?.text || f || "")
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+        if (m) return {
+          users: Number(m[1].replace(/,/g, "")),
+          devices: Number(m[2].replace(/,/g, ""))
+        };
+      }
+      return { users: 0, devices: 0 };
+    };
+    const ORDINALS = ordinalLookup();
+    const ordinalWord = directions.length === 1
+      ? tokens.find((t) => ORDINALS[t]) : null;
+    const ordinal = ordinalWord ? ORDINALS[ordinalWord] : null;
+    return directions.map((direction) => {
+      const rows = ids.map((id) => ({
+        id, label: labelById.get(id) || id, ...footprintOf(id)
+      })).sort((a, b) => (direction === "largest"
+        ? b[metric] - a[metric] : a[metric] - b[metric])
+        || a.label.localeCompare(b.label));
+      const cap = direction[0].toUpperCase() + direction.slice(1);
+      if (ordinal && ordinal > rows.length) {
+        return ` There is no ${ordinalWordFor(ordinal)} ${direction} client by ${metric} among those ${rows.length} clients.`;
+      }
+      const pick = rows[(ordinal || 1) - 1];
+      const winners = ordinal && ordinal > 1
+        ? [pick]
+        : rows.filter((r) => r[metric] === pick[metric]);
+      const head = ordinal && ordinal > 1
+        ? `${ordinalWordFor(ordinal)[0].toUpperCase()}${ordinalWordFor(ordinal).slice(1)} ${direction}`
+        : cap;
+      return ` ${head} client by ${metric} among those ${rows.length} client${rows.length === 1 ? "" : "s"}: ${winners.map((r) => `${r.label} (${r[metric]} ${metric}, ${r[other]} ${other})`).join(" and ")}${winners.length > 1 ? " (tie)" : ""}${ordinal && ordinal > 1 ? `, rank ${ordinal} of ${rows.length}` : ""}.`;
+    }).join("");
+  };
   // Target/region group-by asks ("Seattle clients by compliance",
   // "BC clients by city", "healthcare clients by stack") want the
   // scoped list grouped like the person form already groups hers;
@@ -9829,7 +9917,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             String(c.label).split(" ")[0]),
           state: regionState,
           text: [...regionNotes,
-            `${listPart}${footprintPart}${groupSuffixFor(regionIds)}`
+            `${listPart}${footprintPart}${superlativePartFor(regionIds)}${groupSuffixFor(regionIds)}`
           ].join(" ")
         };
       }
@@ -10253,7 +10341,7 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     unknownIds,
     notInTargetIds: notInTarget.map((c) => String(c.label).split(" ")[0]),
     state,
-    text: [...notes, `${listPart}${footprintPart}${groupSuffixFor(clientIds)}`].join(" ")
+    text: [...notes, `${listPart}${footprintPart}${superlativePartFor(clientIds)}${groupSuffixFor(clientIds)}`].join(" ")
   };
 }
 
