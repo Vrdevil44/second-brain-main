@@ -1769,10 +1769,10 @@ const AGGREGATE_VOCAB = new Set([
   // stray node card while the bare form answered direct.
   "please", "kindly", "could", "would",
   // Softener filler ("just show top managers by devices",
-  // "only top managers by devices"): same fall-out as polite
-  // filler, generic matched list / stray decision-record card
-  // while the bare ranking answered direct.
-  "just", "only"
+  // "only top managers by devices", "once show ..."): same
+  // fall-out as polite filler, generic matched list / stray
+  // decision-record card while the bare ranking answered direct.
+  "just", "only", "once"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -2126,6 +2126,13 @@ function normalizeAskTokens(cleanQ) {
   // splitting so it lands on the fresh state instead of falling
   // out of the aggregate vocabulary into a stray node card.
   const phraseFixed = cleanQ.toLowerCase()
+    // Once-filler ("ek baar top managers by devices dikhao",
+    // "ek dafa queue dikhao") is the Hinglish "just once, show
+    // me": ek and baar each fell out of the vocabulary into a
+    // generic matched list while the bare ranking answered
+    // direct. Collapse the phrase onto please before splitting;
+    // slice-position ek ("wale ek manager") is untouched.
+    .replace(/\bek\s+(?:baar|bar|dafa)\b/g, "please")
     .replace(/\bup[-\s]to[-\s]date\b/g, "fresh")
     // Compound ordinals ("twenty first city") collapse onto the
     // hyphenated token so they rank like "twenty-first" instead
@@ -2598,7 +2605,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // capability list, not a stray node whose facts contain "can".
   const SMALLTALK = ["hello", "hi", "hey", "help", "capabilities", "can", "you",
     "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
-    "great", "nice", "cool", "please", "kindly", "could", "would"];
+    "great", "nice", "cool", "please", "kindly", "could", "would", "once"];
   const wantsHelp =
     meaningful.some((t) => ["hello", "hi", "hey", "help", "capabilities"].includes(t)) ||
     (meaningful.includes("can") && meaningful.includes("you")) ||
@@ -2674,6 +2681,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           "lowest"].includes(t)) &&
         meaningful.some((t, j) => /^\d+$/.test(t) &&
           stateGroupKinds[0].words.includes(meaningful[j + 1]))) ||
+      // English top/bottom-N state slice without a clients
+      // token ("top 2 managers by stale", "bas bottom 2
+      // managers by stale dikhao", "top managers by stale"):
+      // top/bottom + N + group noun, or bare top/fewest
+      // directly before the group noun, is unambiguous like
+      // the Hinglish form; before, top-N answered the
+      // client-count ranking and bottom-N a decision record.
+      meaningful.some((t, j) =>
+        (["top", "bottom"].includes(t) &&
+          /^\d+$/.test(meaningful[j + 1] || "") &&
+          stateGroupKinds[0].words.includes(meaningful[j + 2])) ||
+        (["top", "fewest"].includes(t) &&
+          stateGroupKinds[0].words.includes(meaningful[j + 1]))) ||
       meaningful.some((t) => ["second", "third", "fourth", "fifth",
         "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
         "twelfth", "thirteenth", "fourteenth", "fifteenth",
@@ -2681,6 +2701,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first", "thirty-second", "thirty-third", "thirty-fourth", "thirty-fifth", "thirty-sixth", "thirty-seventh", "thirty-eighth", "thirty-ninth", "fortieth", "2nd", "3rd", "4th", "5th", "6th", "7th",
         "8th", "9th", "10th", "11th", "12th", "13th", "14th",
         "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t))) &&
+    // "by" is an ASK_STOPWORD, so the by-form ("managers by
+    // stale clients") never reaches meaningful; read it from
+    // the pre-stopword tokens, like the open-questions path.
+    (tokens.includes("by") ||
     meaningful.some((t) => ["most", "fewest", "least", "each", "per",
       "many", "highest", "lowest", "percentage", "percent",
       "proportion", "by", "grouped", "top", "bottom", "last",
@@ -2689,7 +2713,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
       "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first", "thirty-second", "thirty-third", "thirty-fourth", "thirty-fifth", "thirty-sixth", "thirty-seventh", "thirty-eighth", "thirty-ninth", "fortieth",
       "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th",
-      "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t)) &&
+      "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t))) &&
     !meaningful.some((t) => ["users", "user", "devices", "device",
       "questions", "question", "oldest", "newest", "attention",
       "changed", "changes", "change", "update", "updates",
@@ -2932,6 +2956,28 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     : meaningful.some((t) => ["devices", "device"].includes(t))
       ? "devices"
       : meaningful.some((t) => ["users", "user"].includes(t)) ? "users" : null;
+  // Bare by-share ranking ("top managers by share", "bottom
+  // tech leads by share", "top cities by share", Hinglish
+  // "sabse zyada share wale manager") names no metric: share
+  // of the footprint total is the reading, devices by default
+  // like the bare by-ratio form. Before, manager/tech-lead
+  // forms answered the client-count ranking with no share at
+  // all and the city form a location count. Guards keep the
+  // sharing-a-holder form ("clients share the same manager"),
+  // client-share ("by share of clients") and state/open-
+  // question shares on their own paths.
+  const wantsBareShareRanking = footprintMetricAsk === null &&
+    meaningful.includes("share") &&
+    !meaningful.some((t) => ["same", "shared", "sharing",
+      "clients", "client", "records", "record", "fresh",
+      "stale", "missing", "questions", "question", "open",
+      "ratio", "ratios"].includes(t)) &&
+    meaningful.some((t) => ["manager", "managers", "manages",
+      "managed", "tech", "cities", "city", "locations",
+      "location", "regions", "region", "industries",
+      "industry", "stacks", "stack", "compliance",
+      "frameworks", "framework", "province", "provinces"]
+      .includes(t));
   // State-scoped group footprint ("total users of stale clients
   // per account manager?", "which city has the most users in
   // clients with missing information?", "average devices of
@@ -3390,8 +3436,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     ? "devices"
     : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest"].includes(t)) ? "users"
     // Bare "by ratio" holder asks rank by summed ratio below,
-    // not by workload/client count.
-    : meaningful.some((t) => ["ratio", "ratios"].includes(t)) ? "devices" : null;
+    // not by workload/client count. Bare by-share holder asks
+    // rank by share of total devices the same way.
+    : meaningful.some((t) => ["ratio", "ratios"].includes(t)) ||
+        wantsBareShareRanking ? "devices" : null;
   const wantsRoleFootprintRanking = !stateGroupFootprintAsk &&
     roleFootprintMetric !== null &&
     (meaningful.some((t) => ["manager", "managers", "manages", "managed"].includes(t)) ||
@@ -3439,9 +3487,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "share of total devices" is a footprint share, not clients
   // sharing a holder; without this the shared-manager list
   // prefixed the share ranking answer.
-  const wantsFootprintShare = meaningful.includes("share") &&
+  const wantsFootprintShare = wantsBareShareRanking ||
+    (meaningful.includes("share") &&
     meaningful.some((t) => ["total", "devices", "device", "users",
-      "user", "percentage", "percent", "proportion"].includes(t));
+      "user", "percentage", "percent", "proportion"].includes(t)));
   const wantsSharedManager = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && !wantsFootprintShare && wantsSharedRole &&
     meaningful.some((t) => ["manager", "managers"].includes(t));
   const wantsSharedTechLead = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsRolePair && !wantsSharedPair && !wantsFootprintShare && wantsSharedRole &&
@@ -3979,7 +4028,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // a users/devices question. A bare group list with no metric
   // keeps the client-count answer below.
   const wantsGroupFootprint = wantsEdgeGroups.length > 0 &&
-    (footprintMetricAsk !== null ||
+    (footprintMetricAsk !== null || wantsBareShareRanking ||
       meaningful.some((t) => ["ratio", "ratios"].includes(t)));
   const clientFootprintById = new Map();
   if (wantsGroupFootprint || wantsStateFootprintTotal ||
@@ -4275,7 +4324,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const wantsFewestSum = meaningful.some((t) =>
         ["fewest", "least", "smallest", "lowest"].includes(t));
       const wantsMostSum = meaningful.some((t) =>
-        ["most", "biggest", "largest", "busiest", "highest"].includes(t));
+        ["most", "biggest", "largest", "busiest", "highest", "top"].includes(t));
       // Group average asks ("second city by average devices?",
       // "which stack has the highest average users?") rank by
       // per-client average, like the role-footprint branch;
@@ -4409,9 +4458,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           ? Math.round((combinedSum / grandTotal) * 1000) / 10 : 0;
         headline = `Top ${topN} ${group.label.toLowerCase()} by ${metric} (${topGroups.map((r) => `${r.name} ${r.sum}`).join("; ")}) hold ${combinedSum} of ${grandTotal} ${metric} combined (${sharePct.toFixed(1)}% of all ${metric}). `;
       }
+      // Share asks on a one-group-per-client partition (city,
+      // industry) carry each group's percentage of the total,
+      // like the role branch; multi-assignment groups
+      // (compliance) keep counts only, their sums would
+      // fabricate a denominator.
+      const groupShareTotal = sums.reduce((acc, r) => acc + r.sum, 0);
+      const showGroupShare = !wantsGroupAverage &&
+        meaningful.some((t) => ["share", "percentage", "percent",
+          "proportion"].includes(t)) &&
+        ["LOCATED_IN", "IN_INDUSTRY"].includes(group.type) &&
+        groupShareTotal > 0;
+      const groupSharePct = (v) =>
+        `${(Math.round((v / groupShareTotal) * 1000) / 10).toFixed(1)}% of all ${metric}`;
       parts.push(wantsGroupAverage
         ? `${headline}${group.label} by average ${metric} per client: ${rankedSums.map((r) => `${r.name} ${r.average} (${r.sum} total across ${r.rows.length} client${r.rows.length === 1 ? "" : "s"})`).join("; ")}.`
-        : `${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
+        : `${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum}${showGroupShare ? ` (${groupSharePct(r.sum)})` : ""} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
       continue;
     }
     const wantsFewest = meaningful.some((t) => ["fewest", "least"].includes(t));
@@ -4480,8 +4542,11 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       : meaningful.some((t) => ["users", "user", "biggest", "largest", "smallest", "sites", "site"].includes(t)) ? "users"
       // Bare "by ratio" ("last manager by ratio") names neither
       // metric; admit it on the devices-per-user convention so
-      // the ratio branches below can rank it.
-      : meaningful.some((t) => ["ratio", "ratios"].includes(t)) ? "devices" : null;
+      // the ratio branches below can rank it. Bare by-share
+      // ("top managers by share") admits the same way, share
+      // of total devices.
+      : meaningful.some((t) => ["ratio", "ratios"].includes(t)) ||
+          wantsBareShareRanking ? "devices" : null;
   const wantsFootprintRanking = footprintMetric !== null &&
     !wantsRegionCompare &&
     !wantsGroupFootprint && !wantsStateFootprintTotal &&
@@ -5133,7 +5198,12 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           const roleOrdinalWord = meaningful.find((t) => ROLE_ORDINALS[t]);
           const roleOrdinal = roleOrdinalWord
             ? ROLE_ORDINALS[roleOrdinalWord] : null;
-          let roleHeadline = `${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}).`;
+          const roleShare = meaningful.some((t) => ["share",
+            "percentage", "percent", "proportion"].includes(t)) &&
+            !wantsFootprintAverage && total > 0;
+          const roleSharePct = (v) =>
+            `${(Math.round((v / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric}`;
+          let roleHeadline = `${wantsFewest ? "Fewest" : "Most"} ${footprintMetric} by ${group.noun}: ${lead.holder} (${leadFigure}${roleShare ? `, ${roleSharePct(lead.sum)}` : ""}).`;
           // Reverse role footprint / share ("second last manager
           // by share of total devices", bare "last manager by
           // devices") counts distinct levels up from the bottom;
@@ -5214,7 +5284,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
               roleHeadline = `${capWord} distinct level by ${footprintMetric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
             }
           }
-          parts.push(`${roleHeadline} ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
+          parts.push(`${roleHeadline} ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum}${roleShare ? ` (${roleSharePct(h.sum)})` : ""} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
         }
       } else if (wantsClosest) {
         const benchmarkValue = benchmarkWord === "median"
