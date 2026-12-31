@@ -12703,3 +12703,37 @@ test('215) ask equal users/devices roster and metric-middle thresholds', (t) => 
   assert.match(ask('devices exceed users by at least 100').answer,
     /Clients with a device-user gap at least 100 \(1 of 10\): CL-002/);
 });
+
+test('216) ask tier both-metrics + share of total users, median maturity above/below roster', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Both metrics named: users total was dropped (only devices
+  // stated), and "share of total users" answered the unlabeled
+  // client-count share (60% for Tier 2, not 81.4% of users).
+  assert.match(
+    ask('how many users and devices per service tier, and what share of total users is each tier').answer,
+    /Tier 1 \(Foundation Care\) 1, 0\.9% of total users, 5 users, 7 devices \(CL-003 · Rossi Foundation\); Tier 2 \(Complete Care\) 6, 81\.4% of total users, 460 users, 700 devices/);
+  assert.match(
+    ask('users and devices by tier, share of total devices').answer,
+    /Tier 2 \(Complete Care\) 6, 81\.1% of total devices, 460 users, 700 devices/);
+  // Guards: single-metric and plain share forms keep readings.
+  assert.match(ask('clients by tier, share').answer,
+    /Tier 2 \(Complete Care\) 6, 60%/);
+  assert.match(ask('devices by tier').answer,
+    /Tier 2 \(Complete Care\) 6, 700 devices/);
+
+  // Median maturity dropped the above/below roster asked for.
+  assert.match(
+    ask('what is the median maturity score, and which clients are above the median').answer,
+    /Median maturity: 3\/5 across 10 clients \(average 2\.9\/5\)\. Clients above the median \(4\): CL-001 · Rossi Fabrication 4\/5; CL-005 · MacLeod & Lindgren Engineering 4\/5; CL-006 · Westbrook Wellness Clinic 4\/5; CL-008 · Juniper Machining 4\/5\./);
+  assert.match(
+    ask('median maturity, clients below the median').answer,
+    /Clients below the median \(4\): CL-002 · Alder Manufacturing 2\/5; CL-003 · Rossi Foundation 1\/5; CL-004 · Birchfieldline Hotel 2\/5; CL-009 · Clearwaterline Chartered Accountants 2\/5\./);
+  // Guard: bare median keeps its short reading.
+  assert.match(ask('median maturity').answer,
+    /^Median maturity: 3\/5 across 10 clients \(average 2\.9\/5\)\.$/);
+});

@@ -13872,6 +13872,22 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     }).filter((r) => r.ratio !== null) : [];
     const fmtTierRatio = (r) =>
       (Math.round(r.ratio * 100) / 100).toFixed(2);
+    // Both metrics named ("users and devices per tier") states
+    // both totals; before, only devices (the first metric
+    // checked) appeared and the users total was dropped. A
+    // "share of total users/devices" ask shares that metric's
+    // total, labelled; before, the client-count share answered
+    // unlabeled, reading as the users share asked for.
+    const bothTierMetrics = !tierRatio && has("devices", "device")
+      && has("users", "user");
+    const shareMetric = wantsShare
+      ? (/\bshare of (?:total )?users\b/.test(lower) ? "users"
+        : /\bshare of (?:total )?devices\b/.test(lower) ? "devices"
+        : null)
+      : null;
+    const shareMetricTotal = shareMetric
+      ? applyState(scoped).reduce((sum, r) => sum + r[shareMetric], 0)
+      : 0;
     const parts = tiers.map((tier) => {
       const inTier = applyState(scoped.filter((r) => r.tier === tier));
       const name = rows.find((r) => r.tier === tier)?.tierName || "";
@@ -13880,9 +13896,13 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? (ratioRow
           ? `, ${ratioRow.numTotal} ${tierRatio.num}, ${ratioRow.denTotal} ${tierRatio.den}, ${fmtTierRatio(ratioRow)} ${tierRatioLabel}`
           : "")
+        : bothTierMetrics
+        ? `, ${inTier.reduce((sum, r) => sum + r.users, 0)} users, ${inTier.reduce((sum, r) => sum + r.devices, 0)} devices${profileStatPart(inTier)}`
         : metric
         ? `, ${inTier.reduce((sum, r) => sum + r[metric], 0)} ${metric}${profileStatPart(inTier)}` : "";
-      const sharePart = wantsShare
+      const sharePart = shareMetric
+        ? `, ${sharePercent(inTier.reduce((sum, r) => sum + r[shareMetric], 0), shareMetricTotal)} of total ${shareMetric}`
+        : wantsShare
         ? `, ${sharePercent(inTier.length, scoped.length)}` : "";
       return `Tier ${tier} (${name}) ${inTier.length}${sharePart}${metricPart} (${listOf(inTier)})`;
     });
@@ -14143,8 +14163,16 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? scores[mid] : (scores[mid - 1] + scores[mid]) / 2;
       const avg = Math.round((scores.reduce((sum, v) => sum + v, 0)
         / scores.length) * 100) / 100;
+      // "which clients are above/below the median" names that
+      // side of the median too; before, only the median score
+      // answered and the roster asked for was dropped.
+      const sidePart = (word, list) => has(word)
+        ? ` Clients ${word} the median (${list.length}): ${list.length ? list.map((r) => `${r.label} ${r.maturity}/5`).join("; ") : "none"}.`
+        : "";
       return finish(
-        `Median maturity${scopeSuffix}: ${median}/5 across ${pool.length} clients (average ${avg}/5).`,
+        `Median maturity${scopeSuffix}: ${median}/5 across ${pool.length} clients (average ${avg}/5).`
+        + sidePart("above", pool.filter((r) => r.maturity > median))
+        + sidePart("below", pool.filter((r) => r.maturity < median)),
         pool);
     }
     // Top/bottom-N slice by score ("top 3 clients by maturity",
