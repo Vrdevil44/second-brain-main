@@ -15,11 +15,11 @@
 
   function paint() {
     let state = 'live'; let text = 'LIVE';
-    if (!open && failures >= 3) { state = 'off'; text = 'BOX OFFLINE'; }
+    if (!open && failures >= 3) { state = 'off'; text = (/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search)) ? 'DEMO' : 'BOX OFFLINE'; }
     else if (!open) { state = 'retry'; text = 'RECONNECTING'; }
     chip.dataset.state = state; chip.textContent = text;
     chip.title = state === 'live' ? 'Connected to ' + base + '. Last event ' + Math.max(0, Math.round((Date.now() - lastAt) / 1000)) + 's ago. Changes show without a reload.'
-      : state === 'retry' ? 'Lost the stream, retrying. What you see may be out of date.' : 'The box is not answering. You are looking at the baked synthetic graph.';
+      : state === 'retry' ? 'Lost the stream, retrying. What you see may be out of date.' : ((/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search)) ? 'Public demo: a recorded synthetic copy. No live backend is attached.' : 'The box is not answering. You are looking at the baked synthetic graph.');
   }
   let docT = null;
   function connect() {

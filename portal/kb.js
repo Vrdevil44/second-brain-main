@@ -62,7 +62,39 @@
 
   /* ---------- chrome ---------- */
   const modeEl = document.getElementById('dx-mode');
-  function chip() { const age = Math.round((Date.now() - lastEvt) / 1000); const ok = streamState === 'open'; modeEl.textContent = (ok ? 'LIVE' : streamState === 'down' ? 'BOX OFFLINE' : 'RECONNECTING') + (beat != null ? ' · beat ' + beat : '') + ' · data ' + age + 's old'; modeEl.className = 'dx-badge ' + (ok ? 'on' : 'off'); }
+  // Verification flow: review queue with filter, bulk verify, age and a clear statement of what changes.
+  const vf = { org: '', limit: 8, sel: new Set(), busy: false };
+  function ageWords(iso) { const t = Date.parse(iso || ''); if (!t) return 'never reviewed'; const dd = Math.floor((Date.now() - t) / 86400000); return dd <= 0 ? 'updated today' : dd === 1 ? 'updated yesterday' : 'updated ' + dd + ' days ago'; }
+  function renderVerify(D, ver, dt, d, vp) {
+    const all = dt.all || d.documents || 0;
+    const queue = D.drafts.filter((x) => !vf.org || x.orgName === vf.org);
+    const shown = queue.slice(0, vf.limit);
+    const orgs = [...new Set(D.drafts.map((x) => x.orgName))].sort();
+    for (const id of [...vf.sel]) if (!D.drafts.some((x) => x.docId === id)) vf.sel.delete(id);
+    const head = el('div', { class: 'kb-verhead' },
+      el('div', { class: 'kb-bigpct' }, el('b', { text: Math.round(vp) + '%' }), el('span', { text: ver + ' of ' + all + ' verified' })), bar(vp));
+    const why = el('p', { class: 'dx-muted kb-tiny', text: 'Verified means a person checked the document against reality. Freshness only rises as documents are verified or open questions are answered.' });
+    const sel = el('select', { 'aria-label': 'Filter by organisation', onchange: (e) => { vf.org = e.target.value; vf.limit = 8; vf.sel.clear(); renderVerify(D, ver, dt, d, vp); } },
+      el('option', { value: '', text: 'All organisations (' + D.drafts.length + ')' }), ...orgs.map((o) => el('option', { value: o, text: o + ' (' + D.drafts.filter((x) => x.orgName === o).length + ')', selected: o === vf.org ? 'selected' : null })));
+    const status = el('div', { class: 'dx-muted kb-tiny', role: 'status' });
+    const bulk = el('button', { type: 'button', class: 'dx-btn dx-primary', text: 'Verify selected (' + vf.sel.size + ')', disabled: vf.sel.size ? null : 'disabled', 'aria-label': 'Verify ' + vf.sel.size + ' selected documents',
+      onclick: async () => {
+        if (vf.busy || !vf.sel.size) return; vf.busy = true; const ids = [...vf.sel]; let ok = 0, bad = 0;
+        for (const id of ids) { status.textContent = 'Verifying ' + (ok + bad + 1) + ' of ' + ids.length + '...'; try { await api('/api/doc/documents/' + encodeURIComponent(id), { method: 'PATCH', body: { status: 'verified', reason: 'Reviewed in Knowledge Base' } }); ok++; vf.sel.delete(id); } catch (er) { bad++; } }
+        vf.busy = false; toast('Verified ' + ok + (bad ? ', ' + bad + ' failed' : '') + '. Verified documents: ' + (ver + ok) + ' of ' + all + '.'); await refresh();
+      } });
+    const selVisible = el('button', { type: 'button', class: 'dx-btn', text: 'Select shown', onclick: () => { shown.forEach((x) => vf.sel.add(x.docId)); renderVerify(D, ver, dt, d, vp); } });
+    const clear = el('button', { type: 'button', class: 'dx-btn', text: 'Clear', onclick: () => { vf.sel.clear(); renderVerify(D, ver, dt, d, vp); } });
+    const change = el('p', { class: 'dx-muted kb-tiny', text: vf.sel.size ? 'This marks ' + vf.sel.size + ' document' + (vf.sel.size === 1 ? '' : 's') + ' verified and keeps a new revision of each. The old version stays in history, so a document can go back to draft from Docs.' : 'Pick documents to verify together, or verify one at a time.' });
+    const rows = shown.map((x) => el('div', { class: 'kb-vrow' },
+      el('input', { type: 'checkbox', 'aria-label': 'Select ' + x.title, checked: vf.sel.has(x.docId) ? 'checked' : null, onchange: (e) => { if (e.target.checked) vf.sel.add(x.docId); else vf.sel.delete(x.docId); renderVerify(D, ver, dt, d, vp); } }),
+      el('div', {}, el('strong', { text: x.title }), el('div', { class: 'dx-muted kb-tiny', text: x.orgName + ' · ' + x.domain + ' · ' + x.status + ' · ' + ageWords(x.updatedAt) })),
+      el('button', { type: 'button', class: 'dx-btn kb-vbtn', text: 'Verify', 'aria-label': 'Verify ' + x.title, onclick: async (e) => { e.currentTarget.disabled = true; try { await api('/api/doc/documents/' + encodeURIComponent(x.docId), { method: 'PATCH', body: { status: 'verified', reason: 'Reviewed in Knowledge Base' } }); toast('Verified "' + x.title + '". Verified documents: ' + (ver + 1) + ' of ' + all + '.'); await refresh(); } catch (er) { e.currentTarget.disabled = false; toast('Could not verify: ' + er.message); } } })));
+    const more = queue.length > shown.length ? el('button', { type: 'button', class: 'dx-btn', text: 'Show ' + Math.min(8, queue.length - shown.length) + ' more (' + (queue.length - shown.length) + ' left)', onclick: () => { vf.limit += 8; renderVerify(D, ver, dt, d, vp); } }) : null;
+    R.sec.verify.replaceChildren(head, why, el('div', { class: 'kb-vtools' }, sel, selVisible, clear, bulk), change, status,
+      el('div', { class: 'kb-vlist' }, rows.length ? rows : [el('p', { class: 'dx-muted', text: queue.length ? '' : 'Nothing waiting for review.' })]), ...(more ? [more] : []));
+  }
+  function chip() { const age = Math.round((Date.now() - lastEvt) / 1000); const ok = streamState === 'open'; if (!ok && streamState === 'down' && (/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search))) { modeEl.textContent = 'DEMO · recorded synthetic copy'; modeEl.className = 'dx-badge off'; return; } modeEl.textContent = (ok ? 'LIVE' : streamState === 'down' ? ((/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search)) ? 'DEMO' : 'BOX OFFLINE') : 'RECONNECTING') + (beat != null ? ' · beat ' + beat : '') + ' · data ' + age + 's old'; modeEl.className = 'dx-badge ' + (ok ? 'on' : 'off'); }
   setInterval(chip, 1000);
   document.getElementById('kb-docs').addEventListener('click', (e) => { const on = document.body.classList.toggle('show-docs'); e.currentTarget.setAttribute('aria-pressed', String(on)); e.currentTarget.textContent = on ? 'Hide docs' : 'Show docs'; });
 
@@ -198,8 +230,7 @@
       rows.length ? el('div', { class: 'kb-types' }, ...rows.map(([k, v]) => el('div', { class: 'kb-act' }, el('span', { text: k }), bar((v / mxT) * 100), el('strong', { text: nf.format(v) })))) : el('p', { class: 'dx-muted', text: 'Type breakdown needs /api/v2/counts.' }));
     // verification (D10)
     const vp = ver / tot * 100; const dr = D.drafts.slice(0, 5);
-    R.sec.verify.replaceChildren(el('div', { class: 'kb-verhead' }, el('div', { class: 'kb-bigpct' }, el('b', { text: Math.round(vp) + '%' }), el('span', { text: ver + ' of ' + (dt.all || d.documents) + ' verified' })), bar(vp)),
-      el('div', { class: 'kb-vlist' }, dr.length ? dr.map((x) => el('div', { class: 'kb-vrow' }, el('div', {}, el('strong', { text: x.title }), el('div', { class: 'dx-muted kb-tiny', text: x.orgName + ' · ' + x.domain + ' · ' + x.status })), el('button', { type: 'button', class: 'dx-btn kb-vbtn', text: 'Verify', 'aria-label': 'Verify ' + x.title, onclick: async (e) => { e.currentTarget.disabled = true; try { await api('/api/doc/documents/' + encodeURIComponent(x.docId), { method: 'PATCH', body: { status: 'verified', reason: 'Reviewed in Knowledge Base' } }); toast('Verified "' + x.title + '". Verified documents: ' + (ver + 1) + ' of ' + (dt.all || d.documents) + '.'); await refresh(); } catch (er) { e.currentTarget.disabled = false; toast('Could not verify: ' + er.message); } } }))) : [el('p', { class: 'dx-muted', text: 'Nothing waiting for review.' })]));
+    renderVerify(D, ver, dt, d, vp);
     // growth
     R.sec.growth.replaceChildren(chart(D.g.points || [], D.g.totalEvents), el('div', { class: 'dx-muted', text: nf.format(D.g.totalEvents || 0) + ' events in range (client updates, dumps, document revisions). Source: backend event log.' }));
     // findings (filter null cleanly so DOM replaceChildren never renders literal "null")
