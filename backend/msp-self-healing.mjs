@@ -11119,6 +11119,48 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const wantsShare = has("share") || wantsPercentageAsk(tokens);
   const listOf = (list) => list.length
     ? list.map((r) => r.label).join("; ") : "none";
+  // Average/median beside a profile group ("clients by tier
+  // median devices", "tier 2 average devices", "clients by
+  // maturity average devices", "clients by status median
+  // users") states the per-client figure for each group,
+  // mirroring the region/sites forms; before, the distribution
+  // stated only counts/totals and the average/median asked for
+  // never appeared (the maturity form even answered the
+  // average maturity score instead).
+  const profileMetric = has("devices", "device") ? "devices"
+    : has("users", "user") ? "users" : null;
+  const wantsProfileAverage = has("average", "mean", "avg");
+  const wantsProfileMedian = has("median");
+  const profileStatPart = (list) => {
+    if (!profileMetric || (!wantsProfileAverage && !wantsProfileMedian)) return "";
+    if (!list.length) {
+      return `, no ${wantsProfileAverage ? "average" : "median"} ${profileMetric} to report`;
+    }
+    const values = list.map((r) => r[profileMetric]).sort((a, b) => a - b);
+    const average = (Math.round(
+      (values.reduce((sum, v) => sum + v, 0) / list.length) * 10) / 10).toFixed(1);
+    const median = list.length % 2
+      ? values[(list.length - 1) / 2]
+      : (values[list.length / 2 - 1] + values[list.length / 2]) / 2;
+    return wantsProfileAverage && wantsProfileMedian
+      ? `, average ${average} ${profileMetric} per client, median ${median}`
+      : wantsProfileAverage
+        ? `, average ${average} ${profileMetric} per client`
+        : `, median ${median} ${profileMetric} per client`;
+  };
+  const profileMetricSentence = (list) => {
+    if (!profileMetric) return "";
+    const stat = profileStatPart(list);
+    const statSentence = stat
+      ? ` ${stat.slice(2, 3).toUpperCase()}${stat.slice(3)}.` : "";
+    return ` Total ${profileMetric} across those ${list.length} clients: `
+      + `${list.reduce((sum, r) => sum + r[profileMetric], 0)} of `
+      + `${scoped.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric} `
+      + `(${sharePercent(
+        list.reduce((sum, r) => sum + r[profileMetric], 0),
+        scoped.reduce((sum, r) => sum + r[profileMetric], 0))}).`
+      + statSentence;
+  };
   const finish = (text, shown) => ({
     text,
     clientIds: shown.map((r) => r.shortId),
@@ -11240,16 +11282,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       // summed footprint and its share of the scoped total,
       // not just the client-count share; before, the count
       // answered and the server doc fallback then replaced it.
-      const tierMetric = has("devices", "device") ? "devices"
-        : has("users", "user") ? "users" : null;
-      const metricSentence = tierMetric
-        ? ` Total ${tierMetric} across those ${shown.length} clients: `
-          + `${shown.reduce((sum, r) => sum + r[tierMetric], 0)} of `
-          + `${scoped.reduce((sum, r) => sum + r[tierMetric], 0)} ${tierMetric} `
-          + `(${sharePercent(
-            shown.reduce((sum, r) => sum + r[tierMetric], 0),
-            scoped.reduce((sum, r) => sum + r[tierMetric], 0))}).`
-        : "";
+      const metricSentence = profileMetricSentence(shown);
       return finish(`${subject} (${count}): ${body}.${metricSentence}`, shown);
     }
     // Distribution: every tier with its clients; a metric word
@@ -11261,7 +11294,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const inTier = applyState(scoped.filter((r) => r.tier === tier));
       const name = scoped.find((r) => r.tier === tier)?.tierName || "";
       const metricPart = metric
-        ? `, ${inTier.reduce((sum, r) => sum + r[metric], 0)} ${metric}` : "";
+        ? `, ${inTier.reduce((sum, r) => sum + r[metric], 0)} ${metric}${profileStatPart(inTier)}` : "";
       const sharePart = wantsShare
         ? `, ${sharePercent(inTier.length, scoped.length)}` : "";
       return `Tier ${tier} (${name}) ${inTier.length}${sharePart}${metricPart} (${listOf(inTier)})`;
@@ -11281,11 +11314,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
         : `${shown.length} of ${scoped.length}`;
       return finish(
-        `Maturity ${score}/5 ${statePart}clients${scopeSuffix} (${count}): ${listOf(shown)}.`,
+        `Maturity ${score}/5 ${statePart}clients${scopeSuffix} (${count}): ${listOf(shown)}.${profileMetricSentence(shown)}`,
         shown);
     }
     const pool = applyState(scoped);
-    if (has("average", "avg", "mean")) {
+    // "clients by maturity average devices" wants the average
+    // devices per maturity group, not the average maturity
+    // score; the score form keeps its reading only when no
+    // devices/users metric is named.
+    if (has("average", "avg", "mean") && !profileMetric) {
       const avg = pool.length
         ? Math.round((pool.reduce((sum, r) => sum + r.maturity, 0) / pool.length) * 100) / 100
         : 0;
@@ -11317,7 +11354,9 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       // distribution; before, counts only, no percentage.
       const sharePart = wantsShare
         ? `, ${sharePercent(atScore.length, scoped.length)}` : "";
-      return `${score}/5 ${atScore.length}${sharePart} (${listOf(atScore)})`;
+      const metricPart = profileMetric
+        ? `, ${atScore.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(atScore)}` : "";
+      return `${score}/5 ${atScore.length}${sharePart}${metricPart} (${listOf(atScore)})`;
     });
     return finish(`Clients by maturity${scopeSuffix}: ${parts.join("; ")}.`, pool);
   }
@@ -11344,13 +11383,15 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // contract-status distribution with each slice stated,
     // mirroring tier/maturity share; before, the expiry list
     // answered and the share word was dropped.
-    if (wantsShare && !startAsk
+    if ((wantsShare || (has("by") && profileMetric)) && !startAsk
       && !has("earliest", "first", "pehle", "soonest", "jaldi", "next",
         "latest", "last", "baad", "furthest")) {
       const statuses = [...new Set(pool.map((r) => r.status))];
       const parts = statuses.map((status) => {
         const atStatus = pool.filter((r) => r.status === status);
-        return `${status} ${atStatus.length}, ${sharePercent(atStatus.length, pool.length)} (${listOf(atStatus)})`;
+        const metricPart = profileMetric
+          ? `, ${atStatus.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(atStatus)}` : "";
+        return `${status} ${atStatus.length}, ${sharePercent(atStatus.length, pool.length)}${metricPart} (${listOf(atStatus)})`;
       });
       return finish(
         `Clients by contract status${scopeSuffix}: ${parts.length ? parts.join("; ") : "none"}.`,
@@ -11472,7 +11513,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const count = wantsShare
       ? `${sharePercent(shown.length, scoped.length)}, ${shown.length} of ${scoped.length}`
       : `${shown.length} of ${scoped.length}`;
-    return finish(`${wanted} clients${scopeSuffix} (${count}): ${listOf(shown)}.`, shown);
+    return finish(`${wanted} clients${scopeSuffix} (${count}): ${listOf(shown)}.${profileMetricSentence(shown)}`, shown);
   }
   const statuses = [...new Set(pool.map((r) => r.status))];
   const parts = statuses.map((status) => {
@@ -11484,7 +11525,9 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // plain roster or fleet totals answered instead.
     const sharePart = wantsShare
       ? `, ${sharePercent(inStatus.length, pool.length)}` : "";
-    return `${status} ${inStatus.length}${sharePart} (${listOf(inStatus)})`;
+    const metricPart = profileMetric
+      ? `, ${inStatus.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(inStatus)}` : "";
+    return `${status} ${inStatus.length}${sharePart}${metricPart} (${listOf(inStatus)})`;
   });
   return finish(`Clients by status${scopeSuffix}: ${parts.length ? parts.join("; ") : "none"}.`, pool);
 }

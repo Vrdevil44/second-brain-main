@@ -9668,3 +9668,48 @@ test('145) ask average/median beside region, bare state, and sites in every scop
   assert.match(ask('average maturity').answer,
     /Average maturity: 2\.9\/5 across 10 clients\.$/);
 });
+
+test('146) ask average/median beside profile groups states per-group figure', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-146-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: Tier 2 is 6 clients, 700
+  // devices (average 116.7, median 72), 460 users (median
+  // 52.5); Tier 3 average/median devices 47; maturity 4/5 is
+  // 4 clients, 184 devices (average 46.0); maturity groups
+  // 3/5 average 138.0, 2/5 average 132.0; Active and steady
+  // median users 41.5; BC Tier 2 median devices 43. Before,
+  // profile distributions stated only counts/totals and the
+  // average/median asked for never appeared; "clients by
+  // maturity average devices" even answered the average
+  // maturity score instead.
+  assert.match(ask('clients by tier median devices').answer,
+    /Tier 2 \(Complete Care\) 6, 700 devices, median 72 devices per client .*; Tier 3 \(Advanced Care\) 2, 94 devices, median 47 devices per client/);
+  assert.match(ask('clients by tier average devices').answer,
+    /Tier 2 \(Complete Care\) 6, 700 devices, average 116\.7 devices per client/);
+  assert.match(ask('tier 2 average devices').answer,
+    /Total devices across those 6 clients: 700 of 863 devices \(81\.1%\)\. Average 116\.7 devices per client\.$/);
+  assert.match(ask('tier 2 median users').answer,
+    /Total users across those 6 clients: 460 of 565 users \(81\.4%\)\. Median 52\.5 users per client\.$/);
+  assert.match(ask('maturity 4 average devices').answer,
+    /Total devices across those 4 clients: 184 of 863 devices \(21\.3%\)\. Average 46\.0 devices per client\.$/);
+  assert.match(ask('clients by maturity average devices').answer,
+    /^Clients by maturity: 4\/5 4, 184 devices, average 46\.0 devices per client .*; 3\/5 2, 276 devices, average 138\.0 devices per client .*; 2\/5 3, 396 devices, average 132\.0 devices per client/);
+  assert.match(ask('clients by status median users').answer,
+    /Active and steady 8, 521 users, median 41\.5 users per client/);
+  assert.match(ask('at-risk average devices').answer,
+    /Total devices across those 1 clients: 58 of 863 devices \(6\.7%\)\. Average 58\.0 devices per client\.$/);
+  assert.match(ask('clients by contract status average devices').answer,
+    /^Clients by contract status: Active and steady 8, 80%, 798 devices, average 99\.8 devices per client/);
+  assert.match(ask('BC clients by tier median devices').answer,
+    /Tier 2 \(Complete Care\) 4, 362 devices, median 43 devices per client/);
+  // Guards: plain distribution, average-maturity score and
+  // plain tier total forms keep their exact readings.
+  assert.doesNotMatch(ask('clients by tier').answer, /average|median/);
+  assert.match(ask('average maturity').answer,
+    /Average maturity: 2\.9\/5 across 10 clients\.$/);
+  assert.doesNotMatch(ask('tier 2 clients total devices').answer,
+    /Average .* per client/);
+});
