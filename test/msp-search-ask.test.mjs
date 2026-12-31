@@ -8133,3 +8133,31 @@ test('107) ask bare verified clients roster/count and bare managers clients', (t
   assert.match(ask('managers by clients').answer,
     /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
 });
+
+test('108) ask bare count forms answer counts exclusive', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-bare-count-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Bare count forms printed the totals but trailed a generic
+  // matched list and a stray industry card. QA-derived from
+  // graph.json: 10 clients, 45 nodes, 81 facts, 90 relations,
+  // 7 domains.
+  for (const q of ['clients count', 'client count', 'records count',
+    'nodes count', 'node count', 'things count', 'facts count',
+    'domains count', 'domain count', 'count', 'counts']) {
+    assert.match(ask(q).answer,
+      /Counts: 10 clients, 45 nodes, 81 facts, 90 relations, 7 domains \(topics 12, projects 10, people 9, patterns 5, places 5, library 3, systems 1\)\./, q);
+    assert.doesNotMatch(ask(q).answer, /Matched \d+ synthetic/, q);
+  }
+  // Guards: state, group and ranking count forms keep paths.
+  assert.match(ask('verified count').answer,
+    /Verified clients total \(10 of 10/);
+  assert.match(ask('flagged clients count').answer,
+    /Needs attention \(10 flagged, oldest first\)/);
+  assert.match(ask('managers count').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  assert.match(ask('relations count').answer, /Relation types \(11\):/);
+});

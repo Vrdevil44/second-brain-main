@@ -3956,6 +3956,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.every((t) => ["verified", "clients", "client", "records",
       "record", "total", "count", "counts", "many", "number", "list",
       "give", "please", "kindly", "once", "just", "only"].includes(t));
+  // Bare count ask ("clients count", "nodes count", "facts
+  // count", "domains count", plain "count") wants the counts
+  // themselves; before, the aggregate totals printed but the
+  // answer was not exclusive, so token search trailed a generic
+  // matched list and a stray industry card. Token-set guard
+  // keeps state/group/ranking count forms on their own paths.
+  const wantsBareCount =
+    meaningful.some((t) => ["count", "counts"].includes(t)) &&
+    meaningful.every((t) => ["count", "counts", "clients", "client",
+      "records", "record", "nodes", "node", "things", "thing",
+      "facts", "fact", "domains", "domain"].includes(t));
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
   // a stray systems node never named them. Coverage asks ("no tech
@@ -5866,7 +5877,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(`${verdict}. ${sides.map(describeSide).join("; ")}.`);
     }
   }
-  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsVerifiedList || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || Boolean(queueSlice) || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
+  const exclusive = Boolean(stateGroupAsk) || Boolean(stateGroupFootprintAsk) || wantsRolePair || wantsVerifiedWindow || wantsRegionCompare || wantsAttention || wantsQuestions || wantsOldest || wantsNewest || wantsLastVerified || wantsManagerRanking || wantsManagerList || wantsRelationTypes || wantsClientList || wantsChanges || wantsHelp || wantsMissingList || wantsStatusList || wantsDomainList || wantsOverview || wantsDataAge || roleCoverage.length > 0 || wantsCompleteList || wantsUnverifiedList || wantsVerifiedList || wantsBareCount || wantsTechLeadList || wantsClientSizeRanking || wantsNodeConnectionRanking || wantsVerification || wantsEdgeGroups.length > 0 || wantsFootprintRanking || wantsStateFootprintTotal || wantsSharedManager || wantsSharedTechLead || wantsSharedPair || wantsBothRoles || wantsRecordAgeStats || wantsPercentage || combinedStates || wantsStateDifference || wantsCallFirst || wantsQueuePosition || wantsQueueList || Boolean(queueSlice) || wantsVerifiedRoster || wantsMostOpenQuestions || verifiedCompletenessAsk;
   if (exclusive && evaluatedRecords.length) {
     const ageOf = (r) => (r.ageDays === null ? Number.MAX_SAFE_INTEGER : r.ageDays);
     const oldestFirst = [...evaluatedRecords].sort((a, b) =>
@@ -6761,6 +6772,9 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       parts.push(verified.length
         ? `${countAsk ? "Verified clients total" : "Verified records"} (${verified.length} of ${oldestFirst.length}, every listed record has a verified date): ${verified.map((r) => r.label).join("; ")}.`
         : `No records are verified: every record is unverified (0 of ${oldestFirst.length}).`);
+    }
+    if (wantsBareCount) {
+      parts.push(`Counts: ${summary.totalRecords} clients, ${nodes.length} nodes, ${factCount} facts, ${edges.length} relations, ${domainCounts.size} domains (${domainPart}).`);
     }
     // A verified-window ask ("December 2026 mein kitne clients
     // verify hue?") carries the verify token but wants the
