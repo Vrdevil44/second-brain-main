@@ -5329,7 +5329,26 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const groupOrdinal = groupOrdinalWord ? GROUP_ORDINALS[groupOrdinalWord] : null;
       const groupReverse = reverseOrdinal(group.words);
       let headline = "";
-      if (bottomN && bottomN >= 1 && !groupReverse) {
+      // Threshold group asks ("cities with more than 100
+      // users", "stacks with fewer than 50 devices") want the
+      // groups whose summed footprint passes the comparison;
+      // before, the threshold was dropped and the full ranking
+      // answered with no filter stated.
+      const groupThreshold = !wantsGroupAverage && !wantsGroupMedian
+        && !groupOrdinal && !groupReverse
+        ? cleanQ.toLowerCase().match(
+          /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/)
+        : null;
+      if (groupThreshold && groupThreshold[3].startsWith(metric.slice(0, -1))) {
+        const phrase = groupThreshold[1];
+        const n = Number(groupThreshold[2].replace(/,/g, ""));
+        const passes = (v) => phrase === "exactly" ? v === n
+          : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
+          : phrase === "at least" ? v >= n
+          : phrase === "at most" ? v <= n : v < n;
+        const shown = rankedSums.filter((r) => passes(r.sum));
+        headline = `${group.label} with ${phrase} ${n} ${metric} (${shown.length} of ${sums.length}): ${shown.length ? shown.map((r) => `${r.name} ${r.sum}`).join("; ") : "none"}. `;
+      } else if (bottomN && bottomN >= 1 && !groupReverse) {
         const ascending = [...rankedSums].reverse();
         const shown = bottomSlice(ascending, groupValue);
         const tieNote = shown.length > bottomN
@@ -6197,7 +6216,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           // asks also carry the percentage of the total.
           const roleReverse = reverseOrdinal(
             group.noun === "manager" ? ["manager", "managers"] : ["tech"]);
-          if (bottomN && bottomN >= 1 && !roleReverse) {
+          if (thresholdMatch && Number.isFinite(thresholdValue)
+            && !wantsFootprintAverage && !wantsFootprintMedian
+            && !roleOrdinal && !roleReverse && !topN && !bottomN) {
+            // Threshold holder asks ("managers with more than
+            // 100 users", "tech leads with fewer than 50
+            // devices") want holders whose summed footprint
+            // passes the comparison; before, the threshold was
+            // dropped and the most-users headline answered.
+            const passes = (v) => thresholdMatch.op === "gt" ? v > thresholdValue
+              : thresholdMatch.op === "gte" ? v >= thresholdValue
+              : thresholdMatch.op === "lt" ? v < thresholdValue
+              : v <= thresholdValue;
+            const shown = holders.filter((h) => passes(h.sum));
+            roleHeadline = `${group.plural} with ${thresholdMatch.phrase} ${thresholdValue} ${footprintMetric} (${shown.length} of ${holders.length}): ${shown.length ? shown.map((h) => `${h.holder} ${h.sum}`).join("; ") : "none"}.`;
+          } else if (bottomN && bottomN >= 1 && !roleReverse) {
             const valueOf = (h) => wantsFootprintAverage ? h.average : h.sum;
             const ascending = [...holders].sort((a, b) =>
               (valueOf(a) - valueOf(b)) || a.holder.localeCompare(b.holder));
@@ -11471,8 +11504,46 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? `, ${sharePercent(inTier.length, scoped.length)}` : "";
       return `Tier ${tier} (${name}) ${inTier.length}${sharePart}${metricPart} (${listOf(inTier)})`;
     });
+    // Metric winner / threshold beside the distribution
+    // ("which tier has the most users?", "tiers with more
+    // than 100 users") names the winning or passing tiers
+    // first, like the sites-by-tier form; before, only the
+    // distribution answered and the superlative/threshold
+    // was dropped.
+    let tierHeadline = "";
+    if (metric && !has("average", "avg", "mean", "median",
+      "second", "third", "fourth", "fifth", "last")) {
+      const tierRows = tiers.map((tier) => {
+        const inTier = applyState(scoped.filter((r) => r.tier === tier));
+        return { tier, name: scoped.find((r) => r.tier === tier)?.tierName || "",
+          clients: inTier.length,
+          sum: inTier.reduce((sum, r) => sum + r[metric], 0) };
+      });
+      const tierThreshold = lower.match(
+        /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
+      if (tierThreshold && tierThreshold[3].startsWith(metric.slice(0, -1))) {
+        const phrase = tierThreshold[1];
+        const n = Number(tierThreshold[2].replace(/,/g, ""));
+        const passes = (v) => phrase === "exactly" ? v === n
+          : ["more than", "greater than", "over", "above"].includes(phrase) ? v > n
+          : phrase === "at least" ? v >= n
+          : phrase === "at most" ? v <= n : v < n;
+        const shown = tierRows.filter((r) => passes(r.sum))
+          .sort((a, b) => b.sum - a.sum);
+        tierHeadline = `Tiers with ${phrase} ${n} ${metric} (${shown.length} of ${tierRows.length}): ${shown.length ? shown.map((r) => `Tier ${r.tier} (${r.name}) ${r.sum} ${metric} across ${r.clients} client${r.clients === 1 ? "" : "s"}`).join("; ") : "none"}. `;
+      } else if (has("most", "highest", "largest", "biggest", "sabse")
+        || has("fewest", "least", "lowest", "smallest", "kam")) {
+        const fewest = has("fewest", "least", "lowest", "smallest", "kam")
+          && !has("most", "highest", "largest", "biggest", "sabse");
+        const edge = fewest
+          ? Math.min(...tierRows.map((r) => r.sum))
+          : Math.max(...tierRows.map((r) => r.sum));
+        const leaders = tierRows.filter((r) => r.sum === edge);
+        tierHeadline = `${fewest ? "Fewest" : "Most"} ${metric} by tier: ${leaders.map((r) => `Tier ${r.tier} (${r.name})`).join(" and ")} (${edge} ${metric} total${leaders.length > 1 ? " each" : ` across ${leaders[0].clients} client${leaders[0].clients === 1 ? "" : "s"}`}). `;
+      }
+    }
     return finish(
-      `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients by tier${scopeSuffix}: ${parts.join("; ")}.`,
+      `${tierHeadline}${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients by tier${scopeSuffix}: ${parts.join("; ")}.`,
       applyState(scoped));
   }
 

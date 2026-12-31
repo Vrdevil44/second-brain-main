@@ -10026,3 +10026,43 @@ test('153) ask group sites by stack and tier', (t) => {
   assert.match(ask('which industry has the most sites?').answer,
     /^Most sites per industry: Healthcare and dental \(6 sites total\)\./);
 });
+
+test('154) ask holder/group threshold and tier metric winner', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-154-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived: managers Tom Becker 187, Kevin Nakamura 164,
+  // Lucia Fernandez 128, Harpreet Gill 86 users; cities Metro
+  // Vancouver 268, Calgary 207 (2 of 5 over 100); stacks
+  // Harbour Standard 230, Appliance Continuity 225 (2 of 5
+  // over 100); tiers Tier 2 460 users / 700 devices across 6
+  // clients, Tier 3 60, Tier 4 40, Tier 1 5. Before, holder
+  // and group thresholds were dropped (full ranking, no
+  // filter stated) and tier most-users answered only the
+  // distribution with no winner named.
+  assert.match(ask('managers with more than 100 users').answer,
+    /Managers with more than 100 users \(3 of 4\): Tom Becker 187; Kevin Nakamura 164; Lucia Fernandez 128\. Managers by total users:/);
+  assert.match(ask('managers with fewer than 100 users').answer,
+    /Managers with fewer than 100 users \(1 of 4\): Harpreet Gill 86\./);
+  assert.match(ask('cities with more than 100 users').answer,
+    /Locations with more than 100 users \(2 of 5\): Metro Vancouver, BC 268; Calgary, AB 207\. Locations by total users:/);
+  assert.match(ask('stacks with more than 100 users').answer,
+    /Stacks with more than 100 users \(2 of 5\): Decision Record DR-ARCH-01: Harbour Standard 230; Decision Record DR-ARCH-02: Appliance Continuity 225\./);
+  assert.match(ask('which tier has the most users?').answer,
+    /^Most users by tier: Tier 2 \(Complete Care\) \(460 users total across 6 clients\)\. Clients by tier:/);
+  assert.match(ask('which tier has the most devices?').answer,
+    /^Most devices by tier: Tier 2 \(Complete Care\) \(700 devices total across 6 clients\)\. Clients by tier:/);
+  assert.match(ask('which tier has the fewest users?').answer,
+    /^Fewest users by tier: Tier 1 \(Foundation Care\) \(5 users total across 1 client\)\. Clients by tier:/);
+  assert.match(ask('tiers with more than 100 users').answer,
+    /^Tiers with more than 100 users \(1 of 4\): Tier 2 \(Complete Care\) 460 users across 6 clients\. Clients by tier:/);
+  // Guards: bare distribution and most-manager keep readings.
+  assert.match(ask('users by tier').answer,
+    /^Clients by tier: Tier 1 \(Foundation Care\) 1, 5 users/);
+  assert.match(ask('which manager has the most users?').answer,
+    /Most users by manager: Tom Becker \(187 users total across 1 client\)\./);
+  assert.match(ask('clients with more than 100 users').answer,
+    /Clients with more than 100 users \(2 of 10\)/);
+});
