@@ -1434,7 +1434,7 @@ function tokenInText(text, tok) {
 // matches a longer word ("aldercrest"), so the exact name keeps
 // winning and the Aldercrest card stays out of "search Alder".
 function tokenPrefixInText(text, tok) {
-  if (!text || !tok || tok.length < 3) return false;
+  if (!text || !tok || tok.length < 2) return false;
   for (const word of text.split(/[^a-z0-9-]+/)) {
     if (!word) continue;
     if (word.length > tok.length && word.startsWith(tok)) return true;
@@ -1454,8 +1454,13 @@ function labelWordSet(graph) {
   return words;
 }
 
-function prefixAllowed(tok, exactLabelWords) {
-  return tok.length >= 3 && tok !== "search" && !exactLabelWords.has(tok);
+// Two-letter fragments ("search Jo", "search Lu", "search Ro")
+// are allowed only in the explicit search shape: bare Hinglish
+// filler ("ka", "se", "ki") must never prefix-match a name word
+// (Seattle, Security) inside an ordinary ask.
+function prefixAllowed(tok, exactLabelWords, allowShort = false) {
+  return tok.length >= (allowShort ? 2 : 3)
+    && tok !== "search" && !exactLabelWords.has(tok);
 }
 
 function buildGraphContextIndex(graph) {
@@ -1684,6 +1689,7 @@ export function searchSyntheticRecords({
     return { ok: false, status: 400, error: "q must contain at least one searchable token" };
   }
 
+  const allowShortPrefix = tokens.includes("search");
   const st = loadSyntheticState({ graph, stateFile });
   const { nodesById, relTextByClient } = buildGraphContextIndex(graph);
   const exactLabelWords = labelWordSet(graph);
@@ -1710,10 +1716,10 @@ export function searchSyntheticRecords({
     if (labelText.includes(qLower)) mark("label", 10);
     for (const tok of tokens) {
       if (tokenInText(labelText, tok)) mark("label", 4);
-      else if (prefixAllowed(tok, exactLabelWords) && tokenPrefixInText(labelText, tok)) mark("label", 3);
+      else if (prefixAllowed(tok, exactLabelWords, allowShortPrefix) && tokenPrefixInText(labelText, tok)) mark("label", 3);
       if (tokenInText(domainText, tok)) mark("domain", 3);
       if (tokenInText(relText, tok)) mark("relations", 3);
-      else if (prefixAllowed(tok, exactLabelWords) && tokenPrefixInText(relText, tok)) mark("relations", 2);
+      else if (prefixAllowed(tok, exactLabelWords, allowShortPrefix) && tokenPrefixInText(relText, tok)) mark("relations", 2);
       if (tokenInText(factText, tok)) mark("facts", 2);
       if (tokenInText(notesText, tok)) mark("notes", 2);
       if (tokenInText(staleText, tok)) mark("staleness", 1);
@@ -1796,7 +1802,7 @@ function searchGraphNodes(graph, cleanQ, cap) {
     if (labelLower && qLower.includes(labelLower)) mark("label", 20);
     for (const tok of tokens) {
       if (tokenInText(labelLower, tok)) mark("label", 6);
-      else if (prefixAllowed(tok, exactLabelWords) && tokenPrefixInText(labelLower, tok)) mark("label", 5);
+      else if (prefixAllowed(tok, exactLabelWords, tokens.includes("search")) && tokenPrefixInText(labelLower, tok)) mark("label", 5);
       if (tokenInText(domainText, tok)) mark("domain", 3);
       if (tokenInText(factText, tok)) mark("facts", 2);
       if (tokenInText(relText, tok)) mark("relations", 1);
@@ -1806,7 +1812,7 @@ function searchGraphNodes(graph, cleanQ, cap) {
     if (score >= 4) {
       scored.push({
         id: node.id, label, domain: node.domain || null, kind: node.kind || null,
-        score, matchedFields, facts: facts.slice(0, 3), relations: relations.slice(0, 6)
+        score, matchedFields, facts: facts.slice(0, 3), relations: relations.slice(0, 8)
       });
     }
   }
@@ -2735,6 +2741,18 @@ function normalizeAskTokens(cleanQ) {
 function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   const tokens = normalizeAskTokens(cleanQ);
   const meaningful = tokens.filter((t) => !ASK_STOPWORDS.has(t));
+  // Explicit search for a fragment that normalization drops as
+  // Hinglish filler ("search Jo" -> meaningful ["search"] only)
+  // is a name search, not an overview ask: the totals text was
+  // overriding the one matched record. Stand aside so the
+  // matched-record line answers.
+  const rawSearchTokens = cleanQ.toLowerCase()
+    .split(/[^a-z0-9-]+/).filter(Boolean);
+  if (rawSearchTokens.length === 2
+    && rawSearchTokens.includes("search")
+    && meaningful.length === 1 && meaningful[0] === "search") {
+    return null;
+  }
   // Reverse ordinal ("second last city by devices", "last
   // client by users", Hinglish "dusra aakhri sheher") counts
   // distinct levels up from the bottom of a descending ranking;
@@ -2831,9 +2849,27 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     "both", "and", "plus", "combined", "share", "percentage",
     "percent", "proportion", "ratio", "ratios", "per",
     "average", "mean", "median", "avg"];
+  // Partial name beside metric ("Mac devices kitne",
+  // "Johans devices"): a 3+ letter fragment that starts a
+  // client name word names every client it starts (Mac ->
+  // MacLeod + Machining, listed both, never picked silently),
+  // same rule as partial-name search. Exact name words keep
+  // the exact path; a complete label word elsewhere ("alder")
+  // never prefix-matches a longer word.
   const clientMetricNameTokens = meaningful.filter((t) =>
     !AGGREGATE_VOCAB.has(t) &&
-    evaluatedRecords.some((r) => clientNameTokensOf(r).includes(t)));
+    evaluatedRecords.some((r) => clientNameTokensOf(r).includes(t)
+      || (t.length >= 3
+        && clientNameTokensOf(r).some((w) =>
+          w.length > t.length && w.startsWith(t)))));
+  const clientMetricTokenMatches = (r, t) => {
+    const nameTokens = clientNameTokensOf(r);
+    if (nameTokens.includes(t)) return true;
+    return t.length >= 3 && !nameTokens.includes(t)
+      && nameTokens.some((w) => w.length > t.length && w.startsWith(t))
+      && !evaluatedRecords.some((other) =>
+        clientNameTokensOf(other).includes(t));
+  };
   const clientMetricMatches = clientMetricNameTokens.length &&
       meaningful.some((t) => ["users", "user", "devices",
         "device", "footprint", "share", "percentage",
@@ -2842,7 +2878,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       meaningful.every((t) => CLIENT_METRIC_ALLOWED.includes(t) ||
         clientMetricNameTokens.includes(t))
     ? evaluatedRecords.filter((r) => clientMetricNameTokens
-        .every((t) => clientNameTokensOf(r).includes(t)))
+        .every((t) => clientMetricTokenMatches(r, t)))
     : [];
   const clientMetricAsk = clientMetricMatches.length
     ? { matches: clientMetricMatches,
@@ -10318,7 +10354,7 @@ export function askSyntheticRecords({
 
   const nodeAnswer = nodeMatches.slice(0, 3).map((n) => {
     const factPart = n.facts.length ? ` ${n.facts.slice(0, 2).join(" ")}` : "";
-    const relPart = n.relations.length ? ` Relations: ${n.relations.slice(0, 4).join("; ")}.` : "";
+    const relPart = n.relations.length ? ` Relations: ${n.relations.slice(0, 8).join("; ")}.` : "";
     return `${n.label} (${n.domain || n.kind || "node"}):${factPart}${relPart}`;
   }).join(" ");
 

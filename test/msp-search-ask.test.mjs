@@ -8556,3 +8556,43 @@ test('119) ask partial-name prefix search, exact label word still wins', (t) => 
   assert.match(ask('search Lucia').answer,
     /^Lucia Fernandez \(people\):.*Matched 4 synthetic MSP record\(s\)/);
 });
+
+test('120) ask two-letter search, partial-name metric, full card relations', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-short-prefix-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Two-letter fragments matched nothing ("search Jo" totals,
+  // "search Lu"/"search Ro" documentation noise) and a partial
+  // name beside a metric fell into the matched list ("Mac
+  // devices kitne" matched all 10). Lucia's card also dropped
+  // her 4th managed client (answer relations were capped at 4,
+  // CL-006 missing). QA-derived from graph.json: Jo starts only
+  // CL-010 Johansson; Lu is Lucia Fernandez (manages CL-001,
+  // CL-003, CL-005, CL-006); Ro starts both Rossis; Mac starts
+  // CL-005 MacLeod (82 devices, 62 users) and CL-008 Juniper
+  // Machining (4 devices, 2 users); Johans is CL-010 (4 devices).
+  assert.match(ask('search Jo').answer,
+    /^Matched 1 synthetic MSP record\(s\) for "search Jo".*CL-010 · Johansson Property Management/);
+  assert.match(ask('search Lu').answer,
+    /^Lucia Fernandez \(people\):.*Matched 4 synthetic MSP record\(s\) for "search Lu"/);
+  assert.match(ask('search Ro').answer,
+    /^Matched 2 synthetic MSP record\(s\) for "search Ro".*CL-001 · Rossi Fabrication.*CL-003 · Rossi Foundation/);
+  assert.match(ask('search Lucia').answer,
+    /CL-006 · Westbrook Wellness Clinic MANAGED_BY Lucia Fernandez\. Matched 4/);
+  assert.match(ask('Mac devices kitne').answer,
+    /"mac" matches 2 clients: CL-005 · MacLeod & Lindgren Engineering: 82 devices \(62 users\); CL-008 · Juniper Machining: 4 devices \(2 users\)/);
+  assert.match(ask('Johans devices kitne hain').answer,
+    /CL-010 · Johansson Property Management: 4 devices \(2 users\)/);
+  // Guards: exact names unchanged, complete label word still
+  // never prefix-matches, bare Hinglish filler in an ordinary
+  // ask does not pull a name card in.
+  assert.match(ask('search Alder').answer,
+    /^Matched 1 synthetic MSP record\(s\) for "search Alder".*CL-002 · Alder Manufacturing/);
+  assert.doesNotMatch(ask('Rossi ka manager kaun hai').answer,
+    /Seattle|Security/);
+  assert.match(ask('Rossi ke devices kitne hain').answer,
+    /"rossi" matches 2 clients/);
+});
