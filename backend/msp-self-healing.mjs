@@ -3268,11 +3268,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // form answered a shared-manager list, the ordinal forms a
   // generic matched list, and the combined forms the combined
   // record list with no footprint ranking.
+  // The bare by/wise form joins too ("stale manager wise
+  // devices", "managers by stale devices", "missing-info
+  // managers by users"): "by" is an ASK_STOPWORD and wise maps
+  // onto it, so neither reaches meaningful and the "by" trigger
+  // below was dead, like the state-group path above; read it
+  // from the pre-stopword tokens. Before, those answered the
+  // matched/flagged record list with no group ranking at all,
+  // while "which manager has most stale devices" answered
+  // direct.
   const stateGroupFootprintAsk = stateGroupKinds.length === 1 &&
     (aggregateStateParts.length === 1 ||
       (aggregateStateParts.length === 2 && combinedStates)) &&
     footprintMetricAsk !== null &&
     !wantsStateDifference &&
+    (tokens.includes("by") ||
     meaningful.some((t) => ["total", "most", "fewest", "least",
       "highest", "lowest", "each", "per", "average", "avg",
       "many", "by", "grouped", "top", "combined", "sum",
@@ -3282,7 +3292,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first", "thirty-second", "thirty-third", "thirty-fourth", "thirty-fifth", "thirty-sixth", "thirty-seventh", "thirty-eighth", "thirty-ninth", "fortieth",
       "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th",
       "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"]
-      .includes(t)) &&
+      .includes(t))) &&
     !meaningful.some((t) => ["questions", "question", "oldest",
       "newest", "attention", "changed", "changes", "change",
       "update", "updates", "pair", "pairs", "together",

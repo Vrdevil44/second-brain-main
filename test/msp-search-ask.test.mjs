@@ -7913,3 +7913,45 @@ test('103) ask group-wise breakdown ranks like by-group form', (t) => {
   assert.match(ask('clients per manager').answer,
     /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
 });
+
+test('104) ask state group footprint bare by/wise form', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-state-wise-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Bare by/wise state footprint ("stale manager wise devices",
+  // "managers by stale devices") answered the matched record
+  // list: "by" is a stopword and wise maps onto it, so the
+  // footprint trigger never fired, while "which manager has
+  // most stale devices" answered direct. QA-derived from
+  // graph.json: managers Kevin 276, Tom 272, Lucia 187,
+  // Harpreet 128 devices (863 total, all 10 stale at asOf);
+  // tech leads Yuki 378, Emily 361; industries Healthcare 334,
+  // Manufacturing 316. Missing-info pool (7) sums from the same
+  // per-client devices: Kevin 276, Lucia 125, Harpreet 66.
+  for (const q of ['stale manager wise devices',
+    'manager wise stale devices', 'stale managers by devices',
+    'managers by stale devices']) {
+    assert.match(ask(q).answer,
+      /Most devices in stale clients by manager: Kevin Nakamura \(276 devices across 1 stale client\)\./, q);
+    assert.match(ask(q).answer,
+      /Devices in stale clients per manager: Kevin Nakamura 276 devices .*Tom Becker 272 devices .*Lucia Fernandez 187 devices .*Harpreet Gill 128 devices/, q);
+  }
+  assert.match(ask('missing manager wise devices').answer,
+    /Devices in missing info clients per manager: Kevin Nakamura 276 devices .*Lucia Fernandez 125 devices .*Harpreet Gill 66 devices/);
+  assert.match(ask('missing-info managers by users').answer,
+    /Users in missing info clients per manager: Kevin Nakamura 164 users .*Lucia Fernandez 88 users .*Harpreet Gill 43 users/);
+  assert.match(ask('stale tech lead wise devices').answer,
+    /Devices in stale clients per tech lead: Yuki Tanabe 378 devices .*Emily Sorensen 361 devices/);
+  assert.match(ask('stale industry wise devices').answer,
+    /Devices in stale clients per industry: Healthcare and dental 334 devices .*Manufacturing and distribution 316 devices/);
+  assert.match(ask('fresh manager wise devices').answer,
+    /Devices in fresh clients per manager: Harpreet Gill 0 devices \(0 fresh clients\)/);
+  // Guards: unscoped wise form and superlative form unchanged.
+  assert.match(ask('manager wise devices batao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)\./);
+  assert.match(ask('which manager has most stale devices').answer,
+    /Most devices in stale clients by manager: Kevin Nakamura \(276 devices across 1 stale client\)\./);
+});
