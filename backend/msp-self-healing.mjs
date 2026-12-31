@@ -9640,9 +9640,10 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const tokens = normalizeAskTokens(cleanQ);
   const has = (...words) => words.some((w) => tokens.includes(w));
-  const metric = has("devices", "device") && !has("users", "user")
+  const metric = has("devices", "device") && !has("users", "user", "sites", "site")
     ? "devices"
-    : has("users", "user") && !has("devices", "device") ? "users" : null;
+    : has("users", "user") && !has("devices", "device", "sites", "site") ? "users"
+    : has("sites", "site") && !has("devices", "device", "users", "user") ? "sites" : null;
   if (!metric) return null;
   // Hinglish "sabse kam" normalizes to most+fewest together;
   // the raw "kam" is the direction, "sabse" only intensifies.
@@ -9710,11 +9711,12 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
       let footprint = null;
       for (const f of (Array.isArray(n.facts) ? n.facts : [])) {
         const m = String(f?.text || f || "")
-          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices(?:\s+across\s+(\d+)\s+site)?/);
         if (m) {
           footprint = {
             users: Number(m[1].replace(/,/g, "")),
-            devices: Number(m[2].replace(/,/g, ""))
+            devices: Number(m[2].replace(/,/g, "")),
+            sites: m[3] ? Number(m[3]) : 0
           };
           break;
         }
@@ -9777,8 +9779,10 @@ function buildMetricSuperlativeAnswer(graph, cleanQ, evaluatedRecords = [], expl
   const sharePart = wantsShare
     ? `, ${sharePercent(extreme, fleetTotal)} of all ${metric} (${extreme} of ${fleetTotal})${poolTotal !== fleetTotal ? `, ${sharePercent(extreme, poolTotal)} of the ${poolTotal} ${metric} in that set` : ""}`
     : "";
+  const metricWord = (value) =>
+    metric === "sites" && value === 1 ? "site" : metric;
   return {
-    text: `${unknownPart}${direction} ${metric}${scope}: ${winners.map((r) => `${r.label} (${r[metric]} ${metric}${sharePart}, ${r[other]} ${other})`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${pool.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
+    text: `${unknownPart}${direction} ${metric}${scope}: ${winners.map((r) => `${r.label} (${r[metric]} ${metricWord(r[metric])}${sharePart}, ${r[other]} ${other})`).join("; ")}. ${metric[0].toUpperCase()}${metric.slice(1)} per client among those ${pool.length} clients: ${ranked.map((r) => `${r.label} ${r[metric]}`).join("; ")}.`,
     clientIds: pool.map((r) => r.id)
   };
 }
@@ -13702,6 +13706,14 @@ export function askSyntheticRecords({
         clientIds: rosterExclusion.clientIds,
         state: rosterExclusion.state
       }
+      : null,
+    // Exposed so the server's structured-answer check sees
+    // this builder claimed the ask; without it a bare
+    // "most users except Alder" computed the right winner
+    // here, then the documentation fallback replaced it
+    // because matches were cleared and no flag survived.
+    metricSuperlative: metricSuperlative
+      ? { clientIds: metricSuperlative.clientIds }
       : null,
     matches,
     nodeMatches,

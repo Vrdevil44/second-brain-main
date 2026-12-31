@@ -10711,3 +10711,41 @@ test('169) ask ordinal+share+exclusion and person ordinal share', (t) => {
   assert.match(ask('which client has second most devices share').answer,
     /Second largest client by devices: CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices, distinct level 2 of 8 distinct levels across 10 clients, 863 devices total\)\./);
 });
+
+test('170) ask users/sites superlative beside exclusion, structured flag exposed', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-170-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Bare users superlative beside an exclusion computed the
+  // right winner but exposed no structured flag, so the
+  // server documentation fallback replaced it live ("most
+  // users except Alder" answered with doc hits). The flag
+  // now survives in the output beside the answer.
+  const mostUsers = ask('most users except Alder');
+  assert.match(mostUsers.answer,
+    /^Most users \(excluding CL-002 · Alder Manufacturing\): CL-007 · Ahmed Medical Clinic \(187 users, 272 devices\)\./);
+  assert.ok(mostUsers.metricSuperlative?.clientIds?.length === 9);
+  assert.match(ask('most users share except Alder').answer,
+    /^Most users \(excluding CL-002 · Alder Manufacturing\): CL-007 · Ahmed Medical Clinic \(187 users, 33\.1% of all users \(187 of 565\), 46\.6% of the 401 users in that set, 272 devices\)\./);
+  assert.match(ask('fewest users share except Alder').answer,
+    /^Fewest users \(excluding CL-002 · Alder Manufacturing\): CL-008 · Juniper Machining \(2 users, 0\.4% of all users \(2 of 565\), 0\.5% of the 401 users in that set, 4 devices\); CL-010 · Johansson Property Management \(2 users,/);
+  assert.match(ask('second fewest users share except Alder').answer,
+    /^Second fewest users \(excluding CL-002 · Alder Manufacturing\): CL-003 · Rossi Foundation \(5 users, 0\.9% of all users \(5 of 565\), 1\.2% of the 401 users in that set, 7 devices\)\./);
+  // Sites joins the same scoped ranking: except Alder (1 of
+  // 17 sites) CL-007 leads with 5, and the fewest level is
+  // the six-way 1-site tie, singular wording kept.
+  assert.match(ask('most sites share except Alder').answer,
+    /^Most sites \(excluding CL-002 · Alder Manufacturing\): CL-007 · Ahmed Medical Clinic \(5 sites, 29\.4% of all sites \(5 of 17\), 31\.3% of the 16 sites in that set, 272 devices\)\./);
+  assert.match(ask('fewest sites except Alder').answer,
+    /^Fewest sites \(excluding CL-002 · Alder Manufacturing\): CL-001 · Rossi Fabrication \(1 site, 36 devices\); CL-003 · Rossi Foundation \(1 site, 7 devices\);/);
+  // State-scoped sites keeps its earlier builder's wording.
+  assert.match(ask('most sites among stale clients').answer,
+    /^Stale Most sites: CL-007 · Ahmed Medical Clinic \(5 sites, 17 sites across 10 clients\)\./);
+  // Guards: unscoped sites and person sites keep their paths.
+  assert.match(ask('Lucia most sites share').answer,
+    /^Most sites \(Lucia Fernandez manages\): CL-005 · MacLeod & Lindgren Engineering \(2 sites, 5 sites across 4 clients\)\./);
+});
