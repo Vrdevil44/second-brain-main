@@ -8019,3 +8019,87 @@ test('105) ask attention/flagged/verified group footprint and bare state group m
   assert.match(ask('manager wise devices batao').answer,
     /Most devices by manager: Kevin Nakamura \(276 devices total across 1 client\)\./);
 });
+
+test('106) ask verified count group, flagged/verified footprint total, unverified/complete trailing lists', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-verified-count-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Verified only scoped the footprint path, so the count form
+  // ("verified managers by clients") answered the unscoped
+  // most-clients ranking and the bare form ("managers verified
+  // clients", like "managers stale clients") the generic matched
+  // list. Attention/flagged/verified footprint totals without a
+  // group ("attention devices total", "verified users total")
+  // answered the flagged queue / matched list instead of the
+  // summed footprint the stale form already gave. And
+  // unverified/complete group footprints trailed the unscoped
+  // manager/tech-lead list, the per-client footprint ranking
+  // and the plain complete/unverified record list.
+  // QA-derived from graph.json: all 10 clients flagged and
+  // dated, 863 devices / 565 users in total; managers Harpreet
+  // 4, Lucia 4, Kevin 1, Tom 1 clients; complete pool is
+  // CL-004 (62 devices), CL-006 (62), CL-007 (272), so Tom 272,
+  // Harpreet 62, Lucia 62, Kevin 0 complete devices, and no
+  // client is unverified.
+  for (const q of ['verified managers by clients',
+    'managers verified clients', 'managers stale clients']) {
+    assert.match(ask(q).answer,
+      /Most (verified|stale) clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./, q);
+    assert.match(ask(q).answer,
+      /(Verified|Stale) clients per manager: Harpreet Gill 4 of 4 \(100%/, q);
+    assert.doesNotMatch(ask(q).answer, /Matched \d+ synthetic/, q);
+  }
+  assert.match(ask('verified cities by clients').answer,
+    /Most verified clients by city: Metro Vancouver, BC \(4 of 4\)\./);
+  for (const q of ['attention devices total',
+    'flagged devices total', 'verified devices total']) {
+    assert.match(ask(q).answer,
+      /Total devices across (flagged|verified) clients: 863 devices total across 10 clients/, q);
+    assert.doesNotMatch(ask(q).answer, /Needs attention \(/, q);
+    assert.doesNotMatch(ask(q).answer, /Matched \d+ synthetic/, q);
+  }
+  for (const q of ['attention users total',
+    'verified users total']) {
+    assert.match(ask(q).answer,
+      /Total users across (flagged|verified) clients: 565 users total across 10 clients/, q);
+  }
+  for (const q of ['unverified managers by devices',
+    'managers unverified devices']) {
+    assert.match(ask(q).answer,
+      /Devices in unverified clients per manager: Harpreet Gill 0 devices \(0 unverified clients\)/, q);
+    assert.doesNotMatch(ask(q).answer, /Managers \(4\):/, q);
+    assert.doesNotMatch(ask(q).answer, /Devices per client \(/, q);
+    assert.doesNotMatch(ask(q).answer, /No records are unverified/, q);
+  }
+  for (const q of ['complete managers by devices',
+    'managers complete devices']) {
+    assert.match(ask(q).answer,
+      /Most devices in complete clients by manager: Tom Becker \(272 devices across 1 complete client\)\./, q);
+    assert.match(ask(q).answer,
+      /Devices in complete clients per manager: Tom Becker 272 devices .*Harpreet Gill 62 devices .*Lucia Fernandez 62 devices .*Kevin Nakamura 0 devices/, q);
+    assert.doesNotMatch(ask(q).answer, /Managers \(4\):/, q);
+    assert.doesNotMatch(ask(q).answer, /Devices per client \(/, q);
+    assert.doesNotMatch(ask(q).answer, /Complete records \(3/, q);
+  }
+  assert.doesNotMatch(ask('unverified tech leads by devices').answer,
+    /Tech leads \(5\):/);
+  assert.doesNotMatch(ask('complete cities by devices').answer,
+    /Devices per client \(/);
+  // Guards: plain lists, attention queue, last-verified roster
+  // and the verified window keep their own paths.
+  assert.match(ask('list managers').answer, /Managers \(4\): Harpreet Gill 4/);
+  assert.match(ask('list tech leads').answer, /Tech leads \(5\): Yuki Tanabe 4/);
+  assert.match(ask('which clients are complete').answer,
+    /Complete records \(3, no missing information\)/);
+  assert.match(ask('which clients need attention').answer,
+    /Needs attention \(10 flagged, oldest first\)/);
+  assert.match(ask('last verified managers by clients').answer,
+    /Last verified: every dated client was last verified on the same date, 2026-11-24/);
+  assert.match(ask('verified in the last 30 days managers by clients').answer,
+    /Verified in the last 30 days: 0 of 10 clients\./);
+  assert.match(ask('managers by clients').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+});

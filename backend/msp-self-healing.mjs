@@ -2881,11 +2881,36 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         "before", "after", "since", "recently", "recent",
         "longest", "ago", "window"].includes(t))
     ? "verified" : null;
-  const stateGroupState = aggregateStates || flaggedGroupState;
+  // Verified joins the count path the same way ("verified
+  // managers by clients", "verified cities by clients"): before,
+  // only the footprint path scoped to verified, so the count
+  // form answered the unscoped most-clients ranking or the
+  // plain locations list with no verified scope in the wording.
+  // The bare state+group+clients form without by/ranking words
+  // ("managers verified clients", "managers stale clients")
+  // joins too: every meaningful token is a group, state or
+  // client word, so the ranking is unambiguous; before, those
+  // answered the generic matched record list.
+  const bareStateGroupCount = meaningful.length >= 3 &&
+    meaningful.some((t) => ["clients", "client", "records",
+      "record"].includes(t)) &&
+    meaningful.every((t) => [
+      "manager", "managers", "manages", "managed", "account",
+      "tech", "lead", "leads", "locations", "location",
+      "cities", "city", "regions", "region", "industries",
+      "industry", "stacks", "stack", "archetypes",
+      "archetype", "pattern", "patterns", "compliance",
+      "frameworks", "framework", "province", "provinces",
+      "stale", "fresh", "missing", "incomplete", "complete",
+      "unverified", "verified", "attention", "flagged",
+      "info", "clients", "client", "records", "record"
+    ].includes(t));
+  const stateGroupState = aggregateStates || flaggedGroupState ||
+    verifiedGroupState;
   const stateGroupAsk = stateGroupKinds.length === 1 &&
     (aggregateStateParts.length === 1 ||
       (aggregateStateParts.length === 2 && combinedStates) ||
-      flaggedGroupState) &&
+      flaggedGroupState || verifiedGroupState) &&
     (meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) ||
       // Bare reverse form without a clients token ("aakhri
       // manager stale mein kaun hai?", "last manager in
@@ -2958,7 +2983,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     // "by" is an ASK_STOPWORD, so the by-form ("managers by
     // stale clients") never reaches meaningful; read it from
     // the pre-stopword tokens, like the open-questions path.
-    (tokens.includes("by") ||
+    // The bare form above stands without a ranking word.
+    (tokens.includes("by") || bareStateGroupCount ||
     meaningful.some((t) => ["most", "fewest", "least", "each", "per",
       "many", "highest", "lowest", "percentage", "percent",
       "proportion", "by", "grouped", "top", "bottom", "last",
@@ -3347,9 +3373,15 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // State footprint total ("total users of stale clients", "how
   // many devices do fresh clients have?") wants the summed
   // footprint of that state set; before, the stale list answered
-  // and the number asked for never appeared.
+  // and the number asked for never appeared. Attention/flagged
+  // and verified join as total states too ("attention devices
+  // total", "verified users total"): before, attention/flagged
+  // answered the flagged queue and verified the generic matched
+  // list, neither with the summed footprint asked for.
+  const stateFootprintTotalState = aggregateStates ||
+    flaggedGroupState || verifiedGroupState;
   const wantsStateFootprintTotal = !stateGroupFootprintAsk &&
-    Boolean(aggregateStates) &&
+    Boolean(stateFootprintTotalState) &&
     footprintMetricAsk !== null && !wantsPercentage &&
     !wantsStateDifference &&
     meaningful.some((t) => ["total", "combined", "altogether", "sum",
@@ -3853,7 +3885,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["manager", "managers"].includes(t)) &&
     (wantsManagerCount || !meaningful.some((t) => ["clients", "client", "records", "record",
       "fresh", "stale", "missing", "questions", "question", "attention",
-      "flagged", "verified",
+      "flagged", "verified", "unverified", "complete", "incomplete",
       "oldest", "newest", "changed", "changes", "change", "update",
       "updates"].includes(t)));
   // "list relations" / "what relation types exist?" want the relation
@@ -3897,8 +3929,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // "which records are complete / incomplete?" wants records split by
   // missing-info reasons; "which clients are unverified?" wants the
   // never-verified queue. Token search matched fact words or nothing.
-  const wantsCompleteList = !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference && !verifiedCompletenessAsk && !(wantsLastVerified && completenessTarget) && meaningful.some((t) => ["complete", "incomplete"].includes(t));
-  const wantsUnverifiedList = !stateGroupAsk && !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.includes("unverified");
+  // A state group footprint / total already answered above
+  // ("complete managers by devices", "unverified devices
+  // total"); the plain complete/unverified record list under
+  // it, like the unscoped manager/tech-lead lists and the
+  // per-client footprint ranking, buries the scoped answer.
+  const wantsCompleteList = !stateGroupAsk && !stateGroupFootprintAsk && !wantsStateFootprintTotal && !wantsPercentage && !combinedStates && !wantsStateDifference && !verifiedCompletenessAsk && !(wantsLastVerified && completenessTarget) && meaningful.some((t) => ["complete", "incomplete"].includes(t));
+  const wantsUnverifiedList = !stateGroupAsk && !stateGroupFootprintAsk && !wantsStateFootprintTotal && !wantsPercentage && !combinedStates && !wantsStateDifference && meaningful.includes("unverified");
   // "list tech leads" / "who are the tech leads?" want the TECH_LEAD
   // holders with their clients, like the manager list; totals alone and
   // a stray systems node never named them. Coverage asks ("no tech
@@ -3909,7 +3946,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     meaningful.some((t) => ["lead", "leads"].includes(t)) &&
     !roleCoverage.length && !wantsSharedTechLead &&
     !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
-      "question", "attention", "flagged", "verified", "oldest",
+      "question", "attention", "flagged", "verified", "unverified",
+      "complete", "incomplete", "oldest",
       "newest", "changed", "changes",
       "change", "update", "updates"].includes(t));
   // "which client has the most facts/relations?" and "facts per client"
@@ -4394,8 +4432,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   }
   if (wantsStateFootprintTotal && evaluatedRecords.length) {
     const inState = evaluatedRecords.filter((r) =>
-      clientInStateGroup(aggregateStates, r));
-    const label = stateGroupLabel(aggregateStates);
+      clientInStateGroup(stateFootprintTotalState, r));
+    const label = stateGroupLabel(stateFootprintTotalState);
     const metric = footprintMetricAsk;
     const sum = inState.reduce((acc, r) =>
       acc + (clientFootprintById.get(r.clientId)?.[metric] || 0), 0);
@@ -4915,7 +4953,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     !wantsRegionCompare &&
     !wantsGroupFootprint && !wantsStateFootprintTotal &&
     !meaningful.some((t) => ["fresh", "stale", "missing", "questions",
-      "question", "attention", "flagged", "verified", "oldest",
+      "question", "attention", "flagged", "verified", "unverified",
+      "complete", "incomplete", "oldest",
       "newest"].includes(t));
   let clientFootprintRanking = null;
   if (wantsFootprintRanking && evaluatedRecords.length) {
@@ -6016,8 +6055,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     // printing the whole flagged queue under it buries the
     // share the user asked for.
     if (wantsAttention && !stateGroupAsk &&
-        !stateGroupFootprintAsk && !wantsCallFirst &&
-        !queueSlice) {
+        !stateGroupFootprintAsk && !wantsStateFootprintTotal &&
+        !wantsCallFirst && !queueSlice) {
       const flagged = oldestFirst.filter((r) => r.flagged);
       parts.push(flagged.length
         ? `Needs attention (${flagged.length} flagged, oldest first): ${flagged.slice(0, 10).map(describe).join("; ")}.`
