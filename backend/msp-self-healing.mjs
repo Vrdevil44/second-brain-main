@@ -1574,7 +1574,13 @@ const DEVANAGARI_WORDS = new Map([
   // किसके/किसका fell out, so the Devanagari verdict answered
   // only side-by-side lines while Roman led with the winner.
   ["किसके", "kiske"], ["किसका", "kiska"], ["किसकी", "kiski"],
-  ["टियर", "tier"], ["मैच्योरिटी", "maturity"]
+  ["टियर", "tier"], ["मैच्योरिटी", "maturity"],
+  // Holder-roster + workload words in script ("clients
+  // किसके पास हैं", "वर्कलोड कितना है", "रोस्टर दिखाओ"):
+  // पास/वर्कलोड/रोस्टर fell out, so the mixed-script roster
+  // answered matched-record noise while the Roman form
+  // answered the roster.
+  ["पास", "paas"], ["वर्कलोड", "workload"], ["रोस्टर", "roster"]
 ]);
 // Punjabi in Gurmukhi script gets the same treatment onto
 // Roman Punjabi/Hinglish ("ਕੁੱਲ ਕਿੰਨੇ ਕਲਾਇੰਟ ਹਨ", "ਮੈਨੇਜਰ
@@ -2297,7 +2303,12 @@ const HINGLISH_TOKENS = new Map([
   ["jo", null], ["lekin", "but"], ["magar", "but"],
   ["toh", null], ["karo", null], ["kar", null], ["dena", null],
   ["de", null], ["wala", null], ["wale", null], ["wali", null],
-  ["paas", null], ["aaj", null], ["abhi", null]
+  ["paas", null], ["aaj", null], ["abhi", null],
+  // "roster" is the list ask ("tech lead roster", "manager
+  // roster", "clients roster"): unmapped, it matched the
+  // "master roster" words inside a node fact and that card
+  // hijacked the answer.
+  ["roster", "list"], ["rosters", "list"]
 ]);
 
 // Generic ordinal vocabulary: English ordinal words, digit forms
@@ -4429,11 +4440,35 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
       "proportion", "biggest", "largest", "smallest"].includes(t)) &&
     ((meaningful.includes("which") && meaningful.includes("many")) ||
       meaningful.filter((t) => t === "which").length >= 2 ||
+      // Single-which form ("clients kis ke paas hain",
+      // "kis ke paas clients hain", mixed-script "clients
+      // किसके पास हैं") names no count word, so it fell to
+      // matched-record noise; token-set guard keeps named
+      // ("Lucia ke clients") and metric/state asks out.
+      (meaningful.includes("which") &&
+        meaningful.every((t) => ["clients", "client", "which",
+          "who", "list", "all", "show", "give"].includes(t))) ||
       (meaningful.some((t) => ["per", "each"].includes(t)) &&
         meaningful.some((t) => ["person", "people"].includes(t))) ||
       (meaningful.some((t) => ["manages", "manage"].includes(t)) &&
         meaningful.includes("which")));
-  const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients || wantsBareHolderRoster ||
+  // Workload without a role word ("workload kis kis ka
+  // kitna hai", "har bande ka workload", "who has what
+  // workload", "sabse zyada workload kis ka hai", bare
+  // "workload") names no holder, so it answered totals
+  // only or matched-record noise while "manager workload"
+  // answered the roster. Manager is the default holder,
+  // same as the bare roster; token-set guard keeps named
+  // ("Lucia ka workload") and tech-lead forms out.
+  const wantsWorkloadRoster =
+    meaningful.some((t) => ["workload", "workloads"].includes(t)) &&
+    meaningful.every((t) => ["workload", "workloads", "which",
+      "many", "all", "person", "people", "who", "has", "what",
+      "per", "each", "most", "fewest", "least", "list", "show",
+      "give", "manager", "managers", "average", "median",
+      "mean", "top", "bottom"].includes(t) ||
+      ordinalLookup()[t] !== undefined);
+  const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients || wantsBareHolderRoster || wantsWorkloadRoster ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
     // "managers by clients" / "clients by manager" (and the
     // wise form that normalizes onto it) is the same client-
@@ -4706,10 +4741,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
       if (e?.type !== "MANAGED_BY") continue;
       const manager = labelById.get(e.target) || String(e.target);
       if (!byManager.has(manager)) byManager.set(manager, []);
-      byManager.get(manager).push(labelById.get(e.source) || String(e.source));
+      byManager.get(manager).push({ id: e.source,
+        label: labelById.get(e.source) || String(e.source) });
     }
     managerRanking = [...byManager.entries()]
-      .map(([manager, clients]) => ({ manager, count: clients.length, clients: clients.sort() }))
+      .map(([manager, entries]) => ({ manager, count: entries.length,
+        clients: entries.map((c) => c.label).sort(),
+        clientIds: entries.map((c) => c.id) }))
       .sort((a, b) => (b.count - a.count) || a.manager.localeCompare(b.manager));
     if (managerRanking.length && bottomN && wantsManagerRanking) {
       const ascending = [...managerRanking].sort((a, b) => (a.count - b.count) || a.manager.localeCompare(b.manager));
@@ -4824,7 +4862,34 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
           headline = `${capWord} distinct level by clients per manager: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
         }
       }
-      parts.push(`${headline} Clients per manager: ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.`);
+      // Workload asks also want the weight behind the count:
+      // a 1-client manager can carry more users/devices than
+      // a 4-client one (Tom 187 users vs Harpreet 86), so the
+      // roster alone reads as the whole workload.
+      let workloadTotals = "";
+      if (meaningful.some((t) => ["workload", "workloads"].includes(t))) {
+        const footprintOf = (clientId) => {
+          const node = nodes.find((n) => n?.id === clientId);
+          for (const f of (Array.isArray(node?.facts) ? node.facts : [])) {
+            const m = String(f?.text || "").match(
+              /(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices across (\d[\d,]*)\s+site/);
+            if (m) return { users: Number(m[1].replace(/,/g, "")),
+              devices: Number(m[2].replace(/,/g, "")),
+              sites: Number(m[3].replace(/,/g, "")) };
+          }
+          return { users: 0, devices: 0, sites: 0 };
+        };
+        workloadTotals = ` Workload totals per manager: ${managerRanking.map((r) => {
+          const sum = r.clientIds.reduce((acc, id) => {
+            const fp = footprintOf(id);
+            return { users: acc.users + fp.users,
+              devices: acc.devices + fp.devices,
+              sites: acc.sites + fp.sites };
+          }, { users: 0, devices: 0, sites: 0 });
+          return `${r.manager} ${sum.users} users, ${sum.devices} devices, ${sum.sites} site${sum.sites === 1 ? "" : "s"}`;
+        }).join("; ")}.`;
+      }
+      parts.push(`${headline} Clients per manager: ${managerRanking.map((r) => `${r.manager} ${r.count} (${r.clients.join(", ")})`).join("; ")}.${workloadTotals}`);
     } else {
       parts.push("No MANAGED_BY relations in the graph, so no managers are recorded.");
     }

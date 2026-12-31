@@ -12052,3 +12052,62 @@ test('204) ask bare holder roster without role word', (t) => {
   assert.match(ask('tech lead wise clients').answer,
     /Tech leads \(5\): Yuki Tanabe 4/);
 });
+
+test('205) ask single-which roster + workload roster + roster word', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Single-which roster names no count word: before, these
+  // fell to matched-record noise while the kitne form
+  // answered the roster (Harpreet/Lucia 4 each, Kevin/Tom 1).
+  for (const q of [
+    'clients kis ke paas hain',
+    'kis ke paas clients hain',
+    'clients किसके पास हैं',
+    'क्लाइंट किसके पास कितने हैं',
+  ]) {
+    assert.match(ask(q).answer,
+      /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\. Clients per manager: Harpreet Gill 4/, q);
+  }
+  // Workload without a role word answered totals only or
+  // noise; manager is the default holder and the totals
+  // state the weight behind the count (Tom 187 users on
+  // 1 client vs Harpreet 86 on 4).
+  for (const q of [
+    'workload kis kis ka kitna hai',
+    'workload kitna hai sab ka',
+    'har bande ka workload kitna hai',
+    'who has what workload',
+    'workload per person',
+    'sabse zyada workload kis ka hai',
+    'वर्कलोड कितना है सब का',
+    'workload',
+  ]) {
+    assert.match(ask(q).answer,
+      /Workload totals per manager: Harpreet Gill 86 users, 128 devices, 6 sites; Lucia Fernandez 128 users, 187 devices, 5 sites; Kevin Nakamura 164 users, 276 devices, 1 site; Tom Becker 187 users, 272 devices, 5 sites\./, q);
+  }
+  assert.match(ask('sabse kam workload kis ka hai').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  // "roster" is the list ask; unmapped it matched the
+  // "master roster" words inside a node fact.
+  assert.match(ask('tech lead roster').answer,
+    /Tech leads \(5\): Yuki Tanabe 4/);
+  assert.match(ask('manager roster').answer,
+    /Managers \(4\): Harpreet Gill 4/);
+  assert.match(ask('clients roster').answer,
+    /Clients \(10\): CL-001 · Rossi Fabrication/);
+  // Guards: named/state/metric/tech-lead asks keep paths.
+  assert.match(ask('which clients does Lucia have').answer,
+    /^Lucia Fernandez manages 4 clients:/);
+  assert.match(ask('which clients are stale').answer,
+    /Stale records \(10, oldest first\):/);
+  assert.match(ask('which clients have the most users').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)\./);
+  assert.match(ask('tech lead workload').answer,
+    /Tech leads \(5\): Yuki Tanabe 4/);
+  assert.match(ask('second manager by workload').answer,
+    /Second distinct level by clients per manager: Kevin Nakamura and Tom Becker/);
+});
