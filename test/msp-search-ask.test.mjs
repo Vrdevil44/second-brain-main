@@ -9234,3 +9234,48 @@ test('136) ask tier metric total/share direct, profile answer not doc fallback',
     /^Tier 2 \(Complete Care\) clients \(6 of 10\): CL-002.*CL-010 · Johansson Property Management\.$/);
   assert.match(ask('clients by tier users').answer, /Clients by tier: Tier 1 .*5 users/);
 });
+
+test('137) ask named yes/no state, named window, named tier share, recently verified share', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-137-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived: all clients dated 2026-11-24 (37d, stale past
+  // the 30d window); CL-001 Tier 3 (2 of 10), CL-005 Tier 2
+  // (6 of 10); CL-003 attention/flagged. Before, the yes/no
+  // form answered a matched list of the whole fleet ("hai
+  // kya" normalizes to "what", which broke the pure shape),
+  // the named window form answered the fleet tier
+  // distribution, the named tier share dropped the share,
+  // and recently-verified share answered totals + roster.
+  assert.match(ask('Rossi Fabrication stale hai kya').answer,
+    /^CL-001 · Rossi Fabrication: Tier 3 \(Advanced Care\).*Freshness: stale \(37d since 2026-11-24\)\.$/);
+  assert.match(ask('MacLeod stale hai kya').answer,
+    /^CL-005 · MacLeod & Lindgren Engineering: Tier 2 .*Freshness: stale/);
+  assert.match(ask('CL-001 stale hai kya').answer,
+    /^CL-001 · Rossi Fabrication: .*Freshness: stale/);
+  assert.match(ask('Rossi Foundation attention hai kya').answer,
+    /^CL-003 · Rossi Foundation: .*Freshness: flagged/);
+  assert.match(ask('Rossi Fabrication verified last 30 days tier').answer,
+    /^CL-001 · Rossi Fabrication: Tier 3 .*Not verified in the last 30 days \(37d since 2026-11-24\)\.$/);
+  assert.match(ask('Rossi Fabrication last 30 days verified hai kya').answer,
+    /Not verified in the last 30 days \(37d since 2026-11-24\)\.$/);
+  assert.match(ask('Rossi Fabrication tier share').answer,
+    /Tier 3 holds 2 of 10 clients \(20%\)\.$/);
+  assert.match(ask('MacLeod tier share kitna hai').answer,
+    /Tier 2 holds 6 of 10 clients \(60%\)\.$/);
+  assert.match(ask('recently verified share').answer,
+    /Verified in the last 30 days: 0% \(0 of 10 clients\)\. 10 not verified in that window/);
+  assert.match(ask('verified recently share').answer,
+    /Verified in the last 30 days: 0% \(0 of 10 clients\)\./);
+  // Guards: why-form keeps matched path, shared name word and
+  // bare verified share keep their readings, newest-record
+  // form still names the newest record.
+  assert.match(ask('why is CL-001 stale?').answer,
+    /Matched 1 synthetic MSP record\(s\) for "why is CL-001 stale\?"/);
+  assert.match(ask('verified share kitna hai').answer, /Verified: 100% \(10 of 10 records\)\./);
+  assert.match(ask('which clients were verified most recently?').answer,
+    /every dated client was last verified on the same date, 2026-11-24/);
+});

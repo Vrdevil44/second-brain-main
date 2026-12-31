@@ -3895,9 +3895,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b[^?]*\b(?:verify|verified|hue|hua|hui)\b/);
       return m ? [m[0], "in", m[1], m[2]] : null;
     })();
+  // Recently-verified share ("recently verified share",
+  // "verified recently share kitna hai") names no day count:
+  // it is the inside-freshness-window share, the same pool
+  // "verified in the last 30 days share" states. Before, it
+  // answered the totals + last-verified roster with no share.
+  const recentVerifiedShare = meaningful.includes("verified")
+    && meaningful.some((t) => ["recent", "recently"].includes(t))
+    && (meaningful.includes("share") || wantsPercentageAsk(meaningful))
+    && !verifiedWindowMatch && !verifiedMonthMatch;
   const wantsVerifiedWindow = meaningful.some((t) =>
     ["verified", "verify"].includes(t))
-    && (verifiedWindowMatch !== null || verifiedMonthMatch !== null);
+    && (verifiedWindowMatch !== null || verifiedMonthMatch !== null
+      || recentVerifiedShare);
   // Verified-scope completeness intersection ("how many verified
   // clients are complete?", "what percentage of clients not
   // verified in 30 days are missing info?", Hinglish "kitne
@@ -4131,7 +4141,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "ago", "each"].includes(t)) &&
     !meaningful.some((t) => ["unverified", "questions", "question",
       "missing", "attention"].includes(t));
-  const wantsNewest = !wantsChanges && !wantsLastVerified &&
+  const wantsNewest = !wantsChanges && !wantsLastVerified && !recentVerifiedShare &&
     (meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently"));
   // Manager-ranking asks ("who manages the most clients?", "clients per
   // manager") rank people by MANAGED_BY edges. Token search cannot answer
@@ -6579,8 +6589,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const shareOf = (count) => windowShare
         ? `${sharePercent(count, oldestFirst.length)} (${count} of ${oldestFirst.length} clients)`
         : `${count} of ${oldestFirst.length} clients`;
-      if (verifiedWindowMatch) {
-        const days = Number(verifiedWindowMatch[1]);
+      if (verifiedWindowMatch || recentVerifiedShare) {
+        const days = verifiedWindowMatch
+          ? Number(verifiedWindowMatch[1])
+          : (evaluatedRecords[0]?.windowDays ?? DEFAULT_WINDOW_DAYS);
         const inside = dated.filter((r) => r.ageDays !== null && r.ageDays <= days);
         if (verifiedWindowOutside) {
           // "Which clients have not been verified in the last 30
@@ -10625,7 +10637,13 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // and the whole fleet tier distribution answered.
     "stale", "fresh", "verified", "unverified", "flagged",
     "attention", "missing", "incomplete", "complete", "info",
-    "information", "not", "no"];
+    "information", "not", "no",
+    // Window words beside the name ("Rossi Fabrication
+    // verified last 30 days tier") still name that one
+    // client; before, they broke the pure shape and the
+    // fleet tier distribution answered, name dropped.
+    "last", "days", "day", "recent", "recently", "within",
+    "is", "are", "was", "were", "what"];
   const nameTokensOf = (row) => String(row.label).split("·").pop()
     .toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
     .filter((t) => !["llc", "inc", "corp", "ltd", "company"].includes(t));
@@ -10637,7 +10655,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return nameTokens.length > 1
         && nameTokens.every((t) => tokens.includes(t))
         && tokens.every((t) => nameTokens.includes(t)
-          || PROFILE_NAME_ALLOWED.includes(t));
+          || PROFILE_NAME_ALLOWED.includes(t) || /^\d+$/.test(t));
     });
     if (full.length === 1) {
       namedClient = full[0];
@@ -10646,7 +10664,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         const nameTokens = nameTokensOf(row);
         return nameTokens.some((t) => t.length >= 4 && tokens.includes(t))
           && tokens.every((t) => nameTokens.includes(t)
-            || PROFILE_NAME_ALLOWED.includes(t));
+            || PROFILE_NAME_ALLOWED.includes(t) || /^\d+$/.test(t));
       });
       if (partial.length === 1) namedClient = partial[0];
     }
@@ -10674,8 +10692,24 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   const statusIntent = atRiskIntent || steadyIntent
     || (has("status") && (has("by", "distribution", "wise", "groups", "group")
       || explicitIds.length === 1 || namedClient));
+  // Yes/no state form beside one named client ("Rossi
+  // Fabrication stale hai kya", "MacLeod verified hai kya",
+  // "CL-001 stale hai kya") wants that client's freshness
+  // stated, not a matched-record list of the whole fleet.
+  // "why is CL-001 stale" keeps its matched-record path.
+  const namedStateAsk = (namedClient
+    || (explicitIds.length === 1 && has("hai", "kya", "what")))
+    && has("stale", "fresh", "verified", "unverified", "flagged",
+      "attention", "missing", "incomplete", "complete")
+    // Sibling/share forms beside an explicit ID ("what
+    // percentage of clients who share a manager with CL-001
+    // are stale?") keep their own path; the yes/no form is
+    // short and names no group, share or roster.
+    && !has("why", "how", "kyu", "kyun", "clients", "share",
+      "percentage", "percent", "proportion", "manager",
+      "managers", "tech", "lead", "who");
   if (!tierIntent && !maturityIntent && !contractIntent
-    && !sitesIntent && !statusIntent) return null;
+    && !sitesIntent && !statusIntent && !namedStateAsk) return null;
   // A bare "status" beside a freshness state ("stale status
   // clients") is the state roster, not the profile status.
   if (statusIntent && !atRiskIntent && !steadyIntent
@@ -10771,11 +10805,33 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         + `${ev && ev.ageDays !== null && ev.lastVerified
           ? ` (${ev.ageDays}d since ${ev.lastVerified})` : ""}.`
       : "";
+    // Share beside the named tier ("Rossi Fabrication tier
+    // share") wants that tier's slice of the fleet stated,
+    // not only the client's own tier name.
+    const tierShareClause = wantsShare && tierIntent
+      ? ` Tier ${row.tier} holds ${rows.filter((r) => r.tier === row.tier).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.tier === row.tier).length, rows.length)}).`
+      : "";
+    // Window beside the name ("Rossi Fabrication verified
+    // last 30 days tier") states inside/outside that window
+    // for this client; a bare recent/recently uses the
+    // record's freshness window.
+    const windowDaysAsk = lower.match(/\blast\s+(\d+)\s+days?\b/)
+      || lower.match(/\bwithin\s+(?:the\s+)?(\d+)\s+days?\b/);
+    const windowClause = ev && ev.ageDays !== null
+      && (windowDaysAsk || has("recent", "recently"))
+      ? (() => {
+          const days = windowDaysAsk ? Number(windowDaysAsk[1])
+            : (ev.windowDays ?? DEFAULT_WINDOW_DAYS);
+          return ev.ageDays <= days
+            ? ` Verified in the last ${days} days (${ev.ageDays}d since ${ev.lastVerified}).`
+            : ` Not verified in the last ${days} days (${ev.ageDays}d since ${ev.lastVerified}).`;
+        })()
+      : "";
     return finish(
       `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
       + `maturity ${row.maturity}/5, ${row.sites} site${row.sites === 1 ? "" : "s"}, `
       + `${row.users} users, ${row.devices} devices, `
-      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}`,
+      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}`,
       [row]);
   }
 
