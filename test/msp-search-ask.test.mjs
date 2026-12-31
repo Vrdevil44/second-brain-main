@@ -6858,3 +6858,44 @@ test('80) ask hundred / Hinglish 21+ / first-N slices', (t) => {
   assert.doesNotMatch(ask('which manager has the most devices?').answer,
     /Top \d+ managers by devices/);
 });
+
+test('81) ask thousand / Hinglish 31+ slices', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-thousand-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, thousand forms ("top one thousand managers") and
+  // Hinglish cardinals past tees ("wale iktis manager") fell into
+  // a generic matched list, while digit/hundred forms sliced
+  // fine. normalizeAskTokens now parses thousand/hazaar
+  // multipliers and Hinglish iktis..ninyanve in slice position.
+  // QA-derived from graph.json: managers Kevin 276, Tom 272,
+  // Lucia 187, Harpreet 128 (4 total, so N=31/1000 shows all);
+  // cities ascending Portland 7, Seattle 36, Fraser Valley 86,
+  // Calgary 338, Metro Vancouver 396 (5 total).
+  assert.match(ask('show the top one thousand managers by devices').answer,
+    /Top 1000 managers by devices: Kevin Nakamura 276 devices; Tom Becker 272 devices; Lucia Fernandez 187 devices; Harpreet Gill 128 devices\./);
+  assert.match(ask('show the top thousand managers by devices').answer,
+    /Top 1000 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the top two thousand five hundred managers by devices').answer,
+    /Top 2500 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('show the bottom one thousand cities by devices').answer,
+    /Bottom 1000 locations by total devices: Portland, OR 7; Seattle, WA 36; Fraser Valley, BC 86; Calgary, AB 338; Metro Vancouver, BC 396\./);
+  assert.match(ask('sabse zyada devices wale iktis manager dikhao').answer,
+    /Top 31 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('sabse zyada devices wale battis manager dikhao').answer,
+    /Top 32 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('sabse kam devices wale iktis city dikhao').answer,
+    /Bottom 31 locations by total devices: Portland, OR 7;/);
+  assert.match(ask('sabse zyada devices wale do hazaar manager dikhao').answer,
+    /Top 2000 managers by devices: Kevin Nakamura 276 devices;/);
+  assert.match(ask('sabse zyada devices wale paanch sau manager dikhao').answer,
+    /Top 500 managers by devices: Kevin Nakamura 276 devices;/);
+  // Guards: first-N state slice and most headline unchanged.
+  assert.match(ask('show the first two managers by stale clients').answer,
+    /Top 2 managers by stale clients: Harpreet Gill 4; Lucia Fernandez 4\./);
+  assert.doesNotMatch(ask('which manager has the most devices?').answer,
+    /Top \d+ managers by devices/);
+});

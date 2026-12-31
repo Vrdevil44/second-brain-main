@@ -2088,7 +2088,23 @@ function normalizeAskTokens(cleanQ) {
     solah: 16, satrah: 17, atharah: 18, unnees: 19, bees: 20,
     ikkees: 21, bais: 22, teis: 23, chaubees: 24, pachchees: 25,
     chhabbees: 26, sattais: 27, atthais: 28, untees: 29, tees: 30,
-    sau: 100
+    iktis: 31, battis: 32, taintis: 33, chauntis: 34, paintis: 35,
+    chhattis: 36, saintis: 37, adtis: 38, untaalis: 39, chaalis: 40,
+    iktaalis: 41, bayalis: 42, taintalis: 43, chavalis: 44,
+    paintalis: 45, chhiyalis: 46, saintalis: 47, adtalis: 48,
+    unchaas: 49, pachaas: 50, ikyavan: 51, baavan: 52, tirpan: 53,
+    chauvan: 54, pachpan: 55, chhappan: 56, sattavan: 57,
+    athavan: 58, unsath: 59, saath: 60, iksath: 61, basath: 62,
+    tirsath: 63, chaunsath: 64, painsath: 65, chhiyasath: 66,
+    sadsath: 67, adsath: 68, unhattar: 69, sattar: 70,
+    ikhattar: 71, bahattar: 72, tihattar: 73, chauhattar: 74,
+    pachhattar: 75, chhihattar: 76, sathattar: 77, athhattar: 78,
+    unasi: 79, assi: 80, ikyasi: 81, bayasi: 82, tirasi: 83,
+    chaurasi: 84, pachasi: 85, chhiyasi: 86, satasi: 87,
+    athasi: 88, nawasi: 89, nabbe: 90, navve: 90, ikyanve: 91,
+    banve: 92, tiranve: 93, chauranve: 94, pachanve: 95,
+    chhiyanve: 96, satanve: 97, athanve: 98, ninyanve: 99,
+    sau: 100, hazaar: 1000, hazar: 1000
   };
   // Tens words compose with a following ones word ("top twenty
   // five clients", hyphenated "top twenty-five clients"); the
@@ -2098,11 +2114,12 @@ function normalizeAskTokens(cleanQ) {
     seventy: 70, eighty: 80, ninety: 90
   };
   // Parse a number phrase at expanded[i]: digit, ones/teens,
-  // tens (+ones, spaced or hyphenated), Hinglish words, and
-  // hundred forms ("hundred", "one hundred", "a hundred",
-  // "one-hundred", "one hundred and twenty five"). Returns
-  // { value, next } or null.
-  const parseNumberPhrase = (i) => {
+  // tens (+ones, spaced or hyphenated), Hinglish words, hundred
+  // forms ("hundred", "one hundred", "a hundred", "one-hundred",
+  // "one hundred and twenty five", "paanch sau") and thousand
+  // forms ("thousand", "one thousand", "two thousand five
+  // hundred", "do hazaar"). Returns { value, next } or null.
+  const parseBelowThousand = (i) => {
     const t = expanded[i];
     if (t === undefined) return null;
     if (/^\d+$/.test(t)) return { value: Number(t), next: i + 1 };
@@ -2117,11 +2134,17 @@ function normalizeAskTokens(cleanQ) {
     if (hundreds !== null) {
       let next = hyphenHundred || t === "hundred" ? i + 1 : i + 2;
       if (expanded[next] === "and") next++;
-      const rest = parseNumberPhrase(next);
+      const rest = parseBelowThousand(next);
       if (rest && rest.value < 100) {
         return { value: hundreds * 100 + rest.value, next: rest.next };
       }
       return { value: hundreds * 100, next: hyphenHundred || t === "hundred" ? i + 1 : i + 2 };
+    }
+    // Hinglish hundred multiplier ("paanch sau" = 500): a small
+    // cardinal directly before sau multiplies, like "five hundred".
+    if (NUMBER_WORDS[t] && NUMBER_WORDS[t] < 100 &&
+        expanded[i + 1] === "sau") {
+      return { value: NUMBER_WORDS[t] * 100, next: i + 2 };
     }
     if (TENS_WORDS[t]) {
       const ones = NUMBER_WORDS[expanded[i + 1]];
@@ -2139,6 +2162,36 @@ function normalizeAskTokens(cleanQ) {
     }
     if (NUMBER_WORDS[t]) return { value: NUMBER_WORDS[t], next: i + 1 };
     return null;
+  };
+  // Thousand level: bare "thousand"/"hazaar" is 1000, a head
+  // phrase before it multiplies ("two thousand five hundred",
+  // "do hazaar", "a thousand"), and a below-thousand rest may
+  // follow, with or without "and".
+  const parseNumberPhrase = (i) => {
+    const t = expanded[i];
+    if (t === undefined) return null;
+    if (/^\d+$/.test(t)) return { value: Number(t), next: i + 1 };
+    const hyphenThousand = t.match(
+      /^(one|two|three|four|five|six|seven|eight|nine)-thousand$/);
+    if (hyphenThousand) {
+      return { value: NUMBER_WORDS[hyphenThousand[1]] * 1000, next: i + 1 };
+    }
+    if (t === "thousand" || t === "hazaar" || t === "hazar") {
+      return { value: 1000, next: i + 1 };
+    }
+    const head = t === "a" && expanded[i + 1] === "thousand"
+      ? { value: 1, next: i + 1 }
+      : parseBelowThousand(i);
+    if (head && ["thousand", "hazaar", "hazar"].includes(expanded[head.next])) {
+      let next = head.next + 1;
+      if (expanded[next] === "and") next++;
+      const rest = parseBelowThousand(next);
+      if (rest && rest.value < 1000) {
+        return { value: head.value * 1000 + rest.value, next: rest.next };
+      }
+      return { value: head.value * 1000, next: head.next + 1 };
+    }
+    return head;
   };
   const sliced = [];
   for (let i = 0; i < expanded.length; i++) {
