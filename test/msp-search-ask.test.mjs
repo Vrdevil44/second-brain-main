@@ -12167,3 +12167,55 @@ test('206) ask named-person workload + tech-lead workload totals + Gurmukhi rost
   assert.match(ask('workload kis kis ka kitna hai').answer,
     /Workload totals per manager: Harpreet Gill 86 users/);
 });
+
+test('207) ask busy/light/heavy workload superlatives rank holders', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Busy words were outside the aggregate vocabulary, so
+  // these fell to matched-record noise or totals only while
+  // "most clients" answered direct. Person form ranks every
+  // holder across both roles: Yuki (tech lead) ties the two
+  // 4-client managers, a manager-only headline would drop her.
+  for (const q of [
+    'busiest person',
+    'most busy person kaun hai',
+    'sabse busy banda kaun hai',
+    'who is the busiest',
+    'busiest',
+  ]) {
+    assert.match(ask(q).answer,
+      /Most clients overall: tie between Harpreet Gill, Lucia Fernandez and Yuki Tanabe \(4 each, managed \+ tech-led combined\)\./, q);
+  }
+  for (const q of ['least busy person', 'sabse kam busy banda kaun hai']) {
+    assert.match(ask(q).answer,
+      /Fewest clients overall: Aisha Bello, Chris Petrakis, Kevin Nakamura, Marcus Whitfield and Tom Becker \(1 each, managed \+ tech-led combined\)\./, q);
+  }
+  assert.match(ask('second busiest person kaun hai').answer,
+    /Second distinct level by clients overall: Emily Sorensen \(3 clients, managed \+ tech-led combined; top level 4 held by Harpreet Gill and Lucia Fernandez and Yuki Tanabe\)\./);
+  // Role forms keep their own ranking.
+  assert.match(ask('least busy manager').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\./);
+  assert.match(ask('busiest tech lead').answer,
+    /Most clients: Yuki Tanabe \(4\)\. Tech leads \(5\):/);
+  for (const q of ['least busy tech lead', 'sabse free tech lead kaun hai']) {
+    assert.match(ask(q).answer,
+      /Fewest clients: Aisha Bello and Chris Petrakis and Marcus Whitfield \(1 each\)\./, q);
+  }
+  // Light/heavy workload keeps the manager-default roster
+  // with its weight totals.
+  assert.match(ask('who has the lightest workload').answer,
+    /Fewest clients: Kevin Nakamura and Tom Becker \(1 each\)\..*Workload totals per manager: Harpreet Gill 86 users/);
+  assert.match(ask('heaviest workload').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\./);
+  // Guards: metric/group/workload-roster paths unchanged.
+  assert.match(ask('which clients have the most users').answer,
+    /Most users: CL-007 · Ahmed Medical Clinic \(187 users\)\./);
+  assert.match(ask('busiest city').answer,
+    /Most clients by location: Metro Vancouver, BC \(4\)\./);
+  assert.match(ask('har bande ka workload kitna hai').answer,
+    /Most clients: tie between Harpreet Gill and Lucia Fernandez \(4 each\)\. Clients per manager:/);
+});

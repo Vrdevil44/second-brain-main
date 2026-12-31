@@ -1859,7 +1859,7 @@ const AGGREGATE_VOCAB = new Set([
   "newest", "overdue", "urgent", "priority", "pending", "unanswered",
   "verified", "unverified", "recent", "recently", "waiting", "flagged",
   "action", "actions", "next", "first", "manages", "managed", "manager",
-  "managers", "most", "fewest", "least", "busiest", "per", "each",
+  "managers", "most", "fewest", "least", "busiest", "busy", "per", "each",
   "changed", "changes", "change", "update", "updates", "changelog", "should", "i",
   "information", "hello", "hi", "hey", "help", "can", "you", "capabilities",
   "thank", "thanks", "bye", "goodbye", "ok", "okay", "yes", "no",
@@ -2813,6 +2813,44 @@ function normalizeAskTokens(cleanQ) {
         i = superAt;
         continue;
       }
+    }
+    // Busy/light/heavy superlatives ("busiest person",
+    // "least busy manager", "sabse busy banda", "lightest
+    // workload", "sabse free tech lead") are workload
+    // direction in plain words; busy/lightest/heaviest/free
+    // were outside the aggregate vocabulary, so these fell
+    // to matched-record noise or totals only while "most
+    // clients" answered direct. Normalize onto most/fewest
+    // plus a busy marker the holder rankings can read.
+    if (t === "busiest" || t === "heaviest") {
+      sliced.push("most", "busy");
+      continue;
+    }
+    if (t === "lightest") {
+      sliced.push("fewest", "busy");
+      continue;
+    }
+    if (t === "busy") {
+      const prev = sliced[sliced.length - 1];
+      if (prev === "least") sliced[sliced.length - 1] = "fewest";
+      else if (prev === "kam") {
+        // "sabse kam busy": kam carries the direction.
+        sliced.pop();
+        if (sliced[sliced.length - 1] === "sabse") sliced.pop();
+        sliced.push("fewest");
+      } else if (prev !== "most" && prev !== "sabse" &&
+          prev !== "fewest") {
+        sliced.push("most");
+      }
+      sliced.push("busy");
+      continue;
+    }
+    if (t === "free" &&
+        ["sabse", "most"].includes(sliced[sliced.length - 1])) {
+      // "sabse free tech lead" is the lightest workload.
+      sliced[sliced.length - 1] = "fewest";
+      sliced.push("busy");
+      continue;
     }
     // Bare "bottom" with no slice N ("bottom managers by
     // devices", "bottom cities by stale clients") is the
@@ -4276,10 +4314,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
   // metric word (connections/facts/users...) keeps its own path.
   // "which person works on the most clients overall?" names no
   // has/role either: rank distinct clients across both roles.
-  const wantsOverallPersonClients =
+  const wantsOverallPersonClients = ((
     meaningful.some((t) => ["person", "people", "overall", "works", "work"].includes(t)) &&
     meaningful.some((t) => ["most", "fewest", "least"].includes(t)) &&
-    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) &&
+    meaningful.some((t) => ["clients", "client", "records", "record"].includes(t))) ||
+    // Busy form ("busiest person", "least busy banda",
+    // "who is the busiest", bare "busiest") names no client
+    // noun; it ranks every holder across both roles, since
+    // a manager-only headline would drop a tied tech lead.
+    (meaningful.includes("busy") &&
+    meaningful.some((t) => ["most", "fewest"].includes(t)) &&
+    (meaningful.some((t) => ["person", "people", "who"].includes(t)) ||
+      meaningful.every((t) => ["most", "fewest", "busy", "top",
+        "which"].includes(t) || ordinalLookup()[t] !== undefined)))) &&
     !meaningful.some((t) => ["manager", "managers", "manages", "managed",
       "tech", "lead", "leads", "facts", "fact", "relations", "relation",
       "connections", "connection", "connected", "users", "user",
@@ -4474,7 +4521,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
       "many", "all", "person", "people", "who", "has", "what",
       "per", "each", "most", "fewest", "least", "list", "show",
       "give", "manager", "managers", "average", "median",
-      "mean", "top", "bottom"].includes(t) ||
+      "mean", "top", "bottom", "busy"].includes(t) ||
       ordinalLookup()[t] !== undefined);
   const wantsManagerRanking = !stateGroupAsk && !stateGroupFootprintAsk && !windowGroupShareAsk && !wantsOpenQuestionsGroup && !wantsBothRoles && !wantsRolePair && !wantsManagerCount && !wantsRoleFootprintRanking && (wantsWhoHasMostClients || wantsBareHolderRoster || wantsWorkloadRoster ||
     (meaningful.some((t) => ["manages", "managed", "manager", "managers"].includes(t)) &&
@@ -4826,6 +4873,31 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
           : topHolders.length > 1
             ? `Most clients overall: tie between ${names} (${topCount} each, managed + tech-led combined).`
             : `Most clients overall: ${names} (${topCount}, managed + tech-led combined).`;
+        // Ordinal busy asks ("second busiest person") want
+        // that distinct level across both roles, not the
+        // most-clients tie the bare form answers.
+        const overallOrdWord = meaningful.find(
+          (t) => ordinalLookup()[t] !== undefined);
+        const overallOrd = overallOrdWord
+          ? ordinalLookup()[overallOrdWord] : null;
+        if (overallOrd && overallOrd > 1) {
+          const ordered = wantsFewest ? [...overall].reverse() : overall;
+          const levels = [...new Set(ordered.map((r) => r.count))];
+          const word = overallOrdWord.replace(
+            /^\d+(?:st|nd|rd|th)?/,
+            (d) => ordinalWordFor(parseInt(d, 10)));
+          const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+          if (overallOrd <= levels.length) {
+            const level = levels[overallOrd - 1];
+            const picks = ordered.filter((r) => r.count === level);
+            const topNames = ordered
+              .filter((r) => r.count === levels[0])
+              .map((r) => r.holder);
+            headline = `${capWord} distinct level by clients overall: ${picks.map((r) => r.holder).join(" and ")} (${level} client${level === 1 ? "" : "s"}${picks.length > 1 ? " each" : ""}, managed + tech-led combined; top level ${levels[0]} held by ${topNames.join(" and ")}).`;
+          } else {
+            headline = `${capWord} distinct level by clients overall: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
+          }
+        }
       }
       // Ordinal workload asks ("second manager by workload",
       // Hinglish "dusra manager workload mein") want that
