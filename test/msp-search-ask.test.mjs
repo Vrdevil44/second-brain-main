@@ -7757,3 +7757,47 @@ test('100) ask aakhri/last-N client ranking is smallest slice', (t) => {
   assert.match(ask('pehle teen manager by share').answer,
     /Top 3 managers by share of total devices: Kevin Nakamura 276 devices \(32\.0% of all devices\)/);
 });
+
+test('101) ask number beside size superlative is client slice', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-superslice-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Number beside a size superlative is the same slice
+  // smallest-3/bottom-3 answer; before, the word number fell
+  // out of the aggregate vocabulary into a matched list /
+  // decision record and the digit form answered only the
+  // Most/Fewest headline + full roster (QA-derived smallest-3
+  // CL-008/CL-010 4 each, CL-003 7, of 863; largest-3 CL-002
+  // 276, CL-007 272, CL-005 82).
+  for (const q of ['teen sabse chhote client by devices',
+    'sabse chhote teen client by devices',
+    '3 sabse chhote client by devices',
+    'three smallest clients by devices',
+    'teen smallest client by devices']) {
+    assert.match(ask(q).answer,
+      /Smallest 3 clients by devices: CL-008 · Juniper Machining 4; CL-010 · Johansson Property Management 4; CL-003 · Rossi Foundation 7\. Combined: 15 of 863 devices \(1\.7% of all devices\)\./, q);
+    assert.doesNotMatch(ask(q).answer, /Matched 10 synthetic/, q);
+  }
+  for (const q of ['teen sabse bade client by devices',
+    'sabse bade teen client by devices',
+    '3 sabse bade client by devices']) {
+    assert.match(ask(q).answer,
+      /Top 3 clients by devices: CL-002 · Alder Manufacturing 276; CL-007 · Ahmed Medical Clinic 272; CL-005 · MacLeod & Lindgren Engineering 82\./, q);
+    assert.doesNotMatch(ask(q).answer, /Most devices:/, q);
+  }
+  assert.match(ask('teen sabse chhote client').answer,
+    /Smallest 3 clients by users: CL-008 · Juniper Machining 2; CL-010 · Johansson Property Management 2; CL-003 · Rossi Foundation 5\./);
+  assert.match(ask('do sabse chhote client by devices').answer,
+    /Smallest 2 clients by devices: CL-008 · Juniper Machining 4; CL-010 · Johansson Property Management 4\./);
+  // Guards: bare superlative stays Fewest headline, ordinal
+  // rank path unchanged, top/bottom slices unchanged.
+  assert.match(ask('sabse chhota client by devices').answer,
+    /Fewest devices: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(4 devices each\)\./);
+  assert.match(ask('dusra sabse bada client by devices').answer,
+    /CL-007 · Ahmed Medical Clinic/);
+  assert.match(ask('top 3 clients by devices').answer,
+    /Top 3 clients by devices: CL-002 · Alder Manufacturing 276/);
+});

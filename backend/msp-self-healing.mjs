@@ -2414,6 +2414,41 @@ function normalizeAskTokens(cleanQ) {
         continue;
       }
     }
+    // Number beside a size superlative ("teen sabse chhote
+    // client by devices", "three smallest clients", "3 sabse
+    // bade client", "sabse bade teen client") is the same
+    // slice smallest-3/bottom-3 already answer; before, the
+    // word number fell out of the aggregate vocabulary into
+    // a matched list / decision record, and the digit form
+    // answered only the Most/Fewest headline + full roster
+    // because the slice parser needs the digit beside the
+    // superlative. Reorder to superlative+digit here, where
+    // sabse/bade/chhote are still raw. Ordinals ("dusra sabse
+    // bada") are not number phrases and keep their rank path.
+    const SIZE_SUPERLATIVES = ["smallest", "biggest", "largest",
+      "fewest", "chhota", "chhoti", "chhote", "bada", "badi", "bade"];
+    if (SIZE_SUPERLATIVES.includes(t)) {
+      const parsed = parseNumberPhrase(i + 1);
+      if (parsed && !/^\d+$/.test(expanded[i + 1] || "")) {
+        sliced.push(t, String(parsed.value));
+        i = parsed.next - 1;
+        continue;
+      }
+    }
+    const numberHead = parseNumberPhrase(i);
+    if (numberHead) {
+      const after = expanded[numberHead.next];
+      const superAt = SIZE_SUPERLATIVES.includes(after)
+        ? numberHead.next
+        : after === "sabse" &&
+            SIZE_SUPERLATIVES.includes(expanded[numberHead.next + 1])
+          ? numberHead.next + 1 : -1;
+      if (superAt >= 0) {
+        sliced.push(expanded[superAt], String(numberHead.value));
+        i = superAt;
+        continue;
+      }
+    }
     // Bare "bottom" with no slice N ("bottom managers by
     // devices", "bottom cities by stale clients") is the
     // fewest direction, mirroring bare "top" answering Most;
