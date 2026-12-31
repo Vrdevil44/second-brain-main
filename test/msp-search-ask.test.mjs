@@ -7522,3 +7522,47 @@ test('95) ask queue tail back/end/tail/last forms', (t) => {
   assert.match(ask('managers by devices').answer,
     /Most devices by manager: Kevin Nakamura \(276 devices/);
 });
+
+test('96) ask queue head/top/upar forms + ordinal parity', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-queuehead-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Queue head without front/call token: before, head fell
+  // out of the vocabulary (no-match, stray Kevin card) and
+  // bare top beside queue answered a generic matched list.
+  // Head is CL-001, tail CL-010, in id order (QA-derived).
+  for (const q of ['head of the queue', 'who is at the head of the queue',
+    'top of the queue', 'who is at the top of the queue',
+    'queue ka head kaun hai', 'queue ka top client kaun hai',
+    'queue ke head par kaun hai', 'queue ke top par kaun hai',
+    'queue head', 'queue top', 'top client in queue',
+    'queue mein sabse upar kaun hai',
+    'sabse upar wala client queue mein']) {
+    assert.match(ask(q).answer,
+      /Call first: CL-001 · Rossi Fabrication, head of the flagged queue/, q);
+  }
+  // Hinglish neeche is the tail, mirroring upar at the head.
+  assert.match(ask('queue mein sabse neeche kaun hai').answer,
+    /Call last: CL-010 · Johansson Property Management, last in the flagged queue/);
+  // State-scoped head keeps the scoped pick (missing-info
+  // head is CL-001, 1st of 7 missing-info).
+  assert.match(ask('missing queue ka head kaun hai').answer,
+    /Call first among missing-info clients: CL-001 · Rossi Fabrication, 1st of 7/);
+  // Ordinal parity beside queue (dusra/teesra already held).
+  assert.match(ask('queue mein dusra kaun hai').answer,
+    /Call second: CL-002 · Alder Manufacturing, second in the flagged queue/);
+  assert.match(ask('queue mein teesra kaun hai').answer,
+    /Call third: CL-003 · Rossi Foundation, third in the flagged queue/);
+  // Guards: top-N slice beside queue is not the head pick,
+  // group ranking beside top/head keeps its leader, and a
+  // count ask beside queue does not name the head.
+  assert.doesNotMatch(ask('top 3 clients in the queue').answer,
+    /Call first: CL-001/);
+  assert.match(ask('top managers by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.doesNotMatch(ask('head count in queue').answer,
+    /Call first: CL-001/);
+});

@@ -1745,7 +1745,7 @@ const AGGREGATE_VOCAB = new Set([
   // Queue-position-by-client asks ("what position is CL-007 in
   // the call queue?") also need position; the CL-id token itself
   // is admitted only beside queue (see buildAggregateAnswer).
-  "queue", "position", "front", "back", "end", "tail",
+  "queue", "position", "front", "back", "end", "tail", "head",
   // Group-share asks phrased as sitting under a group ("what
   // share of stale users sit under each compliance framework?"):
   // without sit/sits the ask fell out of the vocabulary into a
@@ -1797,6 +1797,11 @@ const HINGLISH_TOKENS = new Map([
   // ranking, peeche the bottom; without these both fell out
   // of the vocabulary into a generic matched list.
   ["aage", "most"], ["peeche", "fewest"], ["pichhe", "fewest"],
+  // Up/down superlatives ("queue mein sabse upar/neeche kaun
+  // hai?"): upar is the head of the queue, neeche the tail;
+  // without these both fell out of the vocabulary (no-match)
+  // even though sabse already mapped.
+  ["upar", "most"], ["neeche", "fewest"], ["niche", "fewest"],
   ["purana", "oldest"], ["purane", "oldest"], ["purani", "oldest"],
   ["naya", "newest"], ["naye", "newest"], ["nayi", "newest"],
   ["dhyaan", "attention"], ["dhyan", "attention"],
@@ -2568,7 +2573,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "compliance", "framework", "frameworks", "tech", "lead",
       "leads", "share", "percentage", "percent", "proportion",
       "users", "user", "devices", "device", "questions",
-      "question"].includes(t));
+      "question", "count", "counts", "many"].includes(t));
   // English/Hinglish tail words beside queue ("back of the
   // queue", "who is at the end of the queue?", "queue tail
   // kaun hai?", "last in the queue", "queue ka last client")
@@ -2582,8 +2587,19 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     (meaningful.includes("fewest") ||
       meaningful.some((t) => ["back", "end", "tail"].includes(t)) ||
       (lastIsTail && !lastVerifiedPhrase));
+  // English head words beside queue ("head of the queue",
+  // "who is at the top of the queue?", "queue ka head/top
+  // client") name the same head; before, head fell out of
+  // the vocabulary (no-match or a stray Kevin card, since
+  // "head" matches his facts) and bare top beside queue
+  // answered a generic matched list. A number right after
+  // top ("top 3 clients in the queue") is a slice, not the
+  // head, so it keeps its own path.
   const queueFront = queueEdgeGuard && !queueBack &&
     (meaningful.includes("front") ||
+      meaningful.includes("head") ||
+      meaningful.some((t, i) => t === "top" &&
+        !/^\d+$/.test(meaningful[i + 1] || "")) ||
       meaningful.includes("most"));
   const wantsCallLast = (meaningful.some((t) =>
       ["call", "contact", "queue"].includes(t)) &&
