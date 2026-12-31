@@ -1792,6 +1792,11 @@ const HINGLISH_TOKENS = new Map([
   ["kya", "what"], ["kab", "when"], ["kahan", "where"],
   ["kyun", "why"], ["kaise", "how"],
   ["sabse", "most"], ["zyada", "most"], ["jyada", "most"], ["kam", "fewest"],
+  // Ahead/behind superlatives ("stale share mein sabse aage
+  // manager", "sabse peeche manager"): aage is the top of a
+  // ranking, peeche the bottom; without these both fell out
+  // of the vocabulary into a generic matched list.
+  ["aage", "most"], ["peeche", "fewest"], ["pichhe", "fewest"],
   ["purana", "oldest"], ["purane", "oldest"], ["purani", "oldest"],
   ["naya", "newest"], ["naye", "newest"], ["nayi", "newest"],
   ["dhyaan", "attention"], ["dhyan", "attention"],
@@ -2674,9 +2679,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // chhatha city kaun hai?", "missing info mein teesra city"):
   // state + group + ordinal is unambiguous, and before, those
   // answered the bare stale/missing record list.
+  // Attention/flagged joins as a state only for this group
+  // path ("managers by attention share", "top manager by
+  // flagged share", "attention share mein sabse aage
+  // manager"): the pool is the flagged queue the attention
+  // list itself prints. Before, attention was excluded here,
+  // so every such form answered the flagged list with no
+  // group share at all. A real state word beside attention
+  // keeps the old exclusion below.
+  const flaggedGroupState = !aggregateStates &&
+    meaningful.some((t) => ["attention", "flagged"].includes(t))
+    ? "flagged" : null;
+  const stateGroupState = aggregateStates || flaggedGroupState;
   const stateGroupAsk = stateGroupKinds.length === 1 &&
     (aggregateStateParts.length === 1 ||
-      (aggregateStateParts.length === 2 && combinedStates)) &&
+      (aggregateStateParts.length === 2 && combinedStates) ||
+      flaggedGroupState) &&
     (meaningful.some((t) => ["clients", "client", "records", "record"].includes(t)) ||
       // Bare reverse form without a clients token ("aakhri
       // manager stale mein kaun hai?", "last manager in
@@ -2723,6 +2741,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       (meaningful.includes("share") &&
         meaningful.some((t) => ["most", "fewest", "least",
           "lowest", "highest"].includes(t))) ||
+      // Bare superlative state form without share or a
+      // clients token ("stale mein sabse aage manager",
+      // "sabse zyada attention wale manager", "attention
+      // mein sabse aage manager"): state + group + direction
+      // is unambiguous; before, those fell to a generic
+      // matched list or the all-client count headline.
+      meaningful.some((t) => ["most", "fewest", "least",
+        "lowest", "highest"].includes(t)) ||
       meaningful.some((t) => ["second", "third", "fourth", "fifth",
         "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
         "twelfth", "thirteenth", "fourteenth", "fifteenth",
@@ -2744,10 +2770,13 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th",
       "13th", "14th", "15th", "16th", "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t))) &&
     !meaningful.some((t) => ["users", "user", "devices", "device",
-      "questions", "question", "oldest", "newest", "attention",
+      "questions", "question", "oldest", "newest",
       "changed", "changes", "change", "update", "updates",
       "pair", "pairs", "together", "shared",
-      "sharing", "same"].includes(t))
+      "sharing", "same"].includes(t)) &&
+    // Attention beside a real state word stays excluded; on
+    // its own it IS the flagged state above.
+    !(aggregateStates && meaningful.includes("attention"))
     ? stateGroupKinds[0] : null;
   // Open-questions-by-group asks ("open questions per manager?",
   // "which manager / tech lead / city / stack has the most open
@@ -2782,7 +2811,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st", "32nd", "33rd", "34th", "35th", "36th", "37th", "38th", "39th", "40th"].includes(t)))
     ? stateGroupKinds[0] : null;
   if (stateGroupAsk && evaluatedRecords.length) {
-    const state = aggregateStates;
+    const state = stateGroupState;
     const stateLabel = stateGroupLabel(state);
     const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
     const recordById = new Map(evaluatedRecords.map((r) => [r.clientId, r]));
@@ -2854,9 +2883,27 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           allAssignments !== allAssignedIds.size
         ? ` (${allUnassigned} of ${evaluatedRecords.length} clients have no ${stateGroupAsk.noun} recorded${allAssignments !== allAssignedIds.size ? `, and ${allAssignedIds.size} clients sit under ${allAssignments} ${stateGroupAsk.plural} between them` : ""})`
         : "";
+      // Directional pool-share ask ("sabse aage/peeche stale
+      // share manager", "lowest stale share manager", "top
+      // manager by attention share") names its edge first;
+      // before, only the descending list answered, so the
+      // fewest form read as if the top of the list won.
+      const shareDirection = meaningful.some((t) =>
+        ["most", "fewest", "least", "lowest", "highest",
+          "top", "bottom"].includes(t));
+      const shareWantsFewest = wantsFewest ||
+        meaningful.includes("bottom");
+      const shareEdge = shareWantsFewest
+        ? rows[rows.length - 1] : rows[0];
+      const shareLeaders = rows.filter((r) =>
+        r.count === shareEdge.count);
+      const shareEdgeHeadline = wantsPoolShare && shareDirection &&
+          poolTotal > 0
+        ? `${shareWantsFewest ? "Lowest" : "Highest"} share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${shareLeaders.map((r) => r.name).join(" and ")} (${poolShareOf(shareEdge)}, ${shareEdge.count} of ${poolTotal}${shareLeaders.length > 1 ? " each" : ""}). `
+        : "";
       const poolShareHeadline = wantsPoolShare
         ? poolTotal > 0
-          ? `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${poolShareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}${poolShareNote}.`
+          ? `${shareEdgeHeadline}Share of ${stateLabel} clients by ${stateGroupAsk.noun}: ${rows.map((r) => `${r.name} ${poolShareOf(r)} (${r.count} of ${poolTotal})`).join("; ")}${poolShareNote}.`
           : `Share of ${stateLabel} clients by ${stateGroupAsk.noun}: no ${stateLabel} clients (0 of ${evaluatedRecords.length}), so the share is undefined for every ${stateGroupAsk.noun}${emptyPoolNote}.`
         : null;
       // Ordinal form: that DISTINCT count level, ties at the
@@ -5695,7 +5742,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         ? "complete" : "missing info";
       parts.push(`Among ${poolLabel} clients (${pool.length}), ${targetLabel}: ${hits.length} (${pool.length ? `${sharePercent(hits.length, pool.length)} of ${poolLabel} clients` : "share undefined, pool is empty"})${hits.length ? `: ${hits.map((r) => r.label).join("; ")}` : ""}.`);
     }
-    if (wantsAttention) {
+    // A flagged group share/ranking already answered above;
+    // printing the whole flagged queue under it buries the
+    // share the user asked for.
+    if (wantsAttention && !stateGroupAsk) {
       const flagged = oldestFirst.filter((r) => r.flagged);
       parts.push(flagged.length
         ? `Needs attention (${flagged.length} flagged, oldest first): ${flagged.slice(0, 10).map(describe).join("; ")}.`
@@ -6596,6 +6646,11 @@ function clientInStateGroup(state, ev) {
   if (state.includes("|")) {
     return state.split("|").some((part) => clientInStateGroup(part, ev));
   }
+  // Attention/flagged pool: the same flagged set the attention
+  // queue lists (any staleness/missing/legacy reason), so a
+  // group share of attention clients slices that queue.
+  if (state === "flagged") return Boolean(ev.flagged);
+  if (state === "not-flagged") return !ev.flagged;
   if (state === "stale") return ev.status === "stale";
   if (state === "not-stale") return ev.status !== "stale";
   if (state === "fresh") return ev.status === "fresh";

@@ -7369,3 +7369,60 @@ test('92) ask bare plural by-share state + Hinglish superlative state share', (t
   assert.match(ask('stale queue dikhao').answer, /Stale records \(10, oldest first\): CL-001/);
   assert.match(ask('top managers by share').answer, /Kevin Nakamura 276 \(32\.0% of all devices\)/);
 });
+
+test('93) ask attention/flagged group share + Hinglish aage/peeche direction', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-attnshare-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, attention was excluded from the state-group path,
+  // so "managers by attention share" / "top manager by
+  // flagged share" answered the flagged list (or the devices
+  // ranking) with no group share, and Hinglish "stale share
+  // mein sabse aage/peeche manager" fell to a generic matched
+  // list. The attention pool is the flagged queue itself
+  // (10 at asOf 2026-12-30, same set "Needs attention"
+  // lists); QA-derived group sizes: managers Harpreet/Lucia
+  // 4, Kevin/Tom 1; cities Metro Vancouver 4, Calgary/Fraser
+  // Valley 2; tech leads Yuki 4, Emily 3.
+  assert.match(ask('managers by attention share').answer,
+    /Share of flagged clients by manager: Harpreet Gill 40\.0% \(4 of 10\); Lucia Fernandez 40\.0% \(4 of 10\); Kevin Nakamura 10\.0% \(1 of 10\); Tom Becker 10\.0% \(1 of 10\)/);
+  assert.doesNotMatch(ask('managers by attention share').answer,
+    /Needs attention \(10 flagged/);
+  assert.match(ask('top manager by attention share').answer,
+    /Highest share of flagged clients by manager: Harpreet Gill and Lucia Fernandez \(40\.0%, 4 of 10 each\)/);
+  assert.match(ask('second manager by attention share').answer,
+    /Second distinct level by flagged clients per manager: Kevin Nakamura and Tom Becker \(1 each, 10\.0% of flagged clients/);
+  assert.match(ask('cities by attention share').answer,
+    /Share of flagged clients by city: Metro Vancouver, BC 40\.0% \(4 of 10\); Calgary, AB 20\.0% \(2 of 10\)/);
+  assert.match(ask('tech leads by flagged share').answer,
+    /Share of flagged clients by tech lead: Yuki Tanabe 40\.0% \(4 of 10\); Emily Sorensen 30\.0% \(3 of 10\)/);
+  assert.match(ask('which manager has the most attention clients').answer,
+    /Most flagged clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  assert.match(ask('sabse zyada attention wale manager').answer,
+    /Most flagged clients by manager: tie between Harpreet Gill and Lucia Fernandez \(4 each\)/);
+  // Aage = top of the ranking, peeche = bottom; the edge is
+  // named first, the full share list still follows.
+  assert.match(ask('stale share mein sabse aage manager').answer,
+    /Highest share of stale clients by manager: Harpreet Gill and Lucia Fernandez \(40\.0%, 4 of 10 each\)\. Share of stale clients by manager:/);
+  assert.match(ask('stale share mein sabse peeche manager').answer,
+    /Lowest share of stale clients by manager: Kevin Nakamura and Tom Becker \(10\.0%, 1 of 10 each\)/);
+  assert.match(ask('attention share mein sabse aage manager').answer,
+    /Highest share of flagged clients by manager: Harpreet Gill and Lucia Fernandez \(40\.0%, 4 of 10 each\)/);
+  assert.match(ask('sabse kam stale share wala manager').answer,
+    /Lowest share of stale clients by manager: Kevin Nakamura and Tom Becker \(10\.0%, 1 of 10 each\)/);
+  assert.match(ask('top stack by stale share').answer,
+    /Highest share of stale clients by stack: Decision Record DR-ARCH-02: Appliance Continuity \(30\.0%, 3 of 10\)/);
+  // Guards: bare attention/queue asks keep the flagged list,
+  // bare plural share keeps list-only headline, footprint
+  // bare-share ranking unchanged.
+  assert.match(ask('attention queue dikhao').answer,
+    /Needs attention \(10 flagged, oldest first\): CL-001/);
+  assert.match(ask('managers by attention').answer,
+    /Needs attention \(10 flagged, oldest first\): CL-001/);
+  assert.doesNotMatch(ask('managers by stale share').answer,
+    /Highest share of stale clients/);
+  assert.match(ask('top managers by share').answer, /Kevin Nakamura 276 \(32\.0% of all devices\)/);
+});
