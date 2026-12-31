@@ -11209,10 +11209,20 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // ("most clients", "sabse zyada clients", "sabse kam
   // clients"); lower is raw, so both spellings are matched.
   const countSuperlative = () => {
-    if (/\b(fewest|least|smallest)\s+clients?\b/.test(lower)
-      || /\bsabse\s+kam\s+clients?\b/.test(lower)) return "fewest";
-    if (/\b(most|largest|biggest)\s+clients?\b/.test(lower)
-      || /\bsabse\s+(zyada|jyada|adhik)\s+clients?\b/.test(lower)) {
+    // A state qualifier may sit between the superlative and
+    // "clients" ("which tier has most stale clients", "sabse
+    // zyada stale clients kis tier mein", "most missing info
+    // clients"); before, only the adjacent form counted, so
+    // the superlative was dropped (distribution only for
+    // tier, highest-score roster for maturity, fleet totals
+    // for status, expiry list for contract status).
+    const stateQ = String.raw`(?:(?:stale|fresh|flagged|attention|verified|unverified|incomplete|complete|missing(?:\s+info(?:rmation)?)?)\s+)?`;
+    if (new RegExp(String.raw`\b(fewest|least|smallest)\s+${stateQ}clients?\b`).test(lower)
+      || new RegExp(String.raw`\bsabse\s+kam\s+${stateQ}clients?\b`).test(lower)) {
+      return "fewest";
+    }
+    if (new RegExp(String.raw`\b(most|largest|biggest)\s+${stateQ}clients?\b`).test(lower)
+      || new RegExp(String.raw`\bsabse\s+(zyada|jyada|adhik)\s+${stateQ}clients?\b`).test(lower)) {
       return "most";
     }
     return null;
@@ -11252,7 +11262,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     && !sitesIntent && !statusIntent && !namedStateAsk) return null;
   // A bare "status" beside a freshness state ("stale status
   // clients") is the state roster, not the profile status.
-  if (statusIntent && !atRiskIntent && !steadyIntent
+  if (statusIntent && !atRiskIntent && !steadyIntent && !statusGroupAsk
     && has("stale", "fresh", "missing", "verified", "unverified")
     && explicitIds.length !== 1 && !namedClient) return null;
 
