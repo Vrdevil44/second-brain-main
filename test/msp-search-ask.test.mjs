@@ -12737,3 +12737,43 @@ test('216) ask tier both-metrics + share of total users, median maturity above/b
   assert.match(ask('median maturity').answer,
     /^Median maturity: 3\/5 across 10 clients \(average 2\.9\/5\)\.$/);
 });
+
+test('217) ask maturity by tier + above/below/at average and at median roster', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA: tier maturity averages T1 1, T2 3, T3 3, T4 4;
+  // medians T1 1, T2 3, T3 3, T4 4. Before, only client
+  // counts answered and the maturity figure was dropped.
+  assert.match(ask('average maturity by tier').answer,
+    /Tier 1 \(Foundation Care\) 1, average maturity 1\/5 \(CL-003 · Rossi Foundation\); Tier 2 \(Complete Care\) 6, average maturity 3\/5/);
+  assert.match(ask('median maturity per tier').answer,
+    /Tier 3 \(Advanced Care\) 2, median maturity 3\/5/);
+  assert.match(ask('which tier has the highest average maturity').answer,
+    /^Highest average maturity by tier: Tier 4 \(Regulated Assurance\) \(4\/5 across 1 client\)\. Clients by tier:/);
+  assert.match(ask('which tier has the lowest average maturity').answer,
+    /^Lowest average maturity by tier: Tier 1 \(Foundation Care\) \(1\/5 across 1 client\)\./);
+  // Guards: plain tier distribution and metric forms keep readings.
+  assert.match(ask('clients by tier').answer,
+    /Tier 2 \(Complete Care\) 6 \(CL-002/);
+  assert.match(ask('average users per client by tier').answer,
+    /Tier 2 \(Complete Care\) 6, 460 users, average 76\.7 users per client/);
+
+  // Average/median side rosters were dropped before.
+  assert.match(ask('which clients are above the average maturity').answer,
+    /Average maturity: 2\.9\/5 across 10 clients\. Clients above the average \(6\): CL-001 · Rossi Fabrication 4\/5;/);
+  assert.match(ask('how many clients are below average maturity').answer,
+    /Clients below the average \(4\): CL-002 · Alder Manufacturing 2\/5; CL-003 · Rossi Foundation 1\/5;/);
+  assert.match(ask('clients at average maturity').answer,
+    /Clients at the average \(0\): none\./);
+  assert.match(ask('which clients are at the median maturity').answer,
+    /Median maturity: 3\/5 across 10 clients \(average 2\.9\/5\)\. Clients at the median \(2\): CL-007 · Ahmed Medical Clinic 3\/5; CL-010 · Johansson Property Management 3\/5\./);
+  // Guards: bare average/median keep short readings.
+  assert.match(ask('average maturity').answer,
+    /^Average maturity: 2\.9\/5 across 10 clients\.$/);
+  assert.match(ask('median maturity').answer,
+    /^Median maturity: 3\/5 across 10 clients \(average 2\.9\/5\)\.$/);
+});

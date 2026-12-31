@@ -13822,6 +13822,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const tierDirectionHigh = has("highest", "most", "sabse", "maximum")
       && !tierDirectionLow;
     if ((tierDirectionLow || tierDirectionHigh)
+      && !(has("maturity")
+        && has("average", "avg", "mean", "median"))
       && !has("devices", "device", "users", "user")
       && !/\b(devices?|users?)\s+per\s+(devices?|users?)\b/.test(lower)
       && !countSuperlative()
@@ -13888,6 +13890,27 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const shareMetricTotal = shareMetric
       ? applyState(scoped).reduce((sum, r) => sum + r[shareMetric], 0)
       : 0;
+    // "average/median maturity by tier" states that score
+    // figure per tier; before, only client counts answered
+    // and the maturity figure asked for was dropped (and
+    // "highest average maturity tier" named the highest tier
+    // number instead of ranking the averages).
+    const tierMaturityStat = (list) => {
+      if (!has("maturity") || metric || tierRatio || !list.length
+        || !has("average", "avg", "mean", "median")) return "";
+      const scores = list.map((r) => r.maturity).sort((a, b) => a - b);
+      const avg = Math.round((scores.reduce((sum, v) => sum + v, 0)
+        / scores.length) * 100) / 100;
+      const mid = Math.floor(scores.length / 2);
+      const median = scores.length % 2
+        ? scores[mid] : (scores[mid - 1] + scores[mid]) / 2;
+      const wantsAvg = has("average", "avg", "mean");
+      const wantsMedian = has("median");
+      return wantsAvg && wantsMedian
+        ? `, average maturity ${avg}/5, median maturity ${median}/5`
+        : wantsAvg ? `, average maturity ${avg}/5`
+        : `, median maturity ${median}/5`;
+    };
     const parts = tiers.map((tier) => {
       const inTier = applyState(scoped.filter((r) => r.tier === tier));
       const name = rows.find((r) => r.tier === tier)?.tierName || "";
@@ -13904,7 +13927,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         ? `, ${sharePercent(inTier.reduce((sum, r) => sum + r[shareMetric], 0), shareMetricTotal)} of total ${shareMetric}`
         : wantsShare
         ? `, ${sharePercent(inTier.length, scoped.length)}` : "";
-      return `Tier ${tier} (${name}) ${inTier.length}${sharePart}${metricPart} (${listOf(inTier)})`;
+      return `Tier ${tier} (${name}) ${inTier.length}${sharePart}${metricPart}${tierMaturityStat(inTier)} (${listOf(inTier)})`;
     });
     // Metric winner / threshold / ordinal beside the
     // distribution ("which tier has the most users?", "tiers
@@ -14044,6 +14067,46 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         name: `Tier ${tier} (${rows.find((r) => r.tier === tier)?.tierName || ""})`,
         clients: applyState(scoped.filter((r) => r.tier === tier)).length
       })), "tier", "Tiers");
+      // Superlative beside the per-tier maturity figure ranks
+      // the tiers by that figure, ties named together.
+      if (has("maturity") && has("average", "avg", "mean", "median")
+        && has("most", "highest", "largest", "biggest", "sabse",
+          "fewest", "least", "lowest", "smallest", "kam")) {
+        const useMedian = has("median")
+          && !has("average", "avg", "mean");
+        const statOf = (list) => {
+          const scores = list.map((r) => r.maturity)
+            .sort((a, b) => a - b);
+          if (!scores.length) return null;
+          if (!useMedian) {
+            return Math.round((scores.reduce((sum, v) => sum + v, 0)
+              / scores.length) * 100) / 100;
+          }
+          const mid = Math.floor(scores.length / 2);
+          return scores.length % 2
+            ? scores[mid] : (scores[mid - 1] + scores[mid]) / 2;
+        };
+        const statRows = tiers.map((tier) => {
+          const inTier = applyState(
+            scoped.filter((r) => r.tier === tier));
+          return { tier,
+            name: rows.find((r) => r.tier === tier)?.tierName || "",
+            clients: inTier.length, stat: statOf(inTier) };
+        }).filter((r) => r.stat !== null);
+        if (statRows.length) {
+          const fewest = has("fewest", "least", "lowest",
+            "smallest", "kam")
+            && !has("most", "highest", "largest", "biggest", "sabse");
+          const edge = fewest
+            ? Math.min(...statRows.map((r) => r.stat))
+            : Math.max(...statRows.map((r) => r.stat));
+          const leaders = statRows.filter((r) => r.stat === edge);
+          tierHeadline = `${fewest ? "Lowest" : "Highest"} `
+            + `${useMedian ? "median" : "average"} maturity by tier: `
+            + `${leaders.map((r) => `Tier ${r.tier} (${r.name})`).join(" and ")} `
+            + `(${edge}/5${leaders.length > 1 ? " each" : ` across ${leaders[0].clients} client${leaders[0].clients === 1 ? "" : "s"}`}). `;
+        }
+      }
     }
     return finish(
       `${tierHeadline}${statePart ? statePart[0].toUpperCase() + statePart.slice(1) : ""}Clients by tier${scopeSuffix}: ${parts.join("; ")}.`,
@@ -14149,8 +14212,21 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const avg = pool.length
         ? Math.round((pool.reduce((sum, r) => sum + r.maturity, 0) / pool.length) * 100) / 100
         : 0;
+      // "which/how many clients are above/below/at the
+      // average maturity" names that side of the average too,
+      // mirroring the median form; before, only the average
+      // score answered and the roster asked for was dropped.
+      const sidePart = (word, list) => has(word)
+        ? ` Clients ${word} the average (${list.length}): ${list.length ? list.map((r) => `${r.label} ${r.maturity}/5`).join("; ") : "none"}.`
+        : "";
+      const atPart = /\bat (?:the )?(?:average|mean)\b/.test(lower)
+        ? sidePart("at", pool.filter((r) => r.maturity === avg))
+        : "";
       return finish(
-        `Average maturity${scopeSuffix}: ${avg}/5 across ${pool.length} clients.`,
+        `Average maturity${scopeSuffix}: ${avg}/5 across ${pool.length} clients.`
+        + sidePart("above", pool.filter((r) => r.maturity > avg))
+        + sidePart("below", pool.filter((r) => r.maturity < avg))
+        + atPart,
         pool);
     }
     // "median maturity score" wants the median score itself;
@@ -14169,10 +14245,14 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const sidePart = (word, list) => has(word)
         ? ` Clients ${word} the median (${list.length}): ${list.length ? list.map((r) => `${r.label} ${r.maturity}/5`).join("; ") : "none"}.`
         : "";
+      const atPart = /\bat (?:the )?median\b/.test(lower)
+        ? sidePart("at", pool.filter((r) => r.maturity === median))
+        : "";
       return finish(
         `Median maturity${scopeSuffix}: ${median}/5 across ${pool.length} clients (average ${avg}/5).`
         + sidePart("above", pool.filter((r) => r.maturity > median))
-        + sidePart("below", pool.filter((r) => r.maturity < median)),
+        + sidePart("below", pool.filter((r) => r.maturity < median))
+        + atPart,
         pool);
     }
     // Top/bottom-N slice by score ("top 3 clients by maturity",
