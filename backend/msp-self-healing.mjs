@@ -9841,7 +9841,15 @@ function buildScopedRatioSuperlativeAnswer(graph, cleanQ, poolShortIds, scopeLab
   if (has("average", "median", "total", "ranking", "rank", "ranked",
     "top", "compare", "versus", "vs", "share", "manager", "managers")) return null;
   if (has("tier", "tiers") && !/\btier\s*\d/i.test(cleanQ)) return null;
-  if (/\b(which|kis)\s+(tier|manager|city|industry|region|stack)\b/i.test(cleanQ)) return null;
+  // Maturity/status group ratio ("which maturity has most
+  // devices per user") ranks the GROUPS by aggregate ratio
+  // in the profile builder, like tier; a named score or
+  // status value ("maturity 2 clients", "at-risk clients")
+  // keeps this client ranking inside that group.
+  if (has("maturity", "status", "statuses")
+    && !/\bmaturity\s*\d/i.test(cleanQ)
+    && !/\b(at-risk|remediation|steady|legacy)\b/i.test(cleanQ)) return null;
+  if (/\b(which|kis)\s+(tier|manager|city|industry|region|stack|maturity|status|contract)\b/i.test(cleanQ)) return null;
   const num = ratioMatch[1].startsWith("device") ? "devices" : "users";
   const den = ratioMatch[2].startsWith("device") ? "devices" : "users";
   const hinglishFewest = /\bkam\b/i.test(cleanQ);
@@ -11815,7 +11823,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     return null;
   };
   const statusGroupAsk = has("status", "statuses")
-    && (/\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+\d[\d,]*\s+(users?|devices?|clients?)\b/.test(lower)
+    && (// Ratio beside status ("which status has most
+      // devices per user", "average devices per user by
+      // status") is the same group ask ranked by aggregate
+      // ratio; before, fleet totals answered.
+      /\b(devices?|users?)\s+per\s+(devices?|users?)\b/.test(lower)
+      || /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+\d[\d,]*\s+(users?|devices?|clients?)\b/.test(lower)
       || /\b\d[\d,]*\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?|clients?)\b/.test(lower)
       || /\b(kam se kam|zyada se zyada)\s+\d[\d,]*\s+(users?|devices?|clients?)\b/.test(lower)
       || tokens.some((t) => ordinalLookup()[t])
@@ -12113,6 +12126,77 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       return `${capWord} distinct level by client count per ${noun}: ${picks.map((r) => r.name).join(" and ")} (${level} client${level === 1 ? "" : "s"}${picks.length > 1 ? " each" : ""}; ${ascending ? "bottom" : "top"} level ${levels[0]} held by ${topNames.join(" and ")}). `;
     }
     return `${capWord} distinct level by client count per ${noun}${filter ? ` with ${filter.phrase} ${filter.n} clients` : ""}: none, there ${levels.length === 1 ? "is" : "are"} only ${levels.length} distinct level${levels.length === 1 ? "" : "s"} (${levels.join(", ")})${filter ? ` among ${plural.toLowerCase()} with ${filter.phrase} ${filter.n} clients` : ""}. `;
+  };
+  // Group ratio beside a profile distribution ("which
+  // maturity/status/contract status has most devices per
+  // user", Hinglish "kis maturity mein sabse zyada devices
+  // per user hain", "second status by devices per user",
+  // "average devices per user by status") ranks the groups
+  // by their AGGREGATE ratio, like the tier form; before,
+  // maturity/contract-status named a client inside the
+  // whole pool and status fell to fleet totals.
+  // Rows: {name, clients, list}.
+  const profileRatioMatch = lower
+    .match(/\b(devices?|users?)\s+per\s+(devices?|users?)\b/);
+  const profileRatio = profileRatioMatch
+    && profileRatioMatch[1][0] !== profileRatioMatch[2][0]
+    ? { num: profileRatioMatch[1].startsWith("device") ? "devices" : "users",
+        den: profileRatioMatch[2].startsWith("device") ? "devices" : "users" }
+    : null;
+  const profileRatioLabel = profileRatio
+    ? `${profileRatio.num} per ${profileRatio.den === "users" ? "user" : "device"}`
+    : "";
+  const groupRatioPart = (list) => {
+    if (!profileRatio || !list.length) return null;
+    const numTotal = list.reduce((sum, r) => sum + r[profileRatio.num], 0);
+    const denTotal = list.reduce((sum, r) => sum + r[profileRatio.den], 0);
+    if (!denTotal) return null;
+    const fmt = (Math.round((numTotal / denTotal) * 100) / 100).toFixed(2);
+    return `, ${numTotal} ${profileRatio.num}, ${denTotal} ${profileRatio.den}, ${fmt} ${profileRatioLabel}`;
+  };
+  const groupRatioHeadline = (groupRows, noun, plural) => {
+    if (!profileRatio || !groupRows.length) return "";
+    const rows = groupRows.map((r) => {
+      const numTotal = r.list.reduce((sum, x) => sum + x[profileRatio.num], 0);
+      const denTotal = r.list.reduce((sum, x) => sum + x[profileRatio.den], 0);
+      return { ...r, numTotal, denTotal,
+        ratio: denTotal > 0 ? numTotal / denTotal : null };
+    }).filter((r) => r.ratio !== null);
+    if (!rows.length) return "";
+    const fmt = (r) => (Math.round(r.ratio * 100) / 100).toFixed(2);
+    const GROUP_RATIO_ORDINALS = ordinalLookup();
+    const ordWord = tokens.find((t) => GROUP_RATIO_ORDINALS[t]);
+    const ord = ordWord ? GROUP_RATIO_ORDINALS[ordWord]
+      : has("top") ? 1 : null;
+    const fewest = /\bkam\b/i.test(lower)
+      || (has("fewest", "least", "lowest", "smallest")
+        && !has("most", "highest", "largest", "biggest"));
+    const levels = [...new Set(rows.map((r) =>
+      Math.round(r.ratio * 1e9) / 1e9))]
+      .sort((a, b) => fewest ? a - b : b - a);
+    const ranked = [...rows].sort((a, b) =>
+      (fewest ? a.ratio - b.ratio : b.ratio - a.ratio)
+      || a.name.localeCompare(b.name));
+    const rankingPart = `${plural} by ${profileRatioLabel} ratio: ${ranked.map((r) => `${r.name} ${fmt(r)} (${r.numTotal} ${profileRatio.num}, ${r.denTotal} ${profileRatio.den}, ${r.clients} client${r.clients === 1 ? "" : "s"})`).join("; ")}. `;
+    if (ord && ord > 1) {
+      const word = ordWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) =>
+        ordinalWordFor(parseInt(d, 10)));
+      const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+      if (ord <= levels.length) {
+        const level = levels[ord - 1];
+        const picks = rows.filter((r) => Math.abs(r.ratio - level) < 1e-9);
+        const topNames = rows.filter((r) =>
+          Math.abs(r.ratio - levels[0]) < 1e-9).map((r) => r.name);
+        return `${capWord} distinct level by ${profileRatioLabel} per ${noun}: ${picks.map((r) => r.name).join(" and ")} (${fmt(picks[0])} ${profileRatioLabel}, ${picks[0].numTotal} ${profileRatio.num} / ${picks[0].denTotal} ${profileRatio.den} across ${picks[0].clients} client${picks[0].clients === 1 ? "" : "s"}; ${fewest ? "bottom" : "top"} level ${(Math.round(levels[0] * 100) / 100).toFixed(2)} held by ${topNames.join(" and ")}). ${rankingPart}`;
+      }
+      return `${capWord} distinct level by ${profileRatioLabel} per ${noun}: none, there ${levels.length === 1 ? "is" : "are"} only ${levels.length} distinct level${levels.length === 1 ? "" : "s"} (${levels.map((l) => (Math.round(l * 100) / 100).toFixed(2)).join(", ")}). ${rankingPart}`;
+    }
+    if (has("most", "highest", "largest", "biggest", "sabse",
+      "fewest", "least", "lowest", "smallest", "kam", "top")) {
+      const leaders = rows.filter((r) => Math.abs(r.ratio - levels[0]) < 1e-9);
+      return `${fewest ? "Fewest" : "Most"} ${profileRatioLabel} by ${noun}: ${leaders.map((r) => r.name).join(" and ")} (${fmt(leaders[0])} ${profileRatioLabel}${leaders.length > 1 ? " each" : `, ${leaders[0].numTotal} ${profileRatio.num} / ${leaders[0].denTotal} ${profileRatio.den} across ${leaders[0].clients} client${leaders[0].clients === 1 ? "" : "s"}`}). ${rankingPart}`;
+    }
+    return rankingPart;
   };
   const finish = (text, shown) => ({
     text,
@@ -12465,7 +12549,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // devices per maturity group, not the average maturity
     // score; the score form keeps its reading only when no
     // devices/users metric is named.
-    if (has("average", "avg", "mean") && !profileMetric) {
+    if (has("average", "avg", "mean") && !profileMetric && !profileRatio) {
       const avg = pool.length
         ? Math.round((pool.reduce((sum, r) => sum + r.maturity, 0) / pool.length) * 100) / 100
         : 0;
@@ -12477,7 +12561,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // sabse/zyada arrive as "most", kam as "fewest".
     const lowest = has("lowest", "least", "kam", "fewest", "minimum");
     const highest = has("highest", "most", "sabse") && !lowest;
-    if ((highest || lowest) && pool.length
+    if ((highest || lowest) && pool.length && !profileRatio
       // "which maturity has most clients" ranks scores by
       // client count, not by score value; the count headline
       // below answers it.
@@ -12502,7 +12586,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // and the ordinal was dropped. "First" keeps the winner
     // reading above.
     let maturityHeadline = "";
-    if (profileMetric && !has("average", "avg", "mean", "median")) {
+    if (profileRatio) {
+      maturityHeadline = groupRatioHeadline(scores.map((score) => {
+        const atScore = pool.filter((r) => r.maturity === score);
+        return { name: `maturity ${score}/5`, clients: atScore.length, list: atScore };
+      }), "maturity score", "Maturity scores");
+    } else if (profileMetric && !has("average", "avg", "mean", "median")) {
       const MATURITY_ORDINALS = ordinalLookup();
       const ordWord = tokens.find((t) => MATURITY_ORDINALS[t]);
       const ord = ordWord ? MATURITY_ORDINALS[ordWord] : null;
@@ -12578,8 +12667,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       // distribution; before, counts only, no percentage.
       const sharePart = wantsShare
         ? `, ${sharePercent(atScore.length, scoped.length)}` : "";
-      const metricPart = profileMetric
-        ? `, ${atScore.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(atScore)}` : "";
+      const metricPart = groupRatioPart(atScore) ?? (profileMetric
+        ? `, ${atScore.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(atScore)}` : "");
       return `${score}/5 ${atScore.length}${sharePart}${metricPart} (${listOf(atScore)})`;
     });
     return finish(`${maturityHeadline}Clients by maturity${scopeSuffix}: ${parts.join("; ")}.`, pool);
@@ -12618,7 +12707,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // with more than 1 client") is the same group ask ranked
     // by client count; before, the expiry list answered.
     const contractStatusGroupAsk = has("status", "statuses")
-      && ((profileMetric
+      && (profileRatio
+        || (profileMetric
         && (/\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+\d[\d,]*\s+(users?|devices?)\b/.test(lower)
           || /\b\d[\d,]*\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/.test(lower)
           || /\b(kam se kam|zyada se zyada)\s+\d[\d,]*\s+(users?|devices?)\b/.test(lower)
@@ -12640,12 +12730,17 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const statuses = [...new Set(pool.map((r) => r.status))];
       const parts = statuses.map((status) => {
         const atStatus = pool.filter((r) => r.status === status);
-        const metricPart = profileMetric
-          ? `, ${atStatus.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(atStatus)}` : "";
+        const metricPart = groupRatioPart(atStatus) ?? (profileMetric
+          ? `, ${atStatus.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(atStatus)}` : "");
         return `${status} ${atStatus.length}, ${sharePercent(atStatus.length, pool.length)}${metricPart} (${listOf(atStatus)})`;
       });
       let contractHeadline = "";
-      if (contractStatusGroupAsk && !profileMetric && pool.length) {
+      if (profileRatio && pool.length) {
+        contractHeadline = groupRatioHeadline(statuses.map((status) => {
+          const atStatus = pool.filter((r) => r.status === status);
+          return { name: status, clients: atStatus.length, list: atStatus };
+        }), "contract status", "Contract statuses");
+      } else if (contractStatusGroupAsk && !profileMetric && pool.length) {
         contractHeadline = countGroupHeadline(statuses.map((status) => ({
           name: status,
           clients: pool.filter((r) => r.status === status).length
@@ -13080,8 +13175,8 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     // plain roster or fleet totals answered instead.
     const sharePart = wantsShare
       ? `, ${sharePercent(inStatus.length, pool.length)}` : "";
-    const metricPart = profileMetric
-      ? `, ${inStatus.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(inStatus)}` : "";
+    const metricPart = groupRatioPart(inStatus) ?? (profileMetric
+      ? `, ${inStatus.reduce((sum, r) => sum + r[profileMetric], 0)} ${profileMetric}${profileStatPart(inStatus)}` : "");
     return `${status} ${inStatus.length}${sharePart}${metricPart} (${listOf(inStatus)})`;
   });
   // Ordinal beside status + metric ("second status by
@@ -13089,7 +13184,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   // ties named, like the tier/maturity forms; before, only
   // the distribution answered and the ordinal was dropped.
   let statusHeadline = "";
-  if (profileMetric && pool.length
+  if (profileRatio && pool.length) {
+    statusHeadline = groupRatioHeadline(statuses.map((status) => {
+      const inStatus = pool.filter((r) => r.status === status);
+      return { name: status, clients: inStatus.length, list: inStatus };
+    }), "status", "Statuses");
+  } else if (profileMetric && pool.length
     && !has("average", "avg", "mean", "median")) {
     const STATUS_ORDINALS = ordinalLookup();
     const ordWord = tokens.find((t) => STATUS_ORDINALS[t]);

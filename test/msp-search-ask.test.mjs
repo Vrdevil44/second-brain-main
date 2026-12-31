@@ -10962,3 +10962,52 @@ test('175) ask tier group ratio superlative', (t) => {
   assert.match(ask('which manager has most devices per user').answer,
     /Highest devices per user ratio by manager: Kevin Nakamura \(1\.68/);
 });
+
+test('176) ask maturity/status/contract-status group ratio superlative', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-176-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // Maturity/contract-status group ratio named a client in
+  // the whole pool and status fell to fleet totals; groups
+  // now rank by aggregate ratio like tier. QA-derived from
+  // graph.json: maturity 2/5 396/246=1.61, 4/5 184/125=1.47,
+  // 3/5 276/189=1.46, 1/5 7/5=1.40; status Active and steady
+  // 798/521=1.53, At-risk 58/39=1.49, Legacy 7/5=1.40.
+  assert.match(ask('which maturity has most devices per user').answer,
+    /^Most devices per user by maturity score: maturity 2\/5 \(1\.61 devices per user, 396 devices \/ 246 users across 3 clients\)\. Maturity scores by devices per user ratio: maturity 2\/5 1\.61/);
+  assert.match(ask('which maturity has fewest devices per user').answer,
+    /^Fewest devices per user by maturity score: maturity 1\/5 \(1\.40 devices per user, 7 devices \/ 5 users across 1 client\)\./);
+  assert.match(ask('kis maturity mein sabse zyada devices per user hain').answer,
+    /^Most devices per user by maturity score: maturity 2\/5/);
+  assert.match(ask('which maturity has most users per device').answer,
+    /^Most users per device by maturity score: maturity 1\/5 \(0\.71 users per device, 5 users \/ 7 devices across 1 client\)\./);
+  assert.match(ask('second maturity by devices per user').answer,
+    /^Second distinct level by devices per user per maturity score: maturity 4\/5 \(1\.47 devices per user/);
+  assert.match(ask('average devices per user by maturity').answer,
+    /^Maturity scores by devices per user ratio: maturity 2\/5 1\.61/);
+  assert.match(ask('which status has most devices per user').answer,
+    /^Most devices per user by status: Active and steady \(1\.53 devices per user, 798 devices \/ 521 users across 8 clients\)\. Statuses by devices per user ratio: Active and steady 1\.53/);
+  assert.match(ask('sabse kam devices per user kis status mein hai').answer,
+    /^Fewest devices per user by status: Legacy contract \(1\.40 devices per user/);
+  assert.match(ask('second status by devices per user').answer,
+    /^Second distinct level by devices per user per status: At-risk or remediation \(1\.49 devices per user/);
+  assert.match(ask('average devices per user by status').answer,
+    /^Statuses by devices per user ratio: Active and steady 1\.53/);
+  assert.match(ask('which contract status has most devices per user').answer,
+    /^Most devices per user by contract status: Active and steady \(1\.53 devices per user, 798 devices \/ 521 users across 8 clients\)\./);
+  assert.ok(ask('which status has most devices per user').profileFilter);
+  // Guards: named-score scope, score value, client count and
+  // average score keep their own readings.
+  assert.match(ask('most devices per user among maturity 2 clients').answer,
+    /^Most devices per user \(that profile group\): CL-002/);
+  assert.match(ask('highest maturity clients').answer,
+    /^Highest maturity: 4\/5/);
+  assert.match(ask('which status has most clients').answer,
+    /^Most clients per status: Active and steady \(8 clients\)\./);
+  assert.match(ask('average maturity').answer,
+    /^Average maturity: 2\.9\/5 across 10 clients\./);
+});
