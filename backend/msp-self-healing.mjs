@@ -1959,6 +1959,18 @@ const HINGLISH_TOKENS = new Map([
   ["aadha", "half"], ["aadhe", "half"], ["dono", "both"],
   ["namaste", "hello"], ["shukriya", "thanks"],
   ["dhanyavaad", "thanks"], ["dhanyawad", "thanks"],
+  // Hinglish polite filler ("kripya bottom managers by devices
+  // dikhao", "meharbani karke..."): please/kindly joined the
+  // vocabulary in the polite-filler fix, but their Hinglish
+  // forms still fell out into a generic matched list / stray
+  // node card while the bare ranking answered direct. Map
+  // them onto please (already in AGGREGATE_VOCAB + SMALLTALK,
+  // so pure "kripya" gets the help list like pure "please");
+  // karke is the filler tail of "kripya karke", drops out
+  // like karo/kar.
+  ["kripya", "please"], ["kripa", "please"],
+  ["meharbani", "please"], ["daya", "please"],
+  ["karke", null],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
   ["hai", null], ["hain", null], ["tha", null], ["thi", null],
   ["the", null], ["sa", null], ["se", null], ["par", null],

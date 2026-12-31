@@ -7098,3 +7098,49 @@ test('86) ask polite filler ranks + bare top open-questions headline', (t) => {
     /Fewest open questions by manager: tie between Kevin Nakamura and Tom Becker \(1 each\)\./);
   assert.match(ask('please').answer, /Ask me about the synthetic MSP graph/);
 });
+
+test('87) ask Hinglish polite filler ranks + open-questions group parity', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-kripya-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, please/kindly ranked direct but their Hinglish
+  // forms (kripya / kripa / meharbani / daya, usually with the
+  // filler tail karke) fell out of the aggregate vocabulary
+  // into a generic matched list / stray node card, and pure
+  // "kripya" was a no-match. QA-derived from graph.json:
+  // managers Kevin 276, Tom 272, Lucia 187, Harpreet 128
+  // devices; open questions per city Metro Vancouver 4,
+  // Portland/Seattle 1; per tech lead Yuki Tanabe 4.
+  assert.match(ask('kripya bottom managers by devices dikhao').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('kripya karke top managers by devices dikhao please').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('kripa karke top managers by devices dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('meharbani karke bottom managers by devices dikhao').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('daya karke top managers by devices dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('kripya stale clients dikhao').answer,
+    /Stale records \(10, oldest first\)/);
+  assert.match(ask('kripya batao pehle kisko call karun').answer,
+    /Call first: CL-001/);
+  assert.match(ask('kripya top 2 managers by devices dikhao').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices;/);
+  // Open-questions group headline parity beyond managers
+  // (already correct, locked in here).
+  assert.match(ask('top cities by open questions').answer,
+    /Most open questions by city: Metro Vancouver, BC \(4\)\./);
+  assert.match(ask('bottom cities by open questions').answer,
+    /Fewest open questions by city: tie between Portland, OR and Seattle, WA \(1 each\)\./);
+  assert.match(ask('top tech leads by open questions').answer,
+    /Most open questions by tech lead: Yuki Tanabe \(4\)\./);
+  // Guards: pure polite smalltalk gets help, English polite
+  // call-first unchanged.
+  assert.match(ask('kripya').answer, /Ask me about the synthetic MSP graph/);
+  assert.match(ask('please tell me who to call first').answer,
+    /Call first: CL-001/);
+});
