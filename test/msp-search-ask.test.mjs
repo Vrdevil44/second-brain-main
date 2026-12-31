@@ -6263,8 +6263,13 @@ test('66) ask ordinal vocabulary sixth..tenth (English, digit, Hinglish) + queue
     assert.match(ask(q).answer,
       /Call tenth: CL-010 · Johansson Property Management, tenth in the flagged queue/);
   }
+  // Bare client ordinal ranks distinct levels like every other
+  // ordinal path: 8 device levels, so tenth is honestly none
+  // (the tied 4-device bottom level is eighth, both named).
   assert.match(ask('who is the tenth largest client by devices?').answer,
-    /Tenth largest client by devices: CL-010 · Johansson Property Management \(4 devices, rank 10 of 10 clients, 863 devices total\)\./);
+    /Tenth largest client by devices: none, there are only 8 distinct levels \(276, 272, 82, 62, 58, 36, 7, 4\) across 10 clients\./);
+  assert.match(ask('who is the eighth largest client by devices?').answer,
+    /Eighth largest client by devices: CL-008 · Juniper Machining and CL-010 · Johansson Property Management \(4 devices each,/);
   // Guards: fifth-and-below headlines unchanged.
   assert.match(ask('who is the second city by devices?').answer,
     /Second largest location by total devices: Calgary, AB \(338 devices total across 2 clients, rank 2 of 5 locations\)\./);
@@ -7316,7 +7321,7 @@ test('91) ask ordinal share headline + client bare share', (t) => {
   assert.match(ask('top client by share').answer,
     /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0% of all devices, across 10 clients\)/);
   assert.match(ask('second client by share').answer,
-    /Second largest client by devices: CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices, rank 2 of 10 clients, 863 devices total\)/);
+    /Second largest client by devices: CL-007 · Ahmed Medical Clinic \(272 devices, 31\.5% of all devices, distinct level 2 of 8 distinct levels across 10 clients, 863 devices total\)/);
   assert.match(ask('sabse zyada share wala client').answer,
     /Largest client by devices: CL-002 · Alder Manufacturing holds 276 of 863 devices \(32\.0% of all devices/);
   assert.match(ask('last client by share').answer,
@@ -8610,9 +8615,9 @@ test('121) ask Hinglish ordinal spelling variants answer direct', (t) => {
   // rank 1 CL-007 Ahmed 187 users, rank 2 CL-002 Alder 164,
   // rank 3 CL-005 MacLeod 62.
   assert.match(ask('doosra sabse bada client kaun hai?').answer,
-    /Second largest client by users: CL-002 · Alder Manufacturing \(164 users, rank 2 of 10 clients/);
+    /Second largest client by users: CL-002 · Alder Manufacturing \(164 users, distinct level 2 of 9 distinct levels across 10 clients/);
   assert.match(ask('tisra sabse bada client kaun hai?').answer,
-    /Third largest client by users: CL-005 · MacLeod & Lindgren Engineering \(62 users, rank 3 of 10 clients/);
+    /Third largest client by users: CL-005 · MacLeod & Lindgren Engineering \(62 users, distinct level 3 of 9 distinct levels across 10 clients/);
   for (const q of ['pahla sabse bada client', 'choutha sabse bada client',
     'panchwa sabse bada client', 'daswa sabse bada client']) {
     assert.equal(ask(q).aggregate.exclusive, true, q);
@@ -10577,4 +10582,54 @@ test('166) ask metric superlative name exclusion and ordinal level', (t) => {
     /Second largest client by devices: CL-007/);
   assert.match(ask('which of Lucia clients has most devices except CL-005').answer,
     /Largest client by devices among those 3 clients: CL-006/);
+});
+
+test('167) ask full-name exclusion narrowing, person ordinal, bare ordinal tie levels', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'msp-ask-167-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({
+    graph, stateFile: path.join(dir, 'state.json'), q,
+    windowDays: 30, asOf: '2026-12-31'
+  });
+  // A full name narrows a shared name: only CL-001 leaves, CL-003
+  // stays in the pool; bare "Rossi" still excludes both, and an
+  // unrelated exclusion beside the full name stays excluded.
+  assert.match(ask('which client has most devices except Rossi Fabrication').answer,
+    /^Most devices \(excluding CL-001 · Rossi Fabrication\): CL-002 · Alder Manufacturing \(276 devices, 164 users\)\. Devices per client among those 9 clients:.*CL-003 · Rossi Foundation 7;/);
+  assert.match(ask('sabse zyada devices kis client ke paas hai Rossi Fabrication ke alawa').answer,
+    /^Most devices \(excluding CL-001 · Rossi Fabrication\): CL-002/);
+  assert.match(ask('which tier has most clients except Rossi Fabrication').answer,
+    /Clients by tier \(excluding CL-001 · Rossi Fabrication\): Tier 1 \(Foundation Care\) 1 \(CL-003 · Rossi Foundation\); Tier 2 \(Complete Care\) 6/);
+  assert.match(ask('list all clients except Rossi').answer,
+    /^Clients \(8 of 10\) besides CL-001 · Rossi Fabrication and CL-003 · Rossi Foundation:/);
+  assert.match(ask('which client has most devices except Rossi Fabrication and Ahmed').answer,
+    /^Most devices \(excluding CL-001 · Rossi Fabrication and CL-007 · Ahmed Medical Clinic\): CL-002/);
+  // Ordinal beside a person superlative ranks distinct levels in
+  // her list (82, 62, 36, 7): second is CL-006, second smallest
+  // CL-001, fifth is honestly none.
+  assert.match(ask('Lucia ke clients mein dusra sabse zyada devices kis ke paas hai').answer,
+    /Second largest client by devices among those 4 clients: CL-006 · Westbrook Wellness Clinic \(62 devices, 40 users\)\.$/);
+  assert.match(ask('which of Lucia clients has second most devices').answer,
+    /Second largest client by devices among those 4 clients: CL-006/);
+  assert.match(ask('Lucia ke clients mein dusra sabse kam devices kis ke paas hai').answer,
+    /Second smallest client by devices among those 4 clients: CL-001 · Rossi Fabrication \(36 devices, 21 users\)\.$/);
+  assert.match(ask('which of Lucia clients has fifth most devices').answer,
+    /Fifth largest client by devices among those 4 clients: none, there are only 4 distinct levels \(82, 62, 36, 7\)/);
+  // Bare ordinal ranks distinct levels, ties together: devices
+  // ascend 4 (CL-008 + CL-010), 7, 36, so second fewest is
+  // CL-003 and third fewest CL-001; past the last level is none.
+  assert.match(ask('which client has second fewest devices').answer,
+    /Second smallest client by devices: CL-003 · Rossi Foundation \(7 devices, distinct level 2 of 8 distinct levels across 10 clients, 863 devices total\)\./);
+  assert.match(ask('dusra sabse kam devices wala client kaun hai').answer,
+    /Second smallest client by devices: CL-003/);
+  assert.match(ask('which client has third fewest devices').answer,
+    /Third smallest client by devices: CL-001 · Rossi Fabrication \(36 devices/);
+  assert.match(ask('which client has tenth largest devices').answer,
+    /Tenth largest client by devices: none, there are only 8 distinct levels/);
+  // Guards: plain superlatives keep their paths.
+  assert.match(ask('which of Lucia clients has most devices').answer,
+    /Largest client by devices among those 4 clients: CL-005/);
+  assert.match(ask('which client has second most devices').answer,
+    /Second largest client by devices: CL-007/);
 });

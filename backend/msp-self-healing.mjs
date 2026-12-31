@@ -6384,11 +6384,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
         } else {
           parts.push(`${label} client by ${footprintMetric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}) across ${clientCount} clients.`);
         }
-      } else if (ordinal && ordinal <= clientCount) {
+      } else if (ordinal) {
+        // Ordinal ranks distinct levels, ties named together:
+        // "second fewest devices" is the 7-device level, not one
+        // of the two tied 4-device clients picked by sort order.
         const ranked = wantsFewest ? ascending : clientFootprintRanking;
-        const pick = ranked[ordinal - 1];
+        const levels = [...new Set(ranked.map((r) => r.count))];
         const word = ordinalWord.replace(/^\d+(?:st|nd|rd|th)?/, (d) => ordinalWordFor(parseInt(d, 10)));
-        parts.push(`${word[0].toUpperCase()}${word.slice(1)} ${wantsFewest ? "smallest" : "largest"} client by ${footprintMetric}: ${pick.label} (${pick.count} ${footprintMetric}${meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) && total > 0 ? `, ${(Math.round((pick.count / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric}` : ""}, rank ${ordinal} of ${clientCount} clients, ${total} ${footprintMetric} total).`);
+        const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+        if (ordinal <= levels.length) {
+          const level = levels[ordinal - 1];
+          const picks = ranked.filter((r) => r.count === level);
+          parts.push(`${capWord} ${wantsFewest ? "smallest" : "largest"} client by ${footprintMetric}: ${picks.map((r) => r.label).join(" and ")} (${level} ${footprintMetric}${picks.length > 1 ? " each" : ""}${meaningful.some((t) => ["share", "percentage", "percent", "proportion"].includes(t)) && total > 0 ? `, ${(Math.round((level / total) * 1000) / 10).toFixed(1)}% of all ${footprintMetric}${picks.length > 1 ? " each" : ""}` : ""}, distinct level ${ordinal} of ${levels.length} distinct levels across ${clientCount} clients, ${total} ${footprintMetric} total).`);
+        } else {
+          parts.push(`${capWord} ${wantsFewest ? "smallest" : "largest"} client by ${footprintMetric}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}) across ${clientCount} clients.`);
+        }
       } else if (wantsRange) {
         const smallest = ascending[0];
         const largest = clientFootprintRanking[0];
@@ -7581,15 +7591,41 @@ function hasExclusionIntent(tokens) {
 }
 
 function resolveExcludedClients(nodes, tokens, explicitIds) {
-  return nodes
+  const candidates = nodes
     .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
-    .filter((n) => explicitIds.some((id) =>
-      String(n.label || "").toUpperCase().startsWith(id))
-      || String(n.label || "").toLowerCase()
+    .map((n) => {
+      const label = String(n.label || n.id);
+      const labelTokens = label.toLowerCase()
         .split(/[^a-z0-9-]+/).filter(Boolean)
-        .some((t) => t.length >= 4 && !EXCLUSION_GENERIC.has(t)
-          && !/^cl-\d+$/.test(t) && tokens.includes(t)))
-    .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
+        .filter((t) => !/^cl-\d+$/.test(t));
+      const matched = labelTokens.filter((t) => t.length >= 4
+        && !EXCLUSION_GENERIC.has(t) && tokens.includes(t));
+      return { id: n.id, label, labelTokens, matched,
+        byId: explicitIds.some((id) => label.toUpperCase().startsWith(id)) };
+    })
+    .filter((c) => c.byId || c.matched.length);
+  // A full name narrows a shared name: "except Rossi Fabrication"
+  // leaves out CL-001 only, not every Rossi; bare "except Rossi"
+  // still excludes both. An adjacent token pair that appears in a
+  // candidate's name ("rossi fabrication", "rossi foundation")
+  // drops sibling candidates matched only through a token inside
+  // that pair, while unrelated exclusions beside it ("... and
+  // Ahmed") stay.
+  const pairs = [];
+  for (let i = 0; i + 1 < tokens.length; i += 1) {
+    const pair = [tokens[i], tokens[i + 1]];
+    if (candidates.some((c) => c.labelTokens.some((t, j) =>
+      t === pair[0] && c.labelTokens[j + 1] === pair[1]))) {
+      pairs.push(pair);
+    }
+  }
+  const narrowed = pairs.length ? candidates.filter((c) =>
+    c.labelTokens.some((t, j) => pairs.some((p) =>
+      p[0] === t && p[1] === c.labelTokens[j + 1]))
+    || !c.matched.some((t) => pairs.some((p) => p.includes(t))))
+    : candidates;
+  return narrowed
+    .map(({ id, label }) => ({ id, label }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
@@ -9401,6 +9437,27 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       ? "users" : "devices";
     const other = metric === "devices" ? "users" : "devices";
     const values = shown.map((c) => footprintOf(c.id)[metric]);
+    // An ordinal beside the superlative ranks distinct levels
+    // inside this person's list ("Lucia ke clients mein dusra
+    // sabse zyada devices", "second most devices among Lucia
+    // clients"); before, the ordinal dropped and the largest
+    // client answered a second-place ask.
+    const ORDINALS = ordinalLookup();
+    const ordinalWord = tokens.find((t) => ORDINALS[t] >= 2);
+    const ordinal = ordinalWord ? ORDINALS[ordinalWord] : null;
+    if (ordinal) {
+      const levels = [...new Set(values)]
+        .sort((a, b) => largest ? b - a : a - b);
+      const word = ordinalWordFor(ordinal);
+      const capWord = `${word[0].toUpperCase()}${word.slice(1)}`;
+      const label = `${capWord} ${largest ? "largest" : "smallest"} client by ${metric} among those ${shown.length} clients`;
+      if (ordinal > levels.length) {
+        return ` ${label}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}) among those clients.`;
+      }
+      const level = levels[ordinal - 1];
+      const winners = shown.filter((c) => footprintOf(c.id)[metric] === level);
+      return ` ${label}: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
+    }
     const extreme = largest ? Math.max(...values) : Math.min(...values);
     const winners = shown.filter((c) => footprintOf(c.id)[metric] === extreme);
     return ` ${largest ? "Largest" : "Smallest"} client by ${metric} among those ${shown.length} clients: ${winners.map((c) => `${c.label} (${footprintOf(c.id)[metric]} ${metric}, ${footprintOf(c.id)[other]} ${other})`).join("; ")}.`;
