@@ -2755,18 +2755,24 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // named-client ask: before, share fell to a stray people
   // card + matched list because no users/devices word fired
   // the metric trigger.
+  // Average/median beside a client name ("Rossi average
+  // devices", "रोसी औसत डिवाइस") is the same named-client ask
+  // across every client the name matches: before, "average"
+  // fell out of the pure shape into a matched list.
   const CLIENT_METRIC_ALLOWED = ["users", "user", "devices",
     "device", "many", "total", "count", "give", "has", "have",
     "client", "clients", "which", "number", "footprint",
     "both", "and", "plus", "combined", "share", "percentage",
-    "percent", "proportion", "ratio", "ratios", "per"];
+    "percent", "proportion", "ratio", "ratios", "per",
+    "average", "mean", "median", "avg"];
   const clientMetricNameTokens = meaningful.filter((t) =>
     !AGGREGATE_VOCAB.has(t) &&
     evaluatedRecords.some((r) => clientNameTokensOf(r).includes(t)));
   const clientMetricMatches = clientMetricNameTokens.length &&
       meaningful.some((t) => ["users", "user", "devices",
         "device", "footprint", "share", "percentage",
-        "percent", "proportion", "ratio", "ratios"].includes(t)) &&
+        "percent", "proportion", "ratio", "ratios",
+        "average", "mean", "median", "avg"].includes(t)) &&
       meaningful.every((t) => CLIENT_METRIC_ALLOWED.includes(t) ||
         clientMetricNameTokens.includes(t))
     ? evaluatedRecords.filter((r) => clientMetricNameTokens
@@ -6198,9 +6204,35 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
             ? `${r.label}: ${fp.users} users (${fp.devices} devices)`
             : `${r.label}: ${fp.users} users, ${fp.devices} devices`;
       });
-      parts.push(clientMetricAsk.matches.length > 1
+      const askedMedian = meaningful.includes("median");
+      const askedAverage = meaningful.some((t) =>
+        ["average", "mean", "avg"].includes(t));
+      let metricSummary = "";
+      if (askedAverage || askedMedian) {
+        const statOf = (values) => {
+          const sorted = [...values].sort((a, b) => a - b);
+          const mid = Math.floor(sorted.length / 2);
+          const raw = askedMedian
+            ? (sorted.length % 2 ? sorted[mid]
+              : (sorted[mid - 1] + sorted[mid]) / 2)
+            : values.reduce((s, v) => s + v, 0) / values.length;
+          return Math.round(raw * 10) / 10;
+        };
+        const matchFps = clientMetricAsk.matches.map((r) =>
+          footprintOfClient(r.clientId));
+        const statWord = askedMedian ? "Median" : "Average";
+        const across = clientMetricAsk.matches.length > 1
+          ? ` across the ${clientMetricAsk.matches.length} matched clients`
+          : "";
+        metricSummary = askedDevices && !askedUsers
+          ? `${statWord} ${statOf(matchFps.map((f) => f.devices))} devices per client${across}. `
+          : askedUsers && !askedDevices
+            ? `${statWord} ${statOf(matchFps.map((f) => f.users))} users per client${across}. `
+            : `${statWord} ${statOf(matchFps.map((f) => f.devices))} devices and ${statOf(matchFps.map((f) => f.users))} users per client${across}. `;
+      }
+      parts.push(metricSummary + (clientMetricAsk.matches.length > 1
         ? `"${clientMetricAsk.nameTokens.join(" ")}" matches ${clientMetricAsk.matches.length} clients: ${rows.join("; ")}.`
-        : `${rows[0]}.`);
+        : `${rows[0]}.`));
     }
     if (wantsPercentage && !clientMetricAsk && !stateGroupAsk && !stateGroupFootprintAsk && !verifiedCompletenessAsk) {
       const total = summary.totalRecords || evaluatedRecords.length;
@@ -10077,6 +10109,21 @@ export function askSyntheticRecords({
             .some((t) => t.length >= 4 && !generic.has(t) && !/^cl-\d+$/.test(t) && qTokens.includes(t)))
           .map((n) => ({ id: n.id, label: String(n.label || n.id) }))
           .sort((a, b) => a.label.localeCompare(b.label));
+        // Full-name narrowing ("Rossi Fabrication ka manager"):
+        // the generic second word is exactly what disambiguates
+        // Fabrication from Foundation, so when the query carries
+        // more of one client's name than another's, keep only
+        // the best-matching name(s). Bare "Rossi" scores both
+        // equally and still answers for both.
+        if (clients.length > 1) {
+          const nameScore = (c) => c.label.toLowerCase()
+            .split(/[^a-z0-9-]+/).filter(Boolean)
+            .filter((t) => !/^cl-\d+$/.test(t) && qTokens.includes(t))
+            .length;
+          const best = Math.max(...clients.map(nameScore));
+          if (best > 1) clients = clients.filter((c) =>
+            nameScore(c) === best);
+        }
         if (clients.length > 3) clients = [];
       }
       if (clients.length) {

@@ -8457,3 +8457,34 @@ test('116) ask client-name share/ratio forms answer direct', (t) => {
   assert.match(ask('devices per user ratio').answer,
     /Average devices per user: 1\.53/);
 });
+
+test('117) ask client-name average + full-name relation narrowing', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-client-avg-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // "Rossi average devices" fell into a matched list; a full
+  // name beside manager ("Rossi Fabrication ka manager") still
+  // listed both Rossis because the generic second word was
+  // ignored. QA-derived: CL-001 36 devices/21 users, CL-003
+  // 7/5, average 21.5 devices and 13 users across the two;
+  // both managed by Lucia Fernandez.
+  assert.match(ask('Rossi average devices').answer,
+    /Average 21\.5 devices per client across the 2 matched clients\. "rossi" matches 2 clients: CL-001 · Rossi Fabrication: 36 devices \(21 users\); CL-003 · Rossi Foundation: 7 devices \(5 users\)/);
+  assert.match(ask('Rossi average users').answer,
+    /Average 13 users per client across the 2 matched clients/);
+  assert.match(ask('रोसी औसत डिवाइस').answer,
+    /Average 21\.5 devices per client across the 2 matched clients/);
+  assert.match(ask('Rossi Fabrication ka manager kaun hai').answer,
+    /^CL-001 · Rossi Fabrication is managed by Lucia Fernandez\.$/);
+  assert.match(ask('Rossi Foundation ka manager kaun hai').answer,
+    /^CL-003 · Rossi Foundation is managed by Lucia Fernandez\.$/);
+  // Guards: bare Rossi still answers for both, fleet average
+  // keeps its own path.
+  assert.match(ask('Rossi ka manager kaun hai').answer,
+    /CL-001 · Rossi Fabrication is managed by Lucia Fernandez\. CL-003 · Rossi Foundation is managed by Lucia Fernandez\./);
+  assert.match(ask('average devices per client').answer,
+    /Average devices per client: 86\.3 \(863 devices total across 10 clients, median 60\)/);
+});
