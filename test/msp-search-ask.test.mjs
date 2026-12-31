@@ -8221,3 +8221,35 @@ test('110) ask Hinglish jod/mila/sankhya/ginati total forms answer counts exclus
   assert.match(ask('verified clients total').answer,
     /Verified clients total \(10 of 10/);
 });
+
+test('111) ask Devanagari-script forms transliterate and answer like Roman Hinglish', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-devanagari-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Devanagari asks 400'd ("at least one searchable token"):
+  // the tokenizer keeps only [a-z0-9-], so "कुल कितने क्लाइंट
+  // हैं" produced zero tokens while "kul kitne clients hain"
+  // answered. Known Devanagari words now transliterate onto
+  // Roman Hinglish at the search entry point. QA-derived from
+  // graph.json: 10 clients, 863 devices, Kevin Nakamura 276.
+  for (const q of ['कुल कितने क्लाइंट हैं', 'क्लाइंट की संख्या बताओ',
+    'सब मिला के कितने क्लाइंट']) {
+    assert.match(ask(q).answer,
+      /Counts: 10 clients, 45 nodes, 81 facts, 90 relations, 7 domains/, q);
+    assert.doesNotMatch(ask(q).answer, /Matched \d+ synthetic/, q);
+  }
+  assert.match(ask('मैनेजर वाइज़ डिवाइस बताओ').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('डिवाइस का जोड़ कितना है').answer,
+    /Total devices: 863 devices total across 10 clients/);
+  assert.match(ask('मैनेजर्स की संख्या कितनी है').answer,
+    /Managers \(4\):/);
+  // Guards: Roman forms unchanged, unknown Devanagari alone
+  // still honest-400s instead of inventing an answer.
+  assert.match(ask('manager wise devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.equal(ask('नमस्ते').ok, false);
+});

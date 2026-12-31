@@ -1420,6 +1420,55 @@ function buildGraphContextIndex(graph) {
   return { nodesById, relTextByClient };
 }
 
+// Devanagari-script asks ("कुल कितने क्लाइंट हैं", "मैनेजर वाइज़
+// डिवाइस बताओ") tokenized to nothing — the splitter keeps only
+// [a-z0-9-] — so every such question 400'd with "at least one
+// searchable token" while the same words in Roman Hinglish
+// answered direct. Transliterate known Devanagari words onto
+// their Roman Hinglish equivalents at the search entry point
+// (Ask flows through here, so search.q carries the Roman form
+// to every downstream builder); unknown Devanagari words stay
+// as-is and drop out of tokenization exactly as before, and
+// Devanagari digits map onto ASCII digits.
+const DEVANAGARI_WORDS = new Map([
+  ["कुल", "kul"], ["कितने", "kitne"], ["कितना", "kitna"],
+  ["कितनी", "kitni"], ["क्लाइंट", "client"], ["क्लाइंट्स", "clients"],
+  ["क्लाइंटों", "clients"], ["डिवाइस", "devices"],
+  ["डिवाइसेज़", "devices"], ["यूज़र", "users"], ["यूजर", "users"],
+  ["यूज़र्स", "users"], ["मैनेजर", "manager"], ["मैनेजर्स", "managers"],
+  ["वाइज़", "wise"], ["वाइज", "wise"], ["बताओ", "batao"],
+  ["बताइए", "batao"], ["दिखाओ", "dikhao"], ["संख्या", "sankhya"],
+  ["गिनती", "ginati"], ["जोड़", "jod"], ["सब", "sab"],
+  ["सारे", "saare"], ["मिला", "mila"], ["मिलाकर", "milakar"],
+  ["के", "ke"], ["का", "ka"], ["की", "ki"], ["को", "ko"],
+  ["में", "mein"], ["है", "hai"], ["हैं", "hain"], ["और", "aur"],
+  ["या", "ya"], ["भी", "bhi"], ["वाला", "wala"], ["वाले", "wale"],
+  ["वाली", "wali"], ["सबसे", "sabse"], ["ज़्यादा", "zyada"],
+  ["ज्यादा", "zyada"], ["कम", "kam"], ["कौन", "kaun"],
+  ["किस", "kis"], ["क्या", "kya"], ["कब", "kab"],
+  ["कहाँ", "kahan"], ["क्यों", "kyun"], ["कैसे", "kaise"],
+  ["शहर", "sheher"], ["लोग", "log"], ["ध्यान", "dhyaan"],
+  ["मदद", "madad"], ["चाहिए", "chahiye"], ["ज़रूरी", "zaroori"],
+  ["जरूरी", "zaroori"], ["जानकारी", "jaankari"],
+  ["अधूरा", "adhura"], ["पूरा", "pura"], ["सवाल", "sawaal"],
+  ["पुराना", "purana"], ["नया", "naya"], ["बड़ा", "bada"],
+  ["छोटा", "chhota"], ["दूसरा", "dusra"], ["तीसरा", "teesra"],
+  ["पहला", "pehle"], ["पहले", "pehle"], ["टेक", "tech"],
+  ["लीड", "lead"], ["इंडस्ट्री", "industry"], ["स्टैक", "stack"],
+  ["हर", "har"], ["औसत", "ausat"], ["आगे", "aage"],
+  ["पीछे", "peeche"], ["ऊपर", "upar"], ["नीचे", "neeche"],
+  ["नहीं", "nahi"], ["बिना", "bina"], ["अलावा", "alawa"],
+  ["छोड़", "chhod"], ["बाकी", "baaki"], ["हाल", "haal"],
+  ["अगला", "agla"], ["जगह", "jagah"], ["संबंध", "sambandh"],
+  ["बीच", "beech"], ["खुले", "khule"], ["बदलाव", "badlaav"]
+]);
+function transliterateDevanagari(text) {
+  if (!/[\u0900-\u097F]/.test(text)) return text;
+  return text
+    .replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d)))
+    .replace(/[\u0900-\u097F]+/g, (w) => DEVANAGARI_WORDS.get(w) || w);
+}
+
 export function searchSyntheticRecords({
   graph,
   stateFile,
@@ -1435,7 +1484,7 @@ export function searchSyntheticRecords({
   if (typeof q !== "string" || !q.trim()) {
     return { ok: false, status: 400, error: "q is required" };
   }
-  const cleanQ = q.trim();
+  const cleanQ = transliterateDevanagari(q.trim());
   if (cleanQ.length > MAX_SEARCH_Q_LEN) {
     return { ok: false, status: 400, error: `q must be at most ${MAX_SEARCH_Q_LEN} characters` };
   }
