@@ -9111,3 +9111,55 @@ test('133) ask client profile: tier/maturity/contract/sites/status direct', (t) 
   assert.deepEqual(ask('tier 2 clients').profileFilter,
     { clientIds: ['CL-002', 'CL-004', 'CL-005', 'CL-007', 'CL-008', 'CL-010'] });
 });
+
+test('134) ask bare state share + region except client + named profile', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-134-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Bare state share states the share itself (asOf 2026-12-31:
+  // every record stale/flagged/verified-dated, 7 missing-info,
+  // 3 complete, none fresh/unverified), not the whole queue.
+  assert.match(ask('stale share kitna hai').answer, /Stale: 100% \(10 of 10 records\)\./);
+  assert.match(ask('flagged share kitna hai').answer, /Flagged: 100% \(10 of 10 records\)\./);
+  assert.match(ask('attention share kitna hai').answer, /Flagged: 100% \(10 of 10 records\)\./);
+  assert.match(ask('verified share kitna hai').answer, /Verified: 100% \(10 of 10 records\)\./);
+  assert.match(ask('fresh share').answer, /Fresh: 0% \(0 of 10 records\)\./);
+  assert.match(ask('missing info share').answer, /Missing info: 70% \(7 of 10 records\)\./);
+  assert.match(ask('complete share').answer, /Complete: 30% \(3 of 10 records\)\./);
+  assert.match(ask('not stale share').answer, /Not stale: 0% \(0 of 10 records\)\./);
+  assert.doesNotMatch(ask('flagged share').answer, /Needs attention \(10 flagged/);
+
+  // Region exclusion subtracts the named client from the region
+  // set (BC 6 minus CL-005 = 5, 50% of fleet; QA-derived),
+  // never complements the region. Marker naming the region
+  // itself still complements.
+  assert.match(ask('BC share except CL-005').answer,
+    /^Clients in BC .* besides CL-005 · MacLeod & Lindgren Engineering \(50%, 5 of 10\): CL-006.*CL-010/);
+  assert.match(ask('BC clients except CL-005 share').answer, /\(50%, 5 of 10\)/);
+  assert.match(ask('Canada share except CL-005').answer,
+    /^Clients in Canada .* besides CL-005 .* \(70%, 7 of 10\)/);
+  assert.match(ask('BC clients except stale ones').answer,
+    /^Clients in BC .* except stale ones \(0\): none\./);
+  assert.match(ask('BC share except CL-001').answer,
+    /CL-001 · Rossi Fabrication is not in that set.*\(60%, 6 of 10\)/);
+  assert.match(ask('BC share except CL-099').answer,
+    /No client CL-099 is recorded.*\(60%, 6 of 10\)/);
+  assert.match(ask('clients except BC').answer, /^Clients not in BC .* \(4\): CL-001/);
+  assert.match(ask('clients not in BC').answer, /^Clients not in BC .* \(4\): CL-001/);
+  assert.match(ask('BC ke alawa sab clients').answer, /^Clients not in BC .* \(4\): CL-001/);
+
+  // Named-client profile answers that one client, full name or
+  // unique partial; a shared name word keeps the distribution.
+  assert.match(ask('Rossi Fabrication tier').answer,
+    /^CL-001 · Rossi Fabrication: Tier 3 \(Advanced Care\), status Active and steady, maturity 4\/5/);
+  assert.match(ask('Alder maturity').answer, /^CL-002 · Alder Manufacturing: Tier 2 .* maturity 2\/5/);
+  assert.match(ask('MacLeod contract').answer, /^CL-005 · MacLeod & Lindgren Engineering: .* contract 2021-06-19 to 2027-06-19\.$/);
+  assert.match(ask('Ahmed Medical Clinic status').answer, /^CL-007 · Ahmed Medical Clinic: .* 5 sites/);
+  assert.match(ask('Rossi tier').answer, /^Clients by tier:/);
+  // Guards: group share and roster forms keep their answers.
+  assert.match(ask('managers by stale share').answer, /Share of stale clients by manager:/);
+  assert.match(ask('tier 2 clients share').answer, /\(60%, 6 of 10\)/);
+});

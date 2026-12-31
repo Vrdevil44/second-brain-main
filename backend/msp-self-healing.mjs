@@ -3217,8 +3217,29 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
   // Percentage asks ("what percentage of records are stale?",
   // "kitne pratishat records stale hain?") want the share itself;
   // token search answered with a matched-record list and no number.
-  const wantsPercentage =
-    meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
+  // Bare state share ("stale share kitna hai", "flagged share",
+  // "verified share kitna hai", "attention share") is the same
+  // percentage ask with the share word instead of percentage:
+  // before, stale/flagged/attention answered the whole queue
+  // list and verified a matched-record list, neither stating
+  // the share. Pure shape only -- a state word, the share
+  // word, and count/client filler -- so group share ("managers
+  // by stale share"), metric share and named-client share keep
+  // their own paths.
+  const bareStateShare = meaningful.includes("share")
+    // Exactly one state: two states name a pool share ("what
+    // share of unverified clients are complete?") whose
+    // denominator is the first state, not the fleet.
+    && meaningful.filter((t) => ["stale", "fresh", "missing",
+      "incomplete", "complete", "unverified", "verified",
+      "flagged", "attention"].includes(t)).length === 1
+    && meaningful.every((t) => ["stale", "fresh", "missing",
+      "incomplete", "complete", "unverified", "verified",
+      "flagged", "attention", "info", "information", "share",
+      "clients", "client", "records", "record", "not", "no",
+      "many", "much", "total", "count", "number"].includes(t));
+  const wantsPercentage = bareStateShare
+    || meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
   // State-scoped group ranking ("which manager has the most stale
   // clients?", "which tech lead / stack / city has the most
   // clients with missing information?", "which industry has the
@@ -6399,10 +6420,17 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // (0%), never the named state's 100%; "stale but not missing
       // info" shares the intersection. No state named keeps the
       // fresh/stale/missing-info trio.
-      if (aggregateStates) {
-        const label = stateGroupLabel(aggregateStates);
+      // Flagged/attention and verified read through their extra
+      // states here ("flagged share", "verified percentage"):
+      // aggregateStates never carries them, so those forms
+      // printed the fresh/stale/missing trio instead.
+      const percentageState = bareStateShare
+        ? qualifierState(meaningful, true)
+        : aggregateStates || flaggedGroupState || verifiedGroupState;
+      if (percentageState) {
+        const label = stateGroupLabel(percentageState);
         const count = evaluatedRecords.filter((r) =>
-          clientInStateGroup(aggregateStates, r)).length;
+          clientInStateGroup(percentageState, r)).length;
         parts.push(`${share(`${label[0].toUpperCase()}${label.slice(1)}`, count)}.`);
       } else {
         parts.push(`${share("Fresh", summary.fresh)}; ${share("Stale", summary.stale)}; ${share("Missing-info", summary.missingInfo)}.`);
@@ -6587,7 +6615,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     // A flagged group share/ranking already answered above;
     // printing the whole flagged queue under it buries the
     // share the user asked for.
-    if (wantsAttention && !stateGroupAsk &&
+    if (wantsAttention && !bareStateShare && !stateGroupAsk &&
         !stateGroupFootprintAsk && !wantsStateFootprintTotal &&
         !wantsCallFirst && !queueSlice) {
       const flagged = oldestFirst.filter((r) => r.flagged);
@@ -9596,8 +9624,35 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     ];
     const regions = REGION_DEFS.filter((r) => r.hit);
     if (regions.length) {
-      const regionNegated = has("not", "outside", "except",
-        "besides", "without", "excluding");
+      // Exclusion beside a region subtracts from the region set
+      // when it names a client / person / state group ("BC
+      // share except CL-005", "BC clients except stale ones"):
+      // before, any except/besides/without word negated the
+      // whole region and listed the clients NOT in BC -- the
+      // exact inversion. Only a marker naming the region
+      // itself ("clients except BC", "BC ke alawa sab") or a
+      // plain not/outside still complements the region.
+      let regionExcluded = [];
+      let regionUnknownIds = [];
+      let regionExcludedPerson = null;
+      if (hasExclusionIntent(tokens)) {
+        const sideIds = explicitIds.filter((id) =>
+          sideTokens.includes(id.toLowerCase()));
+        regionExcluded = resolveExcludedClients(nodes, sideTokens, sideIds);
+        regionUnknownIds = findUnknownExclusions(
+          nodes, sideTokens, sideIds, regionExcluded);
+        if (!regionExcluded.length && !regionUnknownIds.length) {
+          regionExcludedPerson = resolveExcludedPerson(nodes, edges, sideTokens);
+          if (regionExcludedPerson) {
+            regionExcluded = regionExcludedPerson.clients;
+          }
+        }
+      }
+      const regionClientExclusion = regionExcluded.length > 0
+        || regionUnknownIds.length > 0;
+      const regionNegated = has("not", "outside")
+        || (hasExclusionIntent(tokens) && !regionClientExclusion
+          && !stateGroup);
       if (!(regionNegated && regions.length > 1)) {
         const suffixes = new Set(regions.flatMap((r) => r.suffixes));
         const places = nodes
@@ -9614,6 +9669,23 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           && placeIds.has(e?.target)));
         let regionIds = regionNegated
           ? allIds.filter((id) => !inRegion.includes(id)) : inRegion;
+        const regionHeldExcluded = regionExcluded.filter((c) =>
+          regionIds.includes(c.id));
+        const regionNotIn = regionExcludedPerson ? []
+          : regionExcluded.filter((c) => !regionIds.includes(c.id));
+        if (regionClientExclusion) {
+          const drop = new Set(regionExcluded.map((c) => c.id));
+          regionIds = regionIds.filter((id) => !drop.has(id));
+        }
+        const regionGroupExcludedIds = [];
+        if (stateGroup) {
+          const byId = new Map(
+            evaluatedRecords.map((r) => [r.clientId, r]));
+          const removed = regionIds.filter((id) =>
+            clientInStateGroup(stateGroup.state, byId.get(id)));
+          regionGroupExcludedIds.push(...removed);
+          regionIds = regionIds.filter((id) => !removed.includes(id));
+        }
         // Verified/flagged join the region qualifier like the
         // named-target form ("BC verified clients", "BC flagged
         // share by compliance"); before, those words were dropped
@@ -9660,7 +9732,21 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             : regionState
               ? `${regionLabels.length} of ${regionTotal}`
               : `${regionLabels.length}`;
-        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) + "clients" : "Clients"} ${regionNegated ? "not " : ""}in ${regionName}${placePart ? ` (${placePart})` : ""}${regionUnknownCompliance ? ` subject to ${regionUnknownCompliance}` : ""}`;
+        const regionBesidesPart = regionExcludedPerson
+          && regionHeldExcluded.length
+          ? ` besides ${regionExcludedPerson.label}'s clients`
+          : regionHeldExcluded.length
+            ? ` besides ${regionHeldExcluded.map((c) => c.label).join(" and ")}`
+            : "";
+        const regionExceptPart = stateGroup
+          ? ` except ${stateGroup.phrase}` : "";
+        const subject = `${statePart ? statePart[0].toUpperCase() + statePart.slice(1) + "clients" : "Clients"} ${regionNegated ? "not " : ""}in ${regionName}${placePart ? ` (${placePart})` : ""}${regionUnknownCompliance ? ` subject to ${regionUnknownCompliance}` : ""}${regionBesidesPart}${regionExceptPart}`;
+        const regionNotes = [
+          ...regionUnknownIds.map((id) =>
+            `No client ${id} is recorded, so nothing was excluded for it.`),
+          ...regionNotIn.map((c) =>
+            `${c.label} is not in that set, so nothing was excluded for it.`)
+        ];
         const listPart = regionLabels.length
           ? `${subject} (${countPart}): ${regionLabels.join("; ")}.`
           : `${subject} (${countPart}): none.`;
@@ -9696,15 +9782,23 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
           targetIds: places.map((pl) => pl.id),
           types: ["LOCATED_IN"],
           clientIds: regionLabels.map((l) => l.split(" ")[0]),
-          excludedIds: [],
+          excludedIds: [...new Set([
+            ...regionHeldExcluded.map((c) => String(c.label).split(" ")[0]),
+            ...regionGroupExcludedIds.map((id) =>
+              String(labelById.get(id) || id).split(" ")[0])
+          ])].sort(),
           unionTargets: true,
           negatedTargetIds: [],
-          excludedPersonId: null,
-          excludedState: null,
-          unknownIds: [],
-          notInTargetIds: [],
+          excludedPersonId: regionExcludedPerson
+            ? regionExcludedPerson.id : null,
+          excludedState: stateGroup ? stateGroup.state : null,
+          unknownIds: regionUnknownIds,
+          notInTargetIds: regionNotIn.map((c) =>
+            String(c.label).split(" ")[0]),
           state: regionState,
-          text: `${listPart}${footprintPart}${groupSuffixFor(regionIds)}`
+          text: [...regionNotes,
+            `${listPart}${footprintPart}${groupSuffixFor(regionIds)}`
+          ].join(" ")
         };
       }
     }
@@ -10490,6 +10584,47 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     || has("questions", "question", "queue", "changed", "changelog",
       "compare", "versus", "vs", "connections", "relations")) return null;
 
+  // Named-client profile ("Rossi Fabrication tier", "Alder
+  // maturity", "MacLeod contract kab khatam hoga"): the name
+  // scopes to that one client like an explicit CL-id does;
+  // before, the full-name form answered the whole tier
+  // distribution and the partial form a matched list. Pure
+  // shape only -- name words plus profile/count filler, no
+  // tier number and no clients plural (those keep the roster
+  // reading) -- and a name word shared by several clients
+  // ("Rossi") names none of them silently.
+  const PROFILE_NAME_ALLOWED = ["tier", "tiers", "maturity", "mature",
+    "contract", "contracts", "expiry", "expire", "expires", "expiring",
+    "renewal", "renew", "renews", "sites", "site", "status", "share",
+    "percentage", "percent", "proportion", "many", "much", "total",
+    "count", "number", "score", "profile", "details", "detail",
+    "client", "when", "kab", "khatam", "hoga", "hai", "kya"];
+  const nameTokensOf = (row) => String(row.label).split("·").pop()
+    .toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)
+    .filter((t) => !["llc", "inc", "corp", "ltd", "company"].includes(t));
+  let namedClient = null;
+  if (explicitIds.length !== 1 && !/\btier[-\s]?\d+\b/.test(lower)
+    && !has("clients", "records")) {
+    const full = rows.filter((row) => {
+      const nameTokens = nameTokensOf(row);
+      return nameTokens.length > 1
+        && nameTokens.every((t) => tokens.includes(t))
+        && tokens.every((t) => nameTokens.includes(t)
+          || PROFILE_NAME_ALLOWED.includes(t));
+    });
+    if (full.length === 1) {
+      namedClient = full[0];
+    } else if (!full.length) {
+      const partial = rows.filter((row) => {
+        const nameTokens = nameTokensOf(row);
+        return nameTokens.some((t) => t.length >= 4 && tokens.includes(t))
+          && tokens.every((t) => nameTokens.includes(t)
+            || PROFILE_NAME_ALLOWED.includes(t));
+      });
+      if (partial.length === 1) namedClient = partial[0];
+    }
+  }
+
   const tierNameAsk = [
     ["foundation care", 1], ["complete care", 2],
     ["advanced care", 3], ["regulated assurance", 4]
@@ -10511,7 +10646,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     || (has("steady") && has("clients", "client"));
   const statusIntent = atRiskIntent || steadyIntent
     || (has("status") && (has("by", "distribution", "wise", "groups", "group")
-      || explicitIds.length === 1));
+      || explicitIds.length === 1 || namedClient));
   if (!tierIntent && !maturityIntent && !contractIntent
     && !sitesIntent && !statusIntent) return null;
   // A bare "status" beside a freshness state ("stale status
@@ -10591,8 +10726,9 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
 
   // Single named client: the whole profile in one line, asked
   // part included, instead of a matched-record trail.
-  if (explicitIds.length === 1) {
-    const row = rows.find((r) => r.shortId === explicitIds[0]);
+  if (explicitIds.length === 1 || namedClient) {
+    const row = namedClient
+      || rows.find((r) => r.shortId === explicitIds[0]);
     if (!row) return null;
     return finish(
       `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
