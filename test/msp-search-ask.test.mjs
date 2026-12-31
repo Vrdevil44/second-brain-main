@@ -9764,3 +9764,48 @@ test('147) ask scoped benchmark subset, exclusion average, manager group average
   assert.match(ask('total devices excluding CL-007').answer,
     /^Total devices excluding CL-007 .* 591 devices across the remaining 9 of 10 clients/);
 });
+
+test('148) ask sites exclusion stat, sites benchmark subset, manager-group sites', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-148-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: fleet 17 sites / 10 clients,
+  // average 1.7, median 1 (above: CL-007 5, CL-008 3, CL-005 2;
+  // below: seven 1-site clients). Minus CL-007: 12 sites / 9,
+  // average 1.3, median 1; minus Lucia's 4 clients (5 sites):
+  // 12 / 6, average 2.0. BC 13 sites / 6, average 2.2 (above
+  // CL-007, CL-008); Lucia pool 5 / 4, average 1.3 (above
+  // CL-005 only). Managers: Harpreet 6 sites / 4 (avg 1.5,
+  // median 1), Lucia 5 / 4 (1.3, 1), Tom 5 / 1 (5.0, 5),
+  // Kevin 1 / 1 (1.0, 1). Before, sites exclusion fell into
+  // matched-record noise, above/below sites never named the
+  // subset, and manager-group sites answered the fleet list.
+  assert.match(ask('average sites except CL-007').answer,
+    /^Average sites excluding CL-007 .* 1\.3 sites per client across the remaining 9 of 10 clients \(12 sites total; 17 total minus 5 excluded\)\.$/);
+  assert.match(ask('median sites except CL-007').answer,
+    /^Median sites excluding CL-007 .* 1 sites per client across the remaining 9 of 10 clients/);
+  assert.match(ask('average sites except Lucia').answer,
+    /2\.0 sites per client across the remaining 6 of 10 clients \(12 sites total; 17 total minus 5 excluded\)\.$/);
+  assert.match(ask('clients above average sites').answer,
+    /Clients above average in sites among those 10 \(3 of 10, average 1\.7 sites per client\): CL-007 .* 5; CL-008 .* 3; CL-005 .* 2\./);
+  assert.match(ask('clients below average sites').answer,
+    /Clients below average in sites among those 10 \(7 of 10, average 1\.7 sites per client\): CL-001 .* 1;/);
+  assert.match(ask('clients above median sites').answer,
+    /Clients above the median in sites among those 10 \(3 of 10, median 1 sites per client\): CL-007 .* 5; CL-008 .* 3; CL-005 .* 2\./);
+  assert.match(ask('BC clients above average sites').answer,
+    /Clients above average in sites among those 6 \(2 of 6, average 2\.2 sites per client\): CL-007 .* 5; CL-008 .* 3\./);
+  assert.match(ask('Lucia clients above average sites').answer,
+    /Clients above average in sites among those 4 \(1 of 4, average 1\.3 sites per client\): CL-005 .* 2\./);
+  assert.match(ask('clients by manager average sites').answer,
+    /Sites by manager: Harpreet Gill 6 sites across 4 clients, average 1\.5 sites per client .*; Lucia Fernandez 5 sites across 4 clients, average 1\.3 sites per client .*; Tom Becker 5 sites across 1 client, average 5\.0 sites per client .*; Kevin Nakamura 1 sites across 1 client, average 1\.0 sites per client/);
+  assert.match(ask('clients by manager median sites').answer,
+    /Sites by manager: Harpreet Gill 6 sites across 4 clients, median 1 sites per client .*; Tom Becker 5 sites across 1 client, median 5 sites per client/);
+  // Guards: plain sites list, person-scoped average and
+  // devices exclusion keep their exact readings.
+  assert.doesNotMatch(ask('sites per client').answer, /among those|Sites by manager/);
+  assert.doesNotMatch(ask('Lucia average sites').answer, /Sites by manager/);
+  assert.match(ask('average devices except CL-007').answer,
+    /^Average devices excluding CL-007 .* 65\.7 devices per client/);
+});

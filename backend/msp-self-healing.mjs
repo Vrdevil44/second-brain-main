@@ -9461,9 +9461,15 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   // "median users except Lucia") are the same remaining-roster
   // reading; before, they inverted to the excluded client's own
   // card or fell into token noise.
+  // Sites joins the same remaining-roster reading ("average
+  // sites except CL-007", "median sites except Lucia"); before,
+  // only devices/users claimed it and the sites form fell into
+  // matched-record noise naming the excluded client itself.
   const exclusionMetric = has("users", "user") && !has("devices", "device")
     ? "users"
-    : has("devices", "device") && !has("users", "user") ? "devices" : null;
+    : has("devices", "device") && !has("users", "user") ? "devices"
+    : has("sites", "site") && !has("users", "user", "devices", "device")
+      ? "sites" : null;
   const wantsExclusionAverage = has("average", "mean", "avg");
   const wantsExclusionMedian = has("median");
   const wantsExclusionTotal = exclusionMetric !== null
@@ -9561,11 +9567,12 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
       const node = nodes.find((n) => n?.id === clientId);
       for (const f of Array.isArray(node?.facts) ? node.facts : []) {
         const m = String(f?.text || "")
-          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices/);
+          .match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices across\s+(\d+)\s+site/);
         if (m) return { users: Number(m[1].replace(/,/g, "")),
-          devices: Number(m[2].replace(/,/g, "")) };
+          devices: Number(m[2].replace(/,/g, "")),
+          sites: Number(m[3]) };
       }
-      return { users: 0, devices: 0 };
+      return { users: 0, devices: 0, sites: 0 };
     };
     const metric = exclusionMetric;
     const remainingSum = remaining.reduce((acc, c) =>
@@ -11583,9 +11590,56 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             : ` Median sites across those ${pool.length} clients: ${median} per client.`;
       }
     }
+    // Role-group sites ("clients by manager average sites",
+    // "clients by tech lead median sites") groups the pool by
+    // holder like the devices/users role form; before, the
+    // fleet per-client list answered and the grouping word was
+    // dropped. A named person scope ("Lucia average sites")
+    // has no role word and keeps the scoped list above.
+    const roleGroup = has("manager", "managers")
+      ? { type: "MANAGED_BY", noun: "manager" }
+      : has("tech") && has("lead", "leads")
+        ? { type: "TECH_LEAD", noun: "tech lead" } : null;
+    if (roleGroup && pool.length) {
+      const poolIds = new Set(pool.map((r) => r.id));
+      const byHolder = new Map();
+      for (const e of edges) {
+        if (e?.type !== roleGroup.type || !poolIds.has(e.source)) continue;
+        const holder = labelById.get(e.target) || String(e.target);
+        if (!byHolder.has(holder)) byHolder.set(holder, []);
+        byHolder.get(holder).push(pool.find((r) => r.id === e.source));
+      }
+      if (byHolder.size) {
+        const holders = [...byHolder.entries()].map(([holder, list]) => {
+          const total = list.reduce((sum, r) => sum + r.sites, 0);
+          const values = list.map((r) => r.sites).sort((a, b) => a - b);
+          const average = (Math.round((total / list.length) * 10) / 10).toFixed(1);
+          const median = list.length % 2
+            ? values[(list.length - 1) / 2]
+            : (values[list.length / 2 - 1] + values[list.length / 2]) / 2;
+          const stat = wantsSitesAverage && wantsSitesMedian
+            ? `, average ${average} sites per client, median ${median}`
+            : wantsSitesAverage ? `, average ${average} sites per client`
+            : wantsSitesMedian ? `, median ${median} sites per client` : "";
+          return { holder, list, total, stat };
+        }).sort((a, b) => (b.total - a.total)
+          || a.holder.localeCompare(b.holder));
+        return finish(
+          `${stateLabel}Sites by ${roleGroup.noun}${scopeSuffix}: `
+          + `${holders.map((h) => `${h.holder} ${h.total} sites across ${h.list.length} client${h.list.length === 1 ? "" : "s"}${h.stat} (${h.list.map((r) => `${r.label} ${r.sites}`).join("; ")})`).join("; ")}.`,
+          pool);
+      }
+    }
+    // Above/below benchmark beside sites ("clients above
+    // average sites", "BC clients below median sites") names
+    // the subset like the devices/users form; before, only
+    // the pool average/median stated and the subset asked for
+    // never appeared.
+    const benchmarkPart = benchmarkSubsetPart(
+      pool.map((r) => ({ label: r.label, value: r.sites })), "sites", cleanQ);
     return finish(
       `${stateLabel}Sites per client${scopeSuffix}: ${totalSites} sites across ${pool.length} clients: `
-      + `${ordered.length ? ordered.map((r) => `${r.label} ${r.sites}`).join("; ") : "none"}.${distributionPart}${sitesSharePart}${sitesStatPart}`,
+      + `${ordered.length ? ordered.map((r) => `${r.label} ${r.sites}`).join("; ") : "none"}.${distributionPart}${sitesSharePart}${sitesStatPart}${benchmarkPart}`,
       ordered);
   }
 
