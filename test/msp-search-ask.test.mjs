@@ -9713,3 +9713,54 @@ test('146) ask average/median beside profile groups states per-group figure', (t
   assert.doesNotMatch(ask('tier 2 clients total devices').answer,
     /Average .* per client/);
 });
+
+test('147) ask scoped benchmark subset, exclusion average, manager group average/median', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-147-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+  // QA-derived from graph.json: BC is 6 clients, 482 devices,
+  // average 80.3 (above: CL-007 272, CL-005 82; below: CL-006
+  // 62, CL-009 58, CL-008 4, CL-010 4); Lucia pool average 46.8
+  // (above CL-005 82, CL-006 62); healthcare average 167.0
+  // (above CL-007 only). Fleet minus CL-007: 9 clients, 591
+  // devices (average 65.7, median 58), 378 users (average
+  // 42.0); minus Lucia's clients average devices 112.7.
+  // Managers: Kevin 276 avg, Tom 272, Lucia 46.8 avg / 49
+  // median, Harpreet 32 avg / 31 median. Before, scoped
+  // above/below never named the subset, bare exclusion
+  // average inverted to the excluded client, and manager
+  // groups listed totals only (median never appeared).
+  assert.match(ask('BC clients above average devices').answer,
+    /Clients above average in devices among those 6 \(2 of 6, average 80\.3 devices per client\): CL-007 .* 272; CL-005 .* 82\./);
+  assert.match(ask('BC clients below average devices').answer,
+    /Clients below average in devices among those 6 \(4 of 6, average 80\.3 devices per client\): CL-006 .* 62; CL-009 .* 58; CL-008 .* 4; CL-010 .* 4\./);
+  assert.match(ask('Lucia clients above average devices').answer,
+    /Clients above average in devices among those 4 \(2 of 4, average 46\.8 devices per client\): CL-005 .* 82; CL-006 .* 62\./);
+  assert.match(ask('healthcare clients above average devices').answer,
+    /Clients above average in devices among those 2 \(1 of 2, average 167\.0 devices per client\): CL-007 .* 272\./);
+  assert.match(ask('average devices except CL-007').answer,
+    /^Average devices excluding CL-007 .* 65\.7 devices per client across the remaining 9 of 10 clients \(591 devices total; 863 total minus 272 excluded\)\.$/);
+  assert.match(ask('median devices except CL-007').answer,
+    /^Median devices excluding CL-007 .* 58 devices per client across the remaining 9 of 10 clients/);
+  assert.match(ask('average users except CL-007').answer,
+    /^Average users excluding CL-007 .* 42\.0 users per client across the remaining 9 of 10 clients \(378 users total; 565 total minus 187 excluded\)\.$/);
+  assert.match(ask('clients except Lucia average devices').answer,
+    /112\.7 devices per client across the remaining 6 of 10 clients \(676 devices total; 863 total minus 187 excluded\)\.$/);
+  assert.match(ask('clients by manager average devices').answer,
+    /Managers by average devices per client: Kevin Nakamura 276 .*; Tom Becker 272 .*; Lucia Fernandez 46\.8 \(187 total across 4 clients: .*; Harpreet Gill 32 \(128 total across 4 clients:/);
+  assert.match(ask('clients by manager median devices').answer,
+    /Managers by median devices per client: Kevin Nakamura 276 .*; Tom Becker 272 .*; Lucia Fernandez 49 \(187 total across 4 clients: .*; Harpreet Gill 31 \(128 total across 4 clients:/);
+  assert.match(ask('clients by city median devices').answer,
+    /Locations by median devices per client: Calgary, AB 169 \(338 total across 2 clients\); Metro Vancouver, BC 60 \(396 total across 4 clients\); Fraser Valley, BC 43 \(86 total across 2 clients\)/);
+  // Guards: fleet benchmark, plain scoped average, plain
+  // manager total and exclusion total keep exact readings.
+  assert.match(ask('clients above average devices').answer,
+    /Clients above average in devices \(2 of 10, average 86\.3 devices per client\): CL-002 .* 276; CL-007 .* 272\./);
+  assert.doesNotMatch(ask('BC average devices').answer, /among those/);
+  assert.match(ask('clients by manager devices').answer,
+    /Managers by total devices: Kevin Nakamura 276 \(CL-002/);
+  assert.match(ask('total devices excluding CL-007').answer,
+    /^Total devices excluding CL-007 .* 591 devices across the remaining 9 of 10 clients/);
+});

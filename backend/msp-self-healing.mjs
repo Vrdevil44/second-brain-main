@@ -5275,8 +5275,16 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       // top average, 169, and Metro Vancouver is second at 99).
       const wantsGroupAverage = meaningful.some((t) =>
         ["average", "mean"].includes(t));
+      // Group median asks ("clients by city median devices")
+      // state each group's median in the list, like the average
+      // form; before, only totals answered.
+      const wantsGroupMedian = meaningful.includes("median");
       for (const r of sums) {
         r.average = Math.round((r.sum / r.rows.length) * 10) / 10;
+        const sorted = r.rows.map((c) => c.count).sort((a, b) => a - b);
+        r.median = r.rows.length % 2
+          ? sorted[(r.rows.length - 1) / 2]
+          : (sorted[r.rows.length / 2 - 1] + sorted[r.rows.length / 2]) / 2;
       }
       const groupValue = (r) => wantsGroupAverage ? r.average : r.sum;
       const rankedSums = [...sums].sort((a, b) =>
@@ -5431,8 +5439,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       const overlapNote = showGroupShare && group.type === "SUBJECT_TO"
         ? ` Framework shares overlap: a client can sit under more than one framework, so they do not sum to 100%.`
         : "";
-      parts.push(wantsGroupAverage
-        ? `${headline}${group.label} by average ${metric} per client: ${rankedSums.map((r) => `${r.name} ${r.average} (${r.sum} total across ${r.rows.length} client${r.rows.length === 1 ? "" : "s"})`).join("; ")}.`
+      parts.push(wantsGroupAverage || wantsGroupMedian
+        ? `${headline}${group.label} by ${wantsGroupAverage ? "average" : "median"} ${metric} per client: ${[...sums].sort((a, b) => ((wantsGroupAverage ? b.average - a.average : b.median - a.median)) || a.name.localeCompare(b.name)).map((r) => `${r.name} ${wantsGroupAverage ? r.average : r.median}${wantsGroupAverage && wantsGroupMedian ? `, median ${r.median}` : ""} (${r.sum} total across ${r.rows.length} client${r.rows.length === 1 ? "" : "s"})`).join("; ")}.`
         : `${headline}${group.label} by total ${metric}: ${sums.map((r) => `${r.name} ${r.sum}${showGroupShare ? ` (${groupSharePct(r.sum)})` : ""} (${r.rows.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.${overlapNote}`);
       continue;
     }
@@ -6149,15 +6157,22 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
           }
           const holders = [...byHolder.entries()].map(([holder, clients]) => {
             const sum = clients.reduce((acc, c) => acc + c.count, 0);
-            return { holder, clients, sum,
+            const sorted = clients.map((c) => c.count).sort((a, b) => a - b);
+            const median = clients.length % 2
+              ? sorted[(clients.length - 1) / 2]
+              : (sorted[clients.length / 2 - 1] + sorted[clients.length / 2]) / 2;
+            return { holder, clients, sum, median,
               average: Math.round((sum / clients.length) * 10) / 10 };
-          }).sort((a, b) => ((wantsFootprintAverage ? b.average - a.average : b.sum - a.sum))
+          }).sort((a, b) => ((wantsFootprintAverage ? b.average - a.average
+              : wantsFootprintMedian ? b.median - a.median : b.sum - a.sum))
             || a.holder.localeCompare(b.holder));
           const ordered = wantsFewest ? [...holders].reverse() : holders;
           const lead = ordered[0];
           const leadFigure = wantsFootprintAverage
             ? `${lead.average} ${footprintMetric} average per client (${lead.sum} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"})`
-            : `${lead.sum} ${footprintMetric} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}`;
+            : wantsFootprintMedian
+              ? `${lead.median} ${footprintMetric} median per client (${lead.sum} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"})`
+              : `${lead.sum} ${footprintMetric} total across ${lead.clients.length} client${lead.clients.length === 1 ? "" : "s"}`;
           // Ordinal role-footprint asks ("second manager by
           // devices?", Hinglish "dusra manager devices ke hisab
           // se") want that distinct level, ties named together,
@@ -6258,7 +6273,14 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
               roleHeadline = `${capWord} distinct level by ${footprintMetric} per ${group.noun}: none, there are only ${levels.length} distinct levels (${levels.join(", ")}).`;
             }
           }
-          parts.push(`${roleHeadline} ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum}${roleShare ? ` (${roleSharePct(h.sum)})` : ""} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
+          // Average/median beside a role group ("clients by
+          // manager average devices", "manager wise median
+          // users") lists each holder's per-client figure; before,
+          // only the headline carried the average and the list
+          // stated totals, and the median never appeared at all.
+          parts.push(wantsFootprintAverage || wantsFootprintMedian
+            ? `${roleHeadline} ${group.plural} by ${wantsFootprintAverage ? "average" : "median"} ${footprintMetric} per client: ${holders.map((h) => `${h.holder} ${wantsFootprintAverage ? h.average : h.median}${wantsFootprintAverage && wantsFootprintMedian ? `, median ${h.median}` : ""} (${h.sum} total across ${h.clients.length} client${h.clients.length === 1 ? "" : "s"}: ${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`
+            : `${roleHeadline} ${group.plural} by total ${footprintMetric}: ${holders.map((h) => `${h.holder} ${h.sum}${roleShare ? ` (${roleSharePct(h.sum)})` : ""} (${h.clients.map((c) => `${c.label} ${c.count}`).join("; ")})`).join("; ")}.`);
         }
       } else if (wantsClosest) {
         const benchmarkValue = benchmarkWord === "median"
@@ -7435,6 +7457,39 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     clientFootprintRanking,
     stateDifference
   };
+}
+
+// Benchmark subset beside a scoped pool ("BC clients above
+// average devices", "Lucia clients below the median users",
+// Hinglish "BC clients average se zyada devices"): the scoped
+// paths stated only the pool average/median and never named the
+// subset asked for, unlike the fleet benchmark form. Rows are
+// {label, value} for the scoped pool; the benchmark is that
+// pool's own average/median.
+function benchmarkSubsetPart(rows, metric, cleanQ) {
+  const rawQ = ` ${String(cleanQ || "").toLowerCase()} `;
+  const word = /\bmedian\b/.test(rawQ) ? "median"
+    : /\b(average|mean|ausat|ausatan)\b/.test(rawQ) ? "average" : null;
+  if (!word || !rows.length) return "";
+  const dir = /\b(more|greater|higher|above|over|exceeding)\b[^?]*\b(average|mean|median)\b/.test(rawQ)
+      || /\b(average|mean|median|ausat|ausatan)\s+se\s+(zyada|jyada|adhik)\b/.test(rawQ)
+    ? "above"
+    : /\b(fewer|less|lower|below|under)\b[^?]*\b(average|mean|median)\b/.test(rawQ)
+      || /\b(average|mean|median|ausat|ausatan)\s+se\s+kam\b/.test(rawQ)
+      ? "below" : null;
+  if (!dir) return "";
+  const values = rows.map((r) => r.value).sort((a, b) => a - b);
+  const sum = values.reduce((acc, v) => acc + v, 0);
+  const benchmark = word === "median"
+    ? (rows.length % 2 ? values[(rows.length - 1) / 2]
+      : (values[rows.length / 2 - 1] + values[rows.length / 2]) / 2)
+    : sum / rows.length;
+  const shown = word === "median" ? benchmark
+    : (Math.round(benchmark * 10) / 10).toFixed(1);
+  const subset = rows
+    .filter((r) => dir === "above" ? r.value > benchmark : r.value < benchmark)
+    .sort((a, b) => (b.value - a.value) || a.label.localeCompare(b.label));
+  return ` Clients ${dir} ${word === "median" ? "the median" : "average"} in ${metric} among those ${rows.length} (${subset.length} of ${rows.length}, ${word} ${shown} ${metric} per client): ${subset.length ? subset.map((r) => `${r.label} ${r.value}`).join("; ") : "none"}.`;
 }
 
 // Shared exclusion resolution for person and roster asks: excluded
@@ -9158,7 +9213,8 @@ function buildPersonClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             : wantsFootprintAverage
               ? `Average ${metric} across those ${shown.length} clients: ${average} per client`
               : `Median ${metric} across those ${shown.length} clients: ${median} per client`;
-          parts.push(` ${stat} (${sum} ${metric} total${breakdown ? `; ${breakdown.slice(2, -1)}` : ""}).`);
+          parts.push(` ${stat} (${sum} ${metric} total${breakdown ? `; ${breakdown.slice(2, -1)}` : ""}).`
+            + benchmarkSubsetPart(shown.map((c) => ({ label: c.label, value: footprintOf(c.id)[metric] })), metric, cleanQ));
         }
       }
       if (wantsFootprintTotal) {
@@ -9401,12 +9457,19 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
   // Hinglish "CL-007 ko chhod kar total users kitne hain?")
   // want the remaining roster's summed footprint; before, the
   // named client's own card answered and the total never did.
+  // The average/median forms ("average devices except CL-007",
+  // "median users except Lucia") are the same remaining-roster
+  // reading; before, they inverted to the excluded client's own
+  // card or fell into token noise.
   const exclusionMetric = has("users", "user") && !has("devices", "device")
     ? "users"
     : has("devices", "device") && !has("users", "user") ? "devices" : null;
+  const wantsExclusionAverage = has("average", "mean", "avg");
+  const wantsExclusionMedian = has("median");
   const wantsExclusionTotal = exclusionMetric !== null
     && hasExclusionIntent(tokens)
     && (has("total", "combined", "sum", "altogether")
+      || wantsExclusionAverage || wantsExclusionMedian
       || /\b(kitne|kul)\b/i.test(cleanQ));
   if (!has("clients", "client", "records", "record")
     && !wantsExclusionTotal) return null;
@@ -9513,6 +9576,25 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
     const unknownPart = unknownIds.length
       ? ` No client ${unknownIds.join(" or ")} is recorded, so nothing was excluded for that name.`
       : "";
+    const excludedNames = excluded.map((c) => c.label).join(" and ");
+    let statText;
+    if ((wantsExclusionAverage || wantsExclusionMedian) && remaining.length) {
+      const values = remaining.map((c) => footprintOf(c.id)[metric])
+        .sort((a, b) => a - b);
+      const average = (Math.round((remainingSum / remaining.length) * 10) / 10).toFixed(1);
+      const median = remaining.length % 2
+        ? values[(remaining.length - 1) / 2]
+        : (values[remaining.length / 2 - 1] + values[remaining.length / 2]) / 2;
+      statText = wantsExclusionAverage && wantsExclusionMedian
+        ? `Average ${metric} excluding ${excludedNames}: ${average} ${metric} per client, median ${median}, across the remaining ${remaining.length} of ${clients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`
+        : wantsExclusionAverage
+          ? `Average ${metric} excluding ${excludedNames}: ${average} ${metric} per client across the remaining ${remaining.length} of ${clients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`
+          : `Median ${metric} excluding ${excludedNames}: ${median} ${metric} per client across the remaining ${remaining.length} of ${clients.length} clients (${remainingSum} ${metric} total; ${grandSum} total minus ${excludedSum} excluded).`;
+    } else if (wantsExclusionAverage || wantsExclusionMedian) {
+      statText = `No ${wantsExclusionAverage ? "average" : "median"} ${metric} to report excluding ${excludedNames}: no clients remain.`;
+    } else {
+      statText = `Total ${metric} excluding ${excludedNames}: ${remainingSum} ${metric} across the remaining ${remaining.length} of ${clients.length} clients (${grandSum} ${metric} total minus ${excludedSum} excluded).`;
+    }
     return {
       excludedIds: excluded.map((c) => String(c.label).split(" ")[0]),
       excludedState: stateGroup ? stateGroup.state : null,
@@ -9520,7 +9602,7 @@ function buildRosterExclusionAnswer(graph, cleanQ, evaluatedRecords = [], explic
       unknownIds,
       clientIds: remaining.map((c) => String(c.label).split(" ")[0]),
       state: null,
-      text: `Total ${metric} excluding ${excluded.map((c) => c.label).join(" and ")}: ${remainingSum} ${metric} across the remaining ${remaining.length} of ${clients.length} clients (${grandSum} ${metric} total minus ${excludedSum} excluded).${unknownPart}`
+      text: `${statText}${unknownPart}`
     };
   }
   const state = qualifierState(qualifierTokensFor(tokens, cleanQ));
@@ -10055,11 +10137,12 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
                 const median = regionIds.length % 2
                   ? values[(regionIds.length - 1) / 2]
                   : (values[regionIds.length / 2 - 1] + values[regionIds.length / 2]) / 2;
-                statPart = wantsRegionAverage && wantsRegionMedian
+                statPart = (wantsRegionAverage && wantsRegionMedian
                   ? ` Average ${metric} across those ${regionIds.length} clients: ${average} per client, median ${median}.`
                   : wantsRegionAverage
                     ? ` Average ${metric} across those ${regionIds.length} clients: ${average} per client.`
-                    : ` Median ${metric} across those ${regionIds.length} clients: ${median} per client.`;
+                    : ` Median ${metric} across those ${regionIds.length} clients: ${median} per client.`)
+                  + benchmarkSubsetPart(regionIds.map((id) => ({ label: labelById.get(id) || id, value: footprintOf(id)[metric] })), metric, cleanQ);
               }
             }
             if (!regionState && bareShareAsk) {
@@ -10500,7 +10583,8 @@ function buildTargetClientsAnswer(graph, cleanQ, evaluatedRecords = [], explicit
             : wantsAverage
               ? `Average ${metric} across those ${clientIds.length} clients: ${average} per client`
               : `Median ${metric} across those ${clientIds.length} clients: ${median} per client`;
-          parts.push(` ${stat} (${sum} ${metric} total${breakdown ? `; ${breakdown.slice(2, -1)}` : ""}).`);
+          parts.push(` ${stat} (${sum} ${metric} total${breakdown ? `; ${breakdown.slice(2, -1)}` : ""}).`
+            + benchmarkSubsetPart(clientIds.map((id) => ({ label: labelById.get(id) || id, value: footprintOf(id)[metric] })), metric, cleanQ));
         }
       }
       if (!wantsShare && !wantsAverage && !wantsMedian) {
