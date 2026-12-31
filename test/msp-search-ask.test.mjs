@@ -9364,3 +9364,51 @@ test('139) ask named maturity share, maturity distribution share, recently state
   assert.match(ask('which client was verified most recently?').answer,
     /2026-11-24/);
 });
+
+test('140) ask region-scoped profile, contract share forms', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-140-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: BC = 6 clients (CL-005..CL-010),
+  // BC maturity 4/5 = 3 (50%), 3/5 = 2 (33.3%), 2/5 = 1 (16.7%);
+  // contract status Active and steady 8 (80%), Legacy contract 1
+  // (CL-003, 10%), At-risk or remediation 1 (CL-009, 10%).
+  // Before, no place target matched "BC"/"Canada" in the profile
+  // builder, so region tier/maturity/contract asks answered the
+  // whole fleet, and contract share dropped the share entirely.
+  assert.match(ask('BC maturity share').answer,
+    /^Clients by maturity \(in BC\): 4\/5 3, 50% \(CL-005 .*CL-006 .*CL-008 .*\); 3\/5 2, 33\.3% \(CL-007 .*CL-010 .*\); 2\/5 1, 16\.7% \(CL-009 .*\)\.$/);
+  assert.match(ask('BC mein maturity share kitna hai').answer,
+    /^Clients by maturity \(in BC\): 4\/5 3, 50%/);
+  assert.match(ask('clients not in BC maturity share').answer,
+    /^Clients by maturity \(not in BC\): 4\/5 1, 25% \(CL-001 .*\); 2\/5 2, 50% \(CL-002 .*CL-004 .*\); 1\/5 1, 25% \(CL-003 .*\)\.$/);
+  assert.match(ask('Canada maturity share').answer,
+    /^Clients by maturity \(in Canada\): 4\/5 3, 37\.5%/);
+  assert.match(ask('BC tier share').answer,
+    /^Clients by tier \(in BC\): Tier 2 \(Complete Care\) 4, 66\.7%/);
+  assert.match(ask('BC contract expiry').answer,
+    /^Contract expiries, earliest first \(in BC\) \(6\): CL-005 /);
+  assert.match(ask('Ontario maturity share').answer,
+    /^Clients by maturity \(in Ontario \(ON\)\): none\.$/);
+  assert.match(ask('Rossi Fabrication contract share').answer,
+    /^CL-001 · Rossi Fabrication: .*Contract status "Active and steady" holds 8 of 10 clients \(80%\)\.$/);
+  assert.match(ask('contract share kitna hai').answer,
+    /^Clients by contract status: Active and steady 8, 80% \(CL-001 .*CL-010 .*\); Legacy contract 1, 10% \(CL-003 .*\); At-risk or remediation 1, 10% \(CL-009 .*\)\.$/);
+  assert.match(ask('contracts expiring in 2028 share').answer,
+    /^Contracts expiring in 2028 \(40%, 4 of 10\):/);
+  // Guards: named-place target, legacy stack reading, plain
+  // expiry list and missing/complete share keep their forms.
+  assert.match(ask('Seattle maturity share').answer,
+    /^Clients by maturity \(in Seattle, WA\): 4\/5 1, 100% \(CL-001 .*\)\.$/);
+  assert.match(ask('legacy contract share').answer,
+    /Legacy Mixed \(20%, 2 of 10\)/);
+  assert.match(ask('contract expiry').answer,
+    /^Contract expiries, earliest first \(10\): CL-003 /);
+  assert.match(ask('recently missing share').answer,
+    /Missing info: 70% \(7 of 10 records\)\./);
+  assert.match(ask('recently complete share').answer,
+    /Complete: 30% \(3 of 10 records\)\./);
+});

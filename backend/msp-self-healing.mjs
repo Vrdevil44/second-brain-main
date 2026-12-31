@@ -10860,6 +10860,72 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
   } else if (targets.length > 1) {
     return null;
   }
+  // Region scope ("BC maturity share", "Canada tier share",
+  // "BC contract expiry"): a province/state/country is the
+  // union of its place nodes, like the region roster path;
+  // before, no single place target matched "BC" (two letters)
+  // or "Canada", so the whole fleet answered and the region
+  // word was silently dropped. Only when no named place or
+  // industry target matched, so "Seattle maturity" keeps its
+  // exact target reading. "not in BC" / "outside BC" scope to
+  // the complement; a state negation ("BC not stale") does
+  // not, because the "not" must sit beside the region word.
+  if (!targets.length && explicitIds.length !== 1) {
+    const joinedTokens = ` ${tokens.join(" ")} `;
+    const regionDefs = [
+      { label: "BC", suffixes: ["BC"], words: ["bc"],
+        hit: has("bc") || joinedTokens.includes(" british columbia ") },
+      { label: "Alberta (AB)", suffixes: ["AB"], words: ["alberta", "ab"],
+        hit: has("alberta", "ab") },
+      { label: "Washington (WA)", suffixes: ["WA"], words: ["washington", "wa"],
+        hit: has("washington", "wa") },
+      { label: "Oregon (OR)", suffixes: ["OR"], words: ["oregon"],
+        hit: has("oregon") },
+      { label: "Ontario (ON)", suffixes: ["ON"], words: ["ontario"],
+        hit: has("ontario") },
+      { label: "Manitoba (MB)", suffixes: ["MB"], words: ["manitoba"],
+        hit: has("manitoba") },
+      { label: "Saskatchewan (SK)", suffixes: ["SK"], words: ["saskatchewan"],
+        hit: has("saskatchewan") },
+      { label: "Quebec (QC)", suffixes: ["QC"], words: ["quebec"],
+        hit: has("quebec") },
+      { label: "California (CA)", suffixes: ["CA"], words: ["california"],
+        hit: has("california") },
+      { label: "Texas (TX)", suffixes: ["TX"], words: ["texas"],
+        hit: has("texas") },
+      { label: "Canada", suffixes: ["BC", "AB"], words: ["canada", "canadian"],
+        hit: has("canada", "canadian") },
+      { label: "the US", suffixes: ["WA", "OR"],
+        words: ["usa", "america", "american"],
+        hit: has("usa", "america", "american")
+          || joinedTokens.includes(" united states ") }
+    ].filter((r) => r.hit);
+    // A country hit absorbs its provinces/states named beside
+    // it ("Canada BC maturity" is Canada, said once).
+    const regions = regionDefs.filter((r) =>
+      !(regionDefs.some((c) => c.label === "Canada")
+        && ["BC", "Alberta (AB)"].includes(r.label))
+      && !(regionDefs.some((c) => c.label === "the US")
+        && ["Washington (WA)", "Oregon (OR)"].includes(r.label)));
+    if (regions.length) {
+      const suffixes = new Set(regions.flatMap((r) => r.suffixes));
+      const placeIds = new Set(nodes
+        .filter((n) => n.domain === "places"
+          && suffixes.has(String(n.label || "").split(", ").pop().trim()))
+        .map((n) => n.id));
+      const held = new Set(edges
+        .filter((e) => e?.type === "LOCATED_IN" && placeIds.has(e.target))
+        .map((e) => e.source));
+      const regionWordIdx = regions.flatMap((r) => r.words)
+        .map((w) => tokens.indexOf(w)).filter((i) => i >= 0);
+      const negated = has("outside")
+        || regionWordIdx.some((i) =>
+          tokens[i - 1] === "not" || tokens[i - 2] === "not");
+      scoped = scoped.filter((r) => negated ? !held.has(r.id) : held.has(r.id));
+      scopeParts.push(`${negated ? "not " : ""}in ${regions.map((r) => r.label).join(" and ")}`);
+      scopeNodeIds.push(...placeIds);
+    }
+  }
   const scopeSuffix = scopeParts.length ? ` (${scopeParts.join(", ")})` : "";
 
   // State qualifier filters the scoped roster; the tier-name
@@ -10915,6 +10981,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const maturityShareClause = wantsShare && maturityIntent
       ? ` Maturity ${row.maturity}/5 holds ${rows.filter((r) => r.maturity === row.maturity).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.maturity === row.maturity).length, rows.length)}).`
       : "";
+    // Same for contract ("Rossi Fabrication contract share"):
+    // the contract-status slice of the fleet, not only this
+    // client's own contract dates in the profile line.
+    const contractShareClause = wantsShare && contractIntent
+      ? ` Contract status "${row.status}" holds ${rows.filter((r) => r.status === row.status).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.status === row.status).length, rows.length)}).`
+      : "";
     // Window beside the name ("Rossi Fabrication verified
     // last 30 days tier") states inside/outside that window
     // for this client; a bare recent/recently uses the
@@ -10935,7 +11007,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
       + `maturity ${row.maturity}/5, ${row.sites} site${row.sites === 1 ? "" : "s"}, `
       + `${row.users} users, ${row.devices} devices, `
-      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}${maturityShareClause}`,
+      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}${maturityShareClause}${contractShareClause}`,
       [row]);
   }
 
@@ -11044,6 +11116,9 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         `${lowest ? "Lowest" : "Highest"} maturity${scopeSuffix}: ${extreme}/5 (${shown.length} of ${pool.length}): ${listOf(shown)}.`,
         shown);
     }
+    if (!pool.length) {
+      return finish(`Clients by maturity${scopeSuffix}: none.`, pool);
+    }
     const scores = [...new Set(pool.map((r) => r.maturity))].sort((a, b) => b - a);
     const parts = scores.map((score) => {
       const atScore = pool.filter((r) => r.maturity === score);
@@ -11067,10 +11142,29 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     if (yearMatch && !startAsk) {
       const year = yearMatch[1];
       const shown = ordered.filter((r) => r.contractEnd.startsWith(year));
+      const count = wantsShare
+        ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+        : `${shown.length} of ${pool.length}`;
       return finish(
-        `Contracts expiring in ${year}${scopeSuffix} (${shown.length} of ${pool.length}): `
+        `Contracts expiring in ${year}${scopeSuffix} (${count}): `
         + `${shown.length ? shown.map((r) => `${r.label} ${r.contractEnd}`).join("; ") : "none"}.`,
         shown);
+    }
+    // Bare share ("contract share kitna hai") wants the
+    // contract-status distribution with each slice stated,
+    // mirroring tier/maturity share; before, the expiry list
+    // answered and the share word was dropped.
+    if (wantsShare && !startAsk
+      && !has("earliest", "first", "pehle", "soonest", "jaldi", "next",
+        "latest", "last", "baad", "furthest")) {
+      const statuses = [...new Set(pool.map((r) => r.status))];
+      const parts = statuses.map((status) => {
+        const atStatus = pool.filter((r) => r.status === status);
+        return `${status} ${atStatus.length}, ${sharePercent(atStatus.length, pool.length)} (${listOf(atStatus)})`;
+      });
+      return finish(
+        `Clients by contract status${scopeSuffix}: ${parts.length ? parts.join("; ") : "none"}.`,
+        pool);
     }
     const earliest = has("earliest", "first", "pehle", "soonest", "jaldi", "next");
     const latest = has("latest", "last", "baad", "furthest");
