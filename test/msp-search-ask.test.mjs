@@ -7144,3 +7144,40 @@ test('87) ask Hinglish polite filler ranks + open-questions group parity', (t) =
   assert.match(ask('please tell me who to call first').answer,
     /Call first: CL-001/);
 });
+
+test('88) ask softener filler (zara/thoda/bas/sirf/just/only) ranks like bare form', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-zara-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // Before, softener filler fell out of the aggregate
+  // vocabulary into a generic matched list / stray
+  // decision-record card while the bare ranking answered
+  // direct. QA-derived from graph.json: managers Kevin 276,
+  // Tom 272, Lucia 187, Harpreet 128 devices.
+  assert.match(ask('zara top managers by devices dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('zara bottom managers by devices dikhao').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('zara sa top managers by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('thoda top managers by devices dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('bas top managers by devices dikhao').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('sirf bottom managers by devices dikhao').answer,
+    /Fewest devices by manager: Harpreet Gill \(128 devices/);
+  assert.match(ask('just show top managers by devices please').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('only top managers by devices').answer,
+    /Most devices by manager: Kevin Nakamura \(276 devices/);
+  assert.match(ask('zara batao pehle kisko call karun').answer,
+    /Call first: CL-001/);
+  // Guards: pure softener smalltalk gets help like pure
+  // "kripya"; top-N slice still slices under a softener.
+  assert.match(ask('zara').answer, /Ask me about the synthetic MSP graph/);
+  assert.match(ask('zara top 2 managers by devices dikhao').answer,
+    /Top 2 managers by devices: Kevin Nakamura 276 devices;/);
+});

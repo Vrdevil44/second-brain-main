@@ -1767,7 +1767,12 @@ const AGGREGATE_VOCAB = new Set([
   // but please/kindly/could/would were not, so the polite form
   // of a ranking fell out into a generic matched list or a
   // stray node card while the bare form answered direct.
-  "please", "kindly", "could", "would"
+  "please", "kindly", "could", "would",
+  // Softener filler ("just show top managers by devices",
+  // "only top managers by devices"): same fall-out as polite
+  // filler, generic matched list / stray decision-record card
+  // while the bare ranking answered direct.
+  "just", "only"
 ]);
 const AGGREGATE_DOMAINS = ["people", "places", "topics", "projects", "patterns", "library", "systems"];
 
@@ -1971,6 +1976,14 @@ const HINGLISH_TOKENS = new Map([
   ["kripya", "please"], ["kripa", "please"],
   ["meharbani", "please"], ["daya", "please"],
   ["karke", null],
+  // Hinglish softeners ("zara top managers by devices dikhao",
+  // "thoda ... dikhao", "bas/sirf top managers dikhao"): same
+  // fall-out as the polite forms above, generic matched list
+  // while the bare ranking answered direct. zara/thoda soften
+  // like please (pure "zara" gets the help list); bas/sirf
+  // limit like only.
+  ["zara", "please"], ["thoda", "please"],
+  ["bas", "only"], ["sirf", "only"],
   ["alvida", "bye"], ["theek", "ok"], ["nahi", "no"], ["nahin", "no"],
   ["hai", null], ["hain", null], ["tha", null], ["thi", null],
   ["the", null], ["sa", null], ["se", null], ["par", null],
