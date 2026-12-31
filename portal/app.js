@@ -3034,7 +3034,7 @@ function expandQueryVariants(q, groups) {
         for (const { d } of hits) { const li = document.createElement('li'); li.textContent = 'Ingested note ' + d.dumpId + ' (' + String(d.at).slice(0, 10) + '): ' + String(d.text).slice(0, 160) + (d.linkedClients && d.linkedClients.length ? ' · linked: ' + d.linkedClients.join(', ') : ''); $('#askbar-cites').append(li); }
       } catch { /* dumps unavailable: skip */ }
       $('#askbar-cites').append(...[...(Array.isArray(r.nodeMatches) ? r.nodeMatches : []), ...(Array.isArray(r.matches) ? r.matches : [])].map((m) => { const li = document.createElement('li'); li.textContent = String(m.label || m.clientId || m.id || ''); return li; }));
-    } catch { ans.textContent = 'The local backend is offline. Ask needs it.'; }
+    } catch { ans.textContent = (/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search)) ? 'This is the public demo, a recorded synthetic copy. Live Ask runs on your own backend. Try the graph, Knowledge Base and Docs here.' : 'The local backend is offline. Ask needs it.'; }
   }
   $('#askbar-go').addEventListener('click', (e) => { e.stopImmediatePropagation(); void localAsk(); }, true);
   $('#askbar-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); void localAsk(); } }, true);
@@ -9821,9 +9821,15 @@ function expandQueryVariants(q, groups) {
       el.title = 'LIVE: Ask, Sync and answers work against the local backend. Click to list the stale clients. As of ' + s.asOf + '.';
       el.dataset.mode = 'live';
     } catch {
-      el.textContent = 'FALLBACK · backend offline';
-      el.title = 'FALLBACK: showing the baked synthetic graph. Ask and Sync are paused until the backend is back.';
-      el.dataset.mode = 'fallback';
+      if ((/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search))) {
+        el.textContent = 'DEMO · sample data';
+        el.title = 'Public demo: you are looking at a recorded synthetic copy. Ask and Sync need a live backend, so they are switched off here.';
+        el.dataset.mode = 'demo';
+      } else {
+        el.textContent = 'FALLBACK · backend offline';
+        el.title = 'FALLBACK: showing the baked synthetic graph. Ask and Sync are paused until the backend is back.';
+        el.dataset.mode = 'fallback';
+      }
     }
   }
   window.__refreshNeedsYou = refreshNeedsYou; refreshNeedsYou(); setInterval(refreshNeedsYou, 30000);

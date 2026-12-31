@@ -25,7 +25,7 @@
     if (!r.ok || j.ok === false) { const e = new Error(j.error || ('HTTP ' + r.status)); e.detail = j; throw e; }
     return j;
   }
-  const setMode = (live) => { modeEl.textContent = live ? 'LIVE · synthetic · ' + new URL(BASE).host : 'BOX OFFLINE · ' + new URL(BASE).host; modeEl.className = 'dx-badge ' + (live ? 'live' : 'off'); };
+  const setMode = (live) => { modeEl.textContent = live ? 'LIVE · synthetic · ' + new URL(BASE).host : ((/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search)) ? 'DEMO · recorded synthetic copy' : 'BOX OFFLINE · ' + new URL(BASE).host); modeEl.className = 'dx-badge ' + (live ? 'live' : 'off'); };
   const pill = (s, text) => el('span', { class: 'pill ' + s, text: text || s });
   const stPill = (s) => pill(s === 'verified' ? 'fresh' : s === 'stale' ? 'stale' : s === 'draft' || s === 'needs-review' ? 'missing' : '', s);
   const note = () => msg ? el('div', { class: 'dx-note' + (msg.err ? ' err' : ''), role: 'status', text: msg.text }) : null;

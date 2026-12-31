@@ -9,7 +9,7 @@
   let view = { tab: 'procedures', id: null }; let msg = null; let lastRun = null;
   const el = (tag, attrs, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v); } for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid))); return n; };
   async function api(path, opts) { let r; try { r = await fetch(BASE + path, opts ? { ...opts, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opts.body) } : { cache: 'no-store' }); } catch { const e = new Error('offline'); e.offline = true; throw e; } const j = await r.json().catch(() => ({})); j._http = r.status; return j; }
-  const setMode = (live) => { modeEl.textContent = live ? 'LIVE · demo procedures · ' + new URL(BASE).host : 'BOX OFFLINE · ' + new URL(BASE).host; modeEl.className = 'dx-badge ' + (live ? 'live' : 'off'); };
+  const setMode = (live) => { modeEl.textContent = live ? 'LIVE · demo procedures · ' + new URL(BASE).host : ((/\.github\.io$/.test(location.hostname) || /[?&]demo=1\b/.test(location.search)) ? 'DEMO · recorded synthetic copy' : 'BOX OFFLINE · ' + new URL(BASE).host); modeEl.className = 'dx-badge ' + (live ? 'live' : 'off'); };
   const pill = (s, t) => el('span', { class: 'pill ' + s, text: t || s });
   const risksOf = (s) => RISKS.filter(([, re]) => re.test([s.op, s.target, s.label, s.value].filter(Boolean).join(' '))).map(([r]) => r);
   const go = (p) => { view = { ...view, ...p }; msg = null; render(); };
