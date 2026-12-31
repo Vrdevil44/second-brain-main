@@ -12003,7 +12003,10 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
 // manufacturing clients?", "compare active and at-risk
 // clients by devices"): before, the industry form intersected
 // both industries into zero clients and the status form
-// answered only the first side. Manager vs manager stays
+// answered only the first side. Maturity score vs maturity
+// score ("how many more devices do maturity 2 clients have
+// than maturity 4 clients?") is the same shape: before, only
+// the first score's roster answered. Manager vs manager stays
 // with the existing person-compare path.
 function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   if (explicitIds.length) return null;
@@ -12041,8 +12044,8 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
         const text = String(f?.text || "");
         const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/);
         if (tier) { row.tier = Number(tier[1]); row.tierName = tier[2]; }
-        const status = text.match(/status:\s*([^,]+),/i);
-        if (status) row.status = status[1].trim();
+        const status = text.match(/status:\s*([^,]+),\s*maturity score\s+(\d+)\/5/i);
+        if (status) { row.status = status[1].trim(); row.maturity = Number(status[2]); }
         const foot = text.match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices across\s+(\d+)\s+site/);
         if (foot) {
           row.users = Number(foot[1].replace(/,/g, ""));
@@ -12074,8 +12077,22 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
     .filter((d) => d.at !== Number.MAX_SAFE_INTEGER)
     .sort((a, b) => a.at - b.at);
 
+  // Two distinct maturity scores, in the order named. The
+  // second score may be bare ("maturity 2 or 3").
+  const maturityNums = [...new Set([
+    ...[...lower.matchAll(/\bmaturity(?:\s+score)?\s*[- ]?(\d)(?:\/5)?\b/g)]
+      .map((m) => Number(m[1])),
+    ...[...lower.matchAll(/\bmaturity(?:\s+score)?\s*[- ]?\d(?:\/5)?\s+(?:vs|versus|or|and|than)\s+(\d)(?:\/5)?\b/g)]
+      .map((m) => Number(m[1]))
+  ])];
+
   let sides = null;
-  if (tierNums.length === 2) {
+  if (maturityNums.length === 2 && !tierNums.length) {
+    sides = maturityNums.map((m) => ({
+      label: `Maturity ${m}/5 clients`,
+      members: rows.filter((r) => r.maturity === m)
+    }));
+  } else if (tierNums.length === 2) {
     sides = tierNums.map((t) => {
       const members = rows.filter((r) => r.tier === t);
       return {

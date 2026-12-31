@@ -11325,3 +11325,34 @@ test('186) ask two-group compare: industry and status groups', (t) => {
   assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
     /^Comparing CL-007 vs CL-001:/);
 });
+
+test('187) ask two-group compare: maturity score vs maturity score', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: maturity 2/5 = 3 clients, 246 users,
+  // 396 devices, 3 sites; 4/5 = 4 clients, 125 users, 184
+  // devices, 7 sites; 3/5 = 2 clients, 189 users, 276 devices,
+  // 6 sites; 5/5 = 0 clients. Before, only the first score's
+  // roster answered.
+  assert.match(ask('How many more devices do maturity 2 clients have than maturity 4 clients?').answer,
+    /^Maturity 2\/5 clients have 212 more devices than Maturity 4\/5 clients \(Maturity 2\/5 clients 396 vs Maturity 4\/5 clients 184\)\./);
+  assert.match(ask('Compare maturity score 2 and maturity score 4 clients by users').answer,
+    /^Maturity 2\/5 clients have 121 more users than Maturity 4\/5 clients/);
+  assert.match(ask('maturity 3 vs maturity 2 devices').answer,
+    /^Maturity 2\/5 clients have 120 more devices than Maturity 3\/5 clients \(Maturity 3\/5 clients 276 vs Maturity 2\/5 clients 396\)\./);
+  assert.match(ask('Which maturity group has more clients, maturity 2 or 3?').answer,
+    /^Maturity 2\/5 clients have 1 more client than Maturity 3\/5 clients/);
+  // A score with no clients answers honestly as zero.
+  assert.match(ask('How many more users do maturity 4 clients have than maturity 5 clients?').answer,
+    /Maturity 5\/5 clients: no clients in the synthetic demo \(0 clients, 0 users, 0 devices, 0 sites\)\./);
+  // Guards: single-score roster and tier compare keep their
+  // own readings.
+  assert.match(ask('maturity 2 clients').answer,
+    /^Maturity 2\/5 clients \(3 of 10\):/);
+  assert.match(ask('tier 2 vs tier 3 devices').answer,
+    /^Tier 2 \(Complete Care\) has 606 more devices than Tier 3/);
+});
