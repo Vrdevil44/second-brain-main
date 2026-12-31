@@ -2288,6 +2288,7 @@ const server = http.createServer((req, res) => {
           docStoreFile: DOC_STORE_FILE,
           proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
           auditFile: SCREEN_HANDS_AUDIT_FILE,
+          v2Counts: v2Store.getCounts(),
           windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
           asOf: sp.has("asOf") ? sp.get("asOf") : undefined
         }));
@@ -2315,6 +2316,7 @@ const server = http.createServer((req, res) => {
           proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
           auditFile: SCREEN_HANDS_AUDIT_FILE,
           outwardLogFile: OUTWARD_LOG_FILE,
+          v2Counts: v2Store.getCounts(),
           range: sp.has("range") ? sp.get("range") : "21",
           beat: kbBeatCounter,
           windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
@@ -2334,6 +2336,7 @@ const server = http.createServer((req, res) => {
           docStoreFile: DOC_STORE_FILE,
           auditFile: SCREEN_HANDS_AUDIT_FILE,
           outwardLogFile: OUTWARD_LOG_FILE,
+          v2Counts: v2Store.getCounts(),
           windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
           asOf: sp.has("asOf") ? sp.get("asOf") : undefined
         }));
@@ -2349,6 +2352,7 @@ const server = http.createServer((req, res) => {
           changelogFile: SYNTHETIC_CHANGELOG_FILE,
           docStoreFile: DOC_STORE_FILE,
           proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
+          v2Counts: v2Store.getCounts(),
           windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
           asOf: sp.has("asOf") ? sp.get("asOf") : undefined
         }));
@@ -2447,6 +2451,7 @@ const server = http.createServer((req, res) => {
           changelogFile: SYNTHETIC_CHANGELOG_FILE,
           docStoreFile: DOC_STORE_FILE,
           proceduresFile: SCREEN_HANDS_PROCEDURES_FILE,
+          v2Counts: v2Store.getCounts(),
           includeRevisions: incRev,
           windowDays: sp.has("windowDays") ? sp.get("windowDays") : DEFAULT_WINDOW_DAYS,
           asOf: sp.has("asOf") ? sp.get("asOf") : undefined

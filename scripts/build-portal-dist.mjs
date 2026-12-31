@@ -11,13 +11,17 @@
 //   - LIVE.md              (internal doc)
 // Fails loudly if the excluded file sneaks back in or the entry page /
 // synthetic graph payload is missing, so a bad bundle cannot deploy.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EventsStore } from '../backend/events-store.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'portal');
-const OUT = path.join(ROOT, 'dist-portal');
+const outIdx = process.argv.indexOf('--out');
+const OUT = outIdx !== -1 && process.argv[outIdx + 1]
+  ? path.resolve(process.argv[outIdx + 1])
+  : path.join(ROOT, 'dist-portal');
 const EXCLUDED = new Set(['knowledge-base.json', 'knowledge-base', 'build-kb.mjs', 'LIVE.md']);
 
 rmSync(OUT, { recursive: true, force: true });
@@ -44,4 +48,9 @@ if (graph.demo !== true || !Array.isArray(graph.nodes) || graph.nodes.length ===
   console.error('build-portal-dist: graph.json is not the synthetic demo payload; refusing to bundle');
   process.exit(1);
 }
-console.log(`build-portal-dist: portal/ -> dist-portal/ (${graph.nodes.length} synthetic nodes, knowledge-base.json excluded)`);
+// Emit canonical single-source v2 counters alongside the static bundle so public
+// Pages and local ROG read the exact same things/relations/facts numbers.
+const v2 = new EventsStore();
+const canonicalCounts = v2.getCounts();
+writeFileSync(path.join(OUT, 'v2-counts.json'), JSON.stringify(canonicalCounts, null, 2) + '\n', 'utf8');
+console.log(`build-portal-dist: portal/ -> dist-portal/ (${graph.nodes.length} static demo nodes, canonical ${canonicalCounts.things} things / ${canonicalCounts.relations} relations / ${canonicalCounts.facts} facts, knowledge-base.json excluded)`);

@@ -120,6 +120,7 @@ export function getKbBoard({
   auditFile,
   outwardLogFile,
   planFile = DEFAULT_PLAN_FILE,
+  v2Counts = null,
   range = "21",
   beat = 0,
   windowDays = DEFAULT_WINDOW_DAYS,
@@ -130,7 +131,7 @@ export function getKbBoard({
 
   const mspSummary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays, asOf });
   const docStore = loadDocStore(docStoreFile);
-  const ug = buildUnifiedBrainGraph({ graph, stateFile, changelogFile, docStoreFile, proceduresFile, windowDays, asOf });
+  const ug = buildUnifiedBrainGraph({ graph, stateFile, changelogFile, docStoreFile, proceduresFile, v2Counts, windowDays, asOf });
   const dumps = readSyntheticDumps({ dumpsFile, limit: 100 });
   const changelog = readChangelog({ changelogFile, limit: 200 });
   const procs = listProcedures({ storeFile: proceduresFile });
@@ -142,11 +143,21 @@ export function getKbBoard({
   const mspTotal = Number(mspSummary.totalRecords ?? mspSummary.total) || 0;
   const openQuestions = Number(mspSummary.openQuestions) || 0;
   const dumpsTotal = dumps.total || 0;
-  const entitiesCount = mspTotal + docStore.organizations.length + docStore.configurations.length + docStore.passwords.length;
-  const factsLive = docStore.documents.filter((d) => d.status !== "stale").length + (mspSummary.fresh || 0) * 4 + (mspSummary.stale || 0) * 2;
-  const graphThings = ug.ok ? ug.nodeCount : 0;
-  const relationsCount = ug.ok ? ug.edgeCount : 0;
-  const inboxNow = openQuestions + dumpsTotal;
+  const canonical = v2Counts && typeof v2Counts === "object"
+    ? {
+        source: "v2-event-store",
+        things: Number(v2Counts.things) || 0,
+        relations: Number(v2Counts.relations) || 0,
+        facts: Number(v2Counts.facts) || 0,
+        openAsks: Number(v2Counts.openAsks) || 0,
+        openHeals: Number(v2Counts.openHeals) || 0
+      }
+    : null;
+  const entitiesCount = canonical ? canonical.things : (mspTotal + docStore.organizations.length + docStore.configurations.length + docStore.passwords.length);
+  const factsLive = canonical ? canonical.facts : (docStore.documents.filter((d) => d.status !== "stale").length + (mspSummary.fresh || 0) * 4 + (mspSummary.stale || 0) * 2);
+  const graphThings = canonical ? canonical.things : (ug.ok ? ug.nodeCount : 0);
+  const relationsCount = canonical ? canonical.relations : (ug.ok ? ug.edgeCount : 0);
+  const inboxNow = (canonical ? canonical.openAsks : openQuestions) + dumpsTotal;
   const lastConsolidationCount = docStore.revisions.length > 0
     ? docStore.revisions.filter((r) => String(r.at || "").slice(0, 10) === String(docStore.revisions[docStore.revisions.length - 1].at || "").slice(0, 10)).length
     : dumpsTotal;
@@ -226,6 +237,7 @@ export function getKbBoard({
     ok: true,
     status: 200,
     source: "kb-board",
+    ...(canonical ? { canonical } : {}),
     range: checkedRange.range,
     generatedAt: new Date().toISOString(),
     beat: Number(beat) || 0,
@@ -250,12 +262,13 @@ export function getKbLifecycle({
   docStoreFile,
   auditFile,
   outwardLogFile,
+  v2Counts = null,
   windowDays = DEFAULT_WINDOW_DAYS,
   asOf
 } = {}) {
   const mspSummary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays, asOf });
   const docStore = loadDocStore(docStoreFile);
-  const ug = buildUnifiedBrainGraph({ graph, stateFile, changelogFile, docStoreFile, windowDays, asOf });
+  const ug = buildUnifiedBrainGraph({ graph, stateFile, changelogFile, docStoreFile, v2Counts, windowDays, asOf });
   const dumps = readSyntheticDumps({ dumpsFile, limit: 100 });
   const handsAudit = readScreenHandsAudit({ auditFile, limit: 100 });
   const outward = getOutwardStatus({ logFile: outwardLogFile });
@@ -265,13 +278,14 @@ export function getKbLifecycle({
   const supersededCount = Math.max(0, docStore.revisions.length - docStore.documents.length);
   const indexRows = (Number(mspSummary.totalRecords ?? mspSummary.total) || 0)
     + docStore.documents.length + docStore.configurations.length + docStore.passwords.length + (dumps.total || 0);
+  const graphThingsCount = v2Counts && typeof v2Counts === "object" ? (Number(v2Counts.things) || 0) : (ug.ok ? ug.nodeCount : 0);
 
   const cards = [
     { id: "capture", stage: "Capture", in: "Dumps and field notes", does: "Receives raw operator input", out: "Queued items", count: (dumps.total || 0) + (mspSummary.openQuestions || 0), unit: "waiting in inbox" },
     { id: "gate", stage: "Write Gate", in: "Incoming changes", does: "Checks schema, token, privacy", out: "Accepted or refused", count: (mspSummary.changelogTotal || 0) + docStore.revisions.length, unit: "checked writes" },
     { id: "rejected", stage: "Rejected Pile", in: "Secrets or invalid input", does: "Blocks plaintext and PII", out: "Zero-write refusal log", count: rejectedCount, unit: "in rejected pile" },
     { id: "consolidation", stage: "Consolidation", in: "Accepted batches", does: "Merges into working copy", out: "Versioned snapshots", count: docStore.revisions.length, unit: "merged revisions" },
-    { id: "graph", stage: "Knowledge Graph", in: "Clients, domains, assets", does: "Builds single-core hierarchy", out: "3D mesh nodes and edges", count: ug.ok ? ug.nodeCount : 0, unit: "things on graph" },
+    { id: "graph", stage: "Knowledge Graph", in: "Clients, domains, assets", does: "Builds single-core hierarchy", out: "3D mesh nodes and edges", count: graphThingsCount, unit: "things on graph" },
     { id: "index", stage: "Search Index", in: "Docs, records, dumps", does: "Tokenizes deterministic lookup", out: "Ranked Ask citations", count: indexRows, unit: "index rows" },
     { id: "ask", stage: "Ask Retrieval", in: "Operator questions", does: "Matches facts without LLM", out: "Cited plain answers", count: docStore.organizations.length + (Number(mspSummary.totalRecords ?? mspSummary.total) || 0), unit: "queryable clients" },
     { id: "retired", stage: "Superseded", in: "Prior doc versions", does: "Retires without deleting", out: "Immutable audit trail", count: supersededCount, unit: "superseded and kept" }
@@ -292,21 +306,32 @@ export function getKbFacts({
   changelogFile,
   docStoreFile,
   proceduresFile,
+  v2Counts = null,
   windowDays = DEFAULT_WINDOW_DAYS,
   asOf
 } = {}) {
   const docStore = loadDocStore(docStoreFile);
-  const ug = buildUnifiedBrainGraph({ graph, stateFile, changelogFile, docStoreFile, proceduresFile, windowDays, asOf });
+  const ug = buildUnifiedBrainGraph({ graph, stateFile, changelogFile, docStoreFile, proceduresFile, v2Counts, windowDays, asOf });
   const mspSummary = getSyntheticSummary({ graph, stateFile, changelogFile, windowDays, asOf });
+
+  const canonical = v2Counts && typeof v2Counts === "object"
+    ? {
+        source: "v2-event-store",
+        things: Number(v2Counts.things) || 0,
+        relations: Number(v2Counts.relations) || 0,
+        facts: Number(v2Counts.facts) || 0
+      }
+    : null;
 
   const liveDocs = docStore.documents.filter((d) => d.status === "verified" || d.status === "reviewed" || d.status === "draft").length;
   const staleDocs = docStore.documents.filter((d) => d.status === "stale").length;
   const superseded = Math.max(0, docStore.revisions.length - docStore.documents.length);
   const mspFacts = ((mspSummary.fresh || 0) * 4) + ((mspSummary.stale || 0) * 2);
-  const liveTotal = liveDocs + mspFacts;
+  const liveTotal = canonical ? canonical.facts : (liveDocs + mspFacts);
   const dormantTotal = staleDocs + (mspSummary.missingInfo || 0);
-  const totalFacts = liveTotal + superseded + dormantTotal;
-  const thingsCount = ug.ok ? ug.nodeCount : 0;
+  const totalFacts = canonical ? canonical.facts : (liveTotal + superseded + dormantTotal);
+  const thingsCount = canonical ? canonical.things : (ug.ok ? ug.nodeCount : 0);
+  const relationCount = canonical ? canonical.relations : (ug.edges || []).length;
 
   const relMap = new Map();
   let originDomain = 0;
@@ -329,6 +354,7 @@ export function getKbFacts({
     ok: true,
     status: 200,
     source: "kb-board",
+    ...(canonical ? { canonical } : {}),
     totals: {
       total: totalFacts,
       live: liveTotal,
@@ -342,7 +368,7 @@ export function getKbFacts({
       { state: "superseded", count: superseded },
       { state: "dormant", count: dormantTotal }
     ],
-    relationCount: (ug.edges || []).length,
+    relationCount,
     relationKinds,
     relationOrigins: [
       { origin: "domain", count: originDomain },

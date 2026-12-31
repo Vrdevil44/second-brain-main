@@ -32,6 +32,7 @@ export function getKbMetrics({
   docStoreFile,
   proceduresFile,
   auditFile,
+  v2Counts = null,
   windowDays = DEFAULT_WINDOW_DAYS,
   asOf
 } = {}) {
@@ -50,22 +51,41 @@ export function getKbMetrics({
   const handsAudit = readScreenHandsAudit({ auditFile, limit: 200 });
 
   const docsVerified = docStore.documents.filter((d) => d.status === "verified").length;
+  const docsReviewed = docStore.documents.filter((d) => d.status === "reviewed").length;
   const docsDraft = docStore.documents.filter((d) => d.status === "draft").length;
   const docsStale = docStore.documents.filter((d) => d.status === "stale").length;
-  const totalEntities = mspCounts.total + docStore.organizations.length + docStore.documents.length + docStore.configurations.length + docStore.passwords.length;
+  const docsTotal = docStore.documents.length;
+  const verifiedPct = docsTotal > 0 ? Math.round((docsVerified / docsTotal) * 100) : 0;
+  const layerEntities = mspCounts.total + docStore.organizations.length + docsTotal + docStore.configurations.length + docStore.passwords.length;
+  const canonical = v2Counts && typeof v2Counts === "object"
+    ? {
+        source: "v2-event-store",
+        things: Number(v2Counts.things) || 0,
+        relations: Number(v2Counts.relations) || 0,
+        facts: Number(v2Counts.facts) || 0,
+        openAsks: Number(v2Counts.openAsks) || 0,
+        openHeals: Number(v2Counts.openHeals) || 0,
+        as_of: v2Counts.as_of || null,
+        last_seq: Number(v2Counts.last_seq) || 0
+      }
+    : null;
+  const totalEntities = canonical ? canonical.things : layerEntities;
 
   return {
     ok: true,
     status: 200,
     source: "kb-telemetry",
     generatedAt: new Date().toISOString(),
+    ...(canonical ? { canonical } : {}),
     msp: mspCounts,
     documentation: {
       organizations: docStore.organizations.length,
-      documents: docStore.documents.length,
+      documents: docsTotal,
       verifiedDocs: docsVerified,
+      reviewedDocs: docsReviewed,
       draftDocs: docsDraft,
       staleDocs: docsStale,
+      verifiedPct,
       revisions: docStore.revisions.length,
       passwords: docStore.passwords.length,
       configurations: docStore.configurations.length,
@@ -81,6 +101,9 @@ export function getKbMetrics({
     },
     totals: {
       entities: totalEntities,
+      layerEntities,
+      ...(canonical ? { things: canonical.things, relations: canonical.relations, facts: canonical.facts, openAsks: canonical.openAsks } : {}),
+      verifiedPct,
       freshnessPct: mspCounts.total > 0 ? Math.round((mspCounts.fresh / mspCounts.total) * 100) : 100
     }
   };

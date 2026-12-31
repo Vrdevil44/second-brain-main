@@ -23,6 +23,7 @@ export function buildUnifiedBrainGraph({
   changelogFile,
   docStoreFile,
   proceduresFile,
+  v2Counts = null,
   includeRevisions = false,
   windowDays = DEFAULT_WINDOW_DAYS,
   asOf
@@ -196,12 +197,24 @@ export function buildUnifiedBrainGraph({
     .digest("hex")
     .slice(0, 16);
 
+  const canonical = v2Counts && typeof v2Counts === "object"
+    ? {
+        source: "v2-event-store",
+        things: Number(v2Counts.things) || 0,
+        relations: Number(v2Counts.relations) || 0,
+        facts: Number(v2Counts.facts) || 0,
+        openAsks: Number(v2Counts.openAsks) || 0,
+        openHeals: Number(v2Counts.openHeals) || 0
+      }
+    : null;
+
   return {
     ok: true,
     status: 200,
     source: "unified-graph-builder",
     builtAt: new Date().toISOString(),
     fingerprint,
+    ...(canonical ? { canonical } : {}),
     hierarchy: GRAPH_HIERARCHY,
     hierarchySummary: {
       coreId: "core",
@@ -213,6 +226,7 @@ export function buildUnifiedBrainGraph({
     nodeCount: nodes.length,
     edgeCount: edges.length,
     counts: {
+      ...(canonical ? { canonical } : {}),
       msp: mspGraph.counts,
       docCore: docGraph.counts,
       procedures: procs.count || 0
