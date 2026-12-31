@@ -4529,6 +4529,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
     : meaningful.some((t) => ["most", "biggest", "largest"].includes(t))
       ? (() => {
           const i = meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
+            // A decimal threshold ("at least 1.5 clients")
+            // tokenizes as "1 5 clients"; the fractional part
+            // is never a slice size.
+            !/^\d+$/.test(meaningful[j - 1] || "") &&
             SLICE_NOUNS.includes(meaningful[j + 1]));
           return i >= 0 ? Number(meaningful[i]) : null;
         })()
@@ -4562,6 +4566,10 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
     : meaningful.some((t) => ["fewest", "least", "lowest", "smallest"].includes(t))
       ? (() => {
           const i = meaningful.findIndex((t, j) => /^\d+$/.test(t) &&
+            // A decimal threshold ("at least 1.5 clients")
+            // tokenizes as "1 5 clients"; the fractional part
+            // is never a slice size.
+            !/^\d+$/.test(meaningful[j - 1] || "") &&
             SLICE_NOUNS.includes(meaningful[j + 1]));
           return i >= 0 ? Number(meaningful[i]) : null;
         })()
@@ -5836,7 +5844,7 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
       const groupThresholdHi = groupThresholdEn ? null
         : groupThresholdRaw.match(
-          /\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+          /(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
           || groupThresholdRaw.match(
             /\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
       const groupThreshold = groupThresholdEn
@@ -6667,7 +6675,49 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = [], asO
               ? ` (${shown.length} shown: tie at the cutoff)` : "";
             ratioHeadline = `${bottomN ? "Bottom" : "Top"} ${n} clients by ${unit} ratio${tieNote}: ${shown.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`;
           }
-          parts.push(`${ratioHeadline} ${unit[0].toUpperCase()}${unit.slice(1)} by client: ${ordered.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`);
+          // Ratio threshold ("clients with more than 1.5
+          // devices per user", "devices per user at least
+          // 1.5", Hinglish "1.5 se zyada devices per user
+          // wale clients") filters clients by the ratio
+          // itself; before, the average headline and the
+          // whole unfiltered list answered and the threshold
+          // was dropped. The phrase must sit beside the
+          // ratio so a scope threshold ("most devices per
+          // user among clients with more than 50 users")
+          // keeps its own reading.
+          const ratioThresholdEn = rawQ.match(
+            /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+(?:\.\d+)?)\s+(devices?|users?)\s+per\s+(devices?|users?)\b/)
+            || rawQ.match(/\b(devices?|users?)\s+per\s+(devices?|users?)\s+(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+(?:\.\d+)?)\b/);
+          const ratioThresholdHi = ratioThresholdEn ? null
+            : rawQ.match(/\b(\d+(?:\.\d+)?)\s+se\s+(zyada|jyada|adhik|kam)\s+(devices?|users?)\s+per\s+(devices?|users?)\b/)
+              || rawQ.match(/\b(kam se kam|zyada se zyada)\s+(\d+(?:\.\d+)?)\s+(devices?|users?)\s+per\s+(devices?|users?)\b/);
+          const ratioThreshold = ratioThresholdEn
+            ? (/^\d/.test(ratioThresholdEn[2])
+              ? { phrase: ratioThresholdEn[1], n: Number(ratioThresholdEn[2]) }
+              : { phrase: ratioThresholdEn[3], n: Number(ratioThresholdEn[4]) })
+            : ratioThresholdHi
+              ? (/^\d/.test(ratioThresholdHi[1])
+                ? { phrase: ratioThresholdHi[2] === "kam" ? "fewer than" : "more than",
+                    n: Number(ratioThresholdHi[1]) }
+                : { phrase: ratioThresholdHi[1] === "kam se kam" ? "at least" : "at most",
+                    n: Number(ratioThresholdHi[2]) })
+              : null;
+          if (ratioThreshold && !ratioOrd && !topN && !bottomN
+            && !clientRatioReverse) {
+            const { phrase, n } = ratioThreshold;
+            const passes = ["more than", "greater than", "over", "above"].includes(phrase)
+              ? (r) => r.ratio > n
+              : phrase === "at least" ? (r) => r.ratio >= n
+              : phrase === "at most" ? (r) => r.ratio <= n
+              : phrase === "exactly" ? (r) => Math.abs(r.ratio - n) < 1e-9
+              : (r) => r.ratio < n;
+            const shown = rows.filter(passes);
+            parts.push(
+              `Clients with ${phrase} ${n} ${unit} (${shown.length} of ${rows.length}): `
+              + `${shown.length ? shown.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ") : "none"}.`);
+          } else {
+            parts.push(`${ratioHeadline} ${unit[0].toUpperCase()}${unit.slice(1)} by client: ${ordered.map((r) => `${r.label} ${fmt(r.ratio)} (${r.devices} devices, ${r.users} users)`).join("; ")}.`);
+          }
         } else {
           parts.push(`No client footprint facts record both users and devices yet, so no ${ratioPair.num}-per-${ratioPair.den === "users" ? "user" : "device"} ratio can be computed.`);
         }
@@ -10767,7 +10817,7 @@ function buildScopedMetricThresholdAnswer(graph, cleanQ, poolShortIds, scopeLabe
     testFn = (v) => v >= lo && v <= hi;
   } else {
     const hinglish = lower.match(
-      /\b(\d[\d,]*)\s+se\s+(zyada|kam)\s+(users?|devices?|sites?)\b/);
+      /(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|kam)\s+(users?|devices?|sites?)\b/);
     const english = lower.match(
       /\b(more than|fewer than|less than|at least|at most|over|under|above|below)\s+(\d[\d,]*)\s+(users?|devices?|sites?)\b/);
     const plus = lower.match(/\b(\d[\d,]*)\+\s*(users?|devices?|sites?)\b/);
@@ -10852,7 +10902,7 @@ function buildThresholdScopedSuperlativeAnswer(graph, cleanQ, explicitIds = []) 
     /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
   const plus = en ? null : lower.match(/\b(\d[\d,]*)\+\s*(users?|devices?)\b/);
   const hi = (en || plus) ? null
-    : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+    : lower.match(/(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
       || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
   const threshold = en
     ? { phrase: en[1], value: en[2], metric: en[3] }
@@ -13769,7 +13819,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
       const tierThresholdHi = tierThresholdEn ? null
         : lower.match(
-          /\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+          /(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
           || lower.match(
             /\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
       const tierThreshold = tierThresholdEn
@@ -14017,7 +14067,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const matThresholdEn = lower.match(
         /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
       const matThresholdHi = matThresholdEn ? null
-        : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+        : lower.match(/(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
           || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
       const matThreshold = matThresholdEn
         ? { phrase: matThresholdEn[1], value: matThresholdEn[2], metricWord: matThresholdEn[3] }
@@ -14110,6 +14160,118 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const dateOf = (r) => startAsk ? r.contractStart : r.contractEnd;
     const ordered = [...pool].sort((a, b) =>
       dateOf(a).localeCompare(dateOf(b)) || a.shortId.localeCompare(b.shortId));
+    // Expiry / joined window ("contracts expiring within 1
+    // year", "expiring in the next 12 months", "expire within
+    // 365 days", Hinglish "agle 1 saal mein expire hone wale
+    // contracts"; "clients joined in the last 2 years",
+    // "pichle 3 saal mein joined clients") filters by date
+    // distance from asOf; before, the full expiry list, the
+    // earliest expiry, or the most-recently-joined headline
+    // answered and the window was dropped. A bare relative
+    // year ("next year", "last year") keeps its exact-year
+    // reading below; only a numbered window lands here.
+    const windowEn = lower.match(
+      /\b(?:within|in the next|in next|next|coming|last|past)\s+(\d+)\s+(days?|months?|years?)\b/);
+    const windowHi = windowEn ? null
+      : lower.match(/\b(?:agle|agla|aane wale|pichle|pichla)\s+(\d+)\s+(din|mahine|saal)\b/)
+        || lower.match(/\b(\d+)\s+(din|mahine|saal)\s+mein\s+(?:expire|joined)\b/);
+    const windowMatch = windowEn
+      ? { n: Number(windowEn[1]), unit: windowEn[2],
+          past: /\b(?:last|past)\s+\d/.test(lower) }
+      : windowHi
+        ? { n: Number(windowHi[1]),
+            unit: windowHi[2] === "din" ? "days"
+              : windowHi[2] === "mahine" ? "months" : "years",
+            past: /\bpichl/.test(lower) }
+        : null;
+    if (windowMatch && pool.length && !has("longest", "shortest")) {
+      const { n, unit, past } = windowMatch;
+      const base = new Date(`${String(asOf).slice(0, 10)}T00:00:00Z`);
+      const shifted = new Date(base);
+      if (unit.startsWith("day")) shifted.setUTCDate(shifted.getUTCDate() + (past ? -n : n));
+      else if (unit.startsWith("month")) shifted.setUTCMonth(shifted.getUTCMonth() + (past ? -n : n));
+      else shifted.setUTCFullYear(shifted.getUTCFullYear() + (past ? -n : n));
+      const bound = shifted.toISOString().slice(0, 10);
+      const asOfDate = String(asOf).slice(0, 10);
+      const shown = past
+        ? ordered.filter((r) => dateOf(r) >= bound && dateOf(r) <= asOfDate)
+        : ordered.filter((r) => dateOf(r) >= asOfDate && dateOf(r) <= bound);
+      const count = wantsShare
+        ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+        : `${shown.length} of ${pool.length}`;
+      const unitWord = n === 1 ? unit.replace(/s$/, "") : unit;
+      const subject = past
+        ? `${joinedAsk ? "Clients joined" : "Contracts starting"} in the last ${n} ${unitWord}`
+        : `Contracts expiring within ${n} ${unitWord} of ${asOfDate}`;
+      return finish(
+        `${subject}${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${dateOf(r)}`).join("; ") : "none"}.`,
+        shown);
+    }
+    // Contract-duration threshold ("contract longer than 7
+    // years", "contract duration at least 8 years", "shorter
+    // than 6 years", "exactly 7 years contract", Hinglish
+    // "7 saal se lamba contract", "kam se kam 8 saal ka
+    // contract") filters by end minus start on the calendar
+    // anniversary, so identical whole-year contracts never
+    // split on leap days; before, the expiry list or the
+    // longest-contract headline answered and the threshold
+    // was dropped. "Joined more than N years ago" is an age
+    // ask, not a duration, and keeps its own path.
+    const durationThresholdEn = /\bago\b/.test(lower) ? null
+      : lower.match(/\b(longer than|shorter than|more than|less than|fewer than|at least|at most|over|under|above|below|exactly)\s+(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b/);
+    const durationThresholdHi = durationThresholdEn ? null
+      : lower.match(/\b(\d+(?:\.\d+)?)\s+saal\s+se\s+(lamba|lambi|zyada|jyada|kam|chhota|chhoti)\b/)
+        || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d+(?:\.\d+)?)\s+saal\b/);
+    const durationThreshold = durationThresholdEn
+        && /\b(contract|contracts|duration|longer|shorter)\b/.test(lower)
+      ? { phrase: durationThresholdEn[1], n: Number(durationThresholdEn[2]) }
+      : durationThresholdHi
+        ? (/^\d/.test(durationThresholdHi[1])
+          ? { phrase: ["kam", "chhota", "chhoti"].includes(durationThresholdHi[2])
+              ? "shorter than" : "longer than",
+              n: Number(durationThresholdHi[1]) }
+          : { phrase: durationThresholdHi[1] === "kam se kam"
+              ? "at least" : "at most",
+              n: Number(durationThresholdHi[2]) })
+        : null;
+    if (durationThreshold && pool.length) {
+      const { phrase, n } = durationThreshold;
+      const daysOf = (r) => Math.round(
+        (Date.parse(r.contractEnd) - Date.parse(r.contractStart)) / 86400000);
+      const cmpDuration = (r) => {
+        if (Number.isInteger(n)) {
+          const anniversary = `${Number(r.contractStart.slice(0, 4)) + n}${r.contractStart.slice(4)}`;
+          return r.contractEnd < anniversary ? -1
+            : r.contractEnd > anniversary ? 1 : 0;
+        }
+        const years = daysOf(r) / 365.25;
+        return years < n ? -1 : years > n ? 1 : 0;
+      };
+      const passes = ["longer than", "more than", "over", "above"].includes(phrase)
+        ? (r) => cmpDuration(r) > 0
+        : phrase === "at least" ? (r) => cmpDuration(r) >= 0
+        : phrase === "at most" ? (r) => cmpDuration(r) <= 0
+        : phrase === "exactly" ? (r) => cmpDuration(r) === 0
+        : (r) => cmpDuration(r) < 0;
+      const ascending = ["shorter than", "less than", "fewer than", "under", "below", "at most"].includes(phrase);
+      const shown = pool.filter(passes)
+        .sort((a, b) => (ascending ? daysOf(a) - daysOf(b) : daysOf(b) - daysOf(a))
+          || a.shortId.localeCompare(b.shortId));
+      const yearsOf = (r) => {
+        const cal = Number(r.contractEnd.slice(0, 4)) - Number(r.contractStart.slice(0, 4))
+          - (r.contractEnd.slice(4) < r.contractStart.slice(4) ? 1 : 0);
+        return r.contractEnd.slice(4) === r.contractStart.slice(4)
+          ? `${cal} years` : `${(daysOf(r) / 365.25).toFixed(1)} years`;
+      };
+      const count = wantsShare
+        ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+        : `${shown.length} of ${pool.length}`;
+      return finish(
+        `Clients with contract ${phrase} ${n} years${scopeSuffix} (${count}): `
+        + `${shown.length ? shown.map((r) => `${r.label} ${yearsOf(r)} (${r.contractStart} to ${r.contractEnd})`).join("; ") : "none"}.`,
+        shown);
+    }
     // Duration superlative ("longest contract", "contract
     // duration sabse lambi kiski hai", "shortest contract",
     // "contract sabse chhota kiska hai") ranks end minus
@@ -14304,7 +14466,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
         const cThresholdEn = lower.match(
           /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
         const cThresholdHi = cThresholdEn ? null
-          : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+          : lower.match(/(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
             || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
         const cThreshold = cThresholdEn
           ? { phrase: cThresholdEn[1], value: cThresholdEn[2], metricWord: cThresholdEn[3] }
@@ -14492,6 +14654,42 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       const ranked = pool.map((r) => ({ r, ...ratioOf([r]) }))
         .sort((a, b) => (ascending ? a.ratio - b.ratio : b.ratio - a.ratio)
           || a.r.shortId.localeCompare(b.r.shortId));
+      // Per-site threshold ("users per site more than 50",
+      // "more than 50 users per site", Hinglish "50 se zyada
+      // users per site wale clients") filters the ranked
+      // clients; before, the whole unfiltered list answered
+      // and the threshold was dropped.
+      const perSiteThresholdEn = lower.match(
+        /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d+(?:\.\d+)?)\b/);
+      const perSiteThresholdHi = perSiteThresholdEn ? null
+        : lower.match(/\b(\d+(?:\.\d+)?)\s+se\s+(zyada|jyada|adhik|kam)\b/)
+          || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d+(?:\.\d+)?)\b/);
+      const perSiteThreshold = perSiteThresholdEn
+        ? { phrase: perSiteThresholdEn[1], n: Number(perSiteThresholdEn[2]) }
+        : perSiteThresholdHi
+          ? (/^\d/.test(perSiteThresholdHi[1])
+            ? { phrase: perSiteThresholdHi[2] === "kam" ? "fewer than" : "more than",
+                n: Number(perSiteThresholdHi[1]) }
+            : { phrase: perSiteThresholdHi[1] === "kam se kam" ? "at least" : "at most",
+                n: Number(perSiteThresholdHi[2]) })
+          : null;
+      if (perSiteThreshold) {
+        const { phrase, n } = perSiteThreshold;
+        const passes = ["more than", "greater than", "over", "above"].includes(phrase)
+          ? (x) => x.ratio > n
+          : phrase === "at least" ? (x) => x.ratio >= n
+          : phrase === "at most" ? (x) => x.ratio <= n
+          : phrase === "exactly" ? (x) => x.ratio === n
+          : (x) => x.ratio < n;
+        const shown = ranked.filter(passes);
+        const count = wantsShare
+          ? `${sharePercent(shown.length, pool.length)}, ${shown.length} of ${pool.length}`
+          : `${shown.length} of ${pool.length}`;
+        return finish(
+          `${stateLabel}${metric[0].toUpperCase()}${metric.slice(1)} per site ${phrase} ${n}${scopeSuffix} (${count}): `
+          + `${shown.length ? shown.map((x) => `${x.r.label} ${fmt(x.ratio)} (${x.total} ${metric} / ${x.sites} sites)`).join("; ") : "none"}.`,
+          shown.map((x) => x.r));
+      }
       const fleet = ratioOf(pool);
       let headline = "";
       if (ord && ord <= ranked.length) {
@@ -14895,7 +15093,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const statusThresholdEn = lower.match(
       /\b(more than|greater than|over|above|at least|fewer than|less than|under|below|at most|exactly)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
     const statusThresholdHi = statusThresholdEn ? null
-      : lower.match(/\b(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
+      : lower.match(/(?<![\d.])(\d[\d,]*)\s+se\s+(zyada|jyada|adhik|kam)\s+(users?|devices?)\b/)
         || lower.match(/\b(kam se kam|zyada se zyada)\s+(\d[\d,]*)\s+(users?|devices?)\b/);
     const statusThreshold = statusThresholdEn
       ? { phrase: statusThresholdEn[1], value: statusThresholdEn[2], metricWord: statusThresholdEn[3] }

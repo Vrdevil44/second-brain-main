@@ -12496,3 +12496,85 @@ test('212) ask tier number threshold, contract year threshold, joined year thres
   assert.match(ask('clients joined in 2024').answer,
     /Clients joined in 2024 \(2 of 10\):/);
 });
+
+test('213) ask contract expiry/joined window, contract duration threshold, ratio and per-site thresholds', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // Expiry window was dropped: full expiry list or earliest
+  // expiry answered. QA: within 1 year of 2026-12-31 is the
+  // four 2027 expiries; within 6 months only CL-003/CL-005.
+  for (const q of ['contracts expiring within 1 year',
+    'contracts expiring in the next 12 months',
+    'which contracts expire within 365 days',
+    'agla 1 saal mein expire hone wale contracts']) {
+    assert.match(ask(q).answer,
+      /Contracts expiring within (1 year|12 months|365 days) of 2026-12-31 \(4 of 10\): CL-003 · Rossi Foundation 2027-05-13; CL-005 · MacLeod & Lindgren Engineering 2027-06-19; CL-008 · Juniper Machining 2027-09-24; CL-009 · Clearwaterline Chartered Accountants 2027-10-18\./, q);
+  }
+  assert.match(ask('contracts expiring in next 6 months').answer,
+    /Contracts expiring within 6 months of 2026-12-31 \(2 of 10\): CL-003 · Rossi Foundation 2027-05-13; CL-005 · MacLeod & Lindgren Engineering 2027-06-19\./);
+  // Joined window was dropped: most-recently-joined answered.
+  assert.match(ask('clients joined in the last 2 years').answer,
+    /Clients joined in the last 2 years \(0 of 10\): none\./);
+  for (const q of ['clients joined in the last 3 years',
+    'pichle 3 saal mein joined clients']) {
+    assert.match(ask(q).answer,
+      /Clients joined in the last 3 years \(2 of 10\): CL-002 · Alder Manufacturing 2024-08-28; CL-004 · Birchfieldline Hotel 2024-10-17\./, q);
+  }
+  // Duration threshold was dropped. Calendar anniversaries:
+  // longer than 7 / at least 8 years = CL-001 9y, CL-010 9y,
+  // CL-009 8y; shorter than 6 years = only the two 4y
+  // contracts (the five 6y contracts never split on leap days).
+  for (const q of ['clients with contract longer than 7 years',
+    '7 saal se lamba contract wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with contract longer than 7 years \(3 of 10\): CL-001 · Rossi Fabrication 9 years \(2019-06-27 to 2028-06-27\); CL-010 · Johansson Property Management 9 years \(2020-08-27 to 2029-08-27\); CL-009 · Clearwaterline Chartered Accountants 8 years \(2019-10-18 to 2027-10-18\)\./, q);
+  }
+  assert.match(ask('contract duration at least 8 years clients').answer,
+    /Clients with contract at least 8 years \(3 of 10\):/);
+  assert.match(ask('clients whose contract is shorter than 6 years').answer,
+    /Clients with contract shorter than 6 years \(2 of 10\): CL-002 · Alder Manufacturing 4 years \(2024-08-28 to 2028-08-28\); CL-004 · Birchfieldline Hotel 4 years \(2024-10-17 to 2028-10-17\)\./);
+  assert.match(ask('clients with exactly 6 years contract').answer,
+    /Clients with contract exactly 6 years \(5 of 10\):/);
+  // Ratio threshold was dropped (average + whole list), and
+  // the decimal forms were hijacked: "at least 1.5 clients"
+  // read as bottom-5, Hinglish "1.5 se zyada devices" as
+  // more-than-5-devices scope. QA: at least / more than 1.5
+  // devices per user = 5 clients (CL-009 at 1.49 stays out);
+  // more than 2 = none (CL-008/CL-010 are exactly 2.00).
+  for (const q of ['clients with more than 1.5 devices per user',
+    '1.5 se zyada devices per user wale clients']) {
+    assert.match(ask(q).answer,
+      /Clients with more than 1\.5 devices per user \(5 of 10\): CL-008 · Juniper Machining 2\.00 .*CL-006 · Westbrook Wellness Clinic 1\.55/, q);
+  }
+  assert.match(ask('devices per user at least 1.5 clients').answer,
+    /Clients with at least 1\.5 devices per user \(5 of 10\):/);
+  assert.match(ask('clients with more than 2 devices per user').answer,
+    /Clients with more than 2 devices per user \(0 of 10\): none\./);
+  // Per-site threshold was dropped: whole list answered.
+  // QA: users per site more than 50 = only CL-002 (164.00).
+  for (const q of ['users per site more than 50 clients',
+    'clients with more than 50 users per site']) {
+    assert.match(ask(q).answer,
+      /Users per site more than 50 \(1 of 10\): CL-002 · Alder Manufacturing 164\.00 \(164 users \/ 1 sites\)\./, q);
+  }
+  // Guards: superlatives, exact year, relative year, bare
+  // ratio/per-site lists and scoped thresholds keep readings.
+  assert.match(ask('longest contract').answer,
+    /Longest contract duration: CL-001 · Rossi Fabrication/);
+  assert.match(ask('contracts expiring in 2027').answer,
+    /Contracts expiring in 2027 \(4 of 10\):/);
+  assert.match(ask('next year contracts expiring').answer,
+    /Contracts expiring in 2027 \(4 of 10\):/);
+  assert.match(ask('average devices per user').answer,
+    /Average devices per user: 1\.53 \(863 devices \/ 565 users across 10 clients\)/);
+  assert.match(ask('most devices per user among clients with more than 50 users').answer,
+    /Most devices per user \(clients with more than 50 users\): CL-002 · Alder Manufacturing \(1\.68 devices per user/);
+  assert.match(ask('users per site').answer,
+    /Users per site: CL-002 · Alder Manufacturing 164\.00/);
+  assert.match(ask('bottom 2 clients by devices').answer,
+    /Bottom 2 by devices: CL-008 · Juniper Machining 4 devices/);
+});
