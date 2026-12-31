@@ -8519,3 +8519,40 @@ test('118) ask search token word-match + script median', (t) => {
   assert.match(ask('search Rossi').answer,
     /^Matched 2 synthetic MSP record\(s\)/);
 });
+
+test('119) ask partial-name prefix search, exact label word still wins', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-prefix-search-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-30' });
+
+  // A truncated name fragment matched nothing under word-only
+  // matching ("search Mac" fell into unrelated documentation,
+  // "search Johans"/"search Fernan" no-match). QA-derived from
+  // graph.json: Mac prefix hits CL-005 MacLeod & Lindgren
+  // Engineering (62 users, 82 devices) and CL-008 Juniper
+  // Machining (2 users, 4 devices); Johans hits only CL-010
+  // Johansson Property Management (2 users, 4 devices); Fernan
+  // is Lucia Fernandez, account manager for CL-001, CL-003,
+  // CL-005 and CL-006; fleet median devices 60, average 86.3.
+  assert.match(ask('search Mac').answer,
+    /^Matched 2 synthetic MSP record\(s\) for "search Mac".*CL-005 · MacLeod & Lindgren Engineering.*CL-008 · Juniper Machining/);
+  assert.match(ask('search Johans').answer,
+    /^Matched 1 synthetic MSP record\(s\) for "search Johans".*CL-010 · Johansson Property Management/);
+  assert.match(ask('search Fernan').answer,
+    /^Lucia Fernandez \(people\):.*Matched 4 synthetic MSP record\(s\) for "search Fernan"/);
+  assert.match(ask('कुल मीडियन डिवाइस').answer,
+    /Median devices per client: 60 \(863 devices total across 10 clients, average 86\.3\)/);
+  // Guards: a complete label word never prefix-matches a longer
+  // word, so "search Alder" still excludes the Aldercrest card
+  // and every other record; exact full names are unchanged.
+  assert.match(ask('search Alder').answer,
+    /^Matched 1 synthetic MSP record\(s\) for "search Alder".*CL-002 · Alder Manufacturing/);
+  assert.doesNotMatch(ask('search Alder').answer,
+    /Aldercrest Technology Group \(systems\)/);
+  assert.match(ask('search MacLeod').answer,
+    /^Matched 1 synthetic MSP record\(s\) for "search MacLeod".*CL-005 · MacLeod & Lindgren Engineering/);
+  assert.match(ask('search Lucia').answer,
+    /^Lucia Fernandez \(people\):.*Matched 4 synthetic MSP record\(s\)/);
+});

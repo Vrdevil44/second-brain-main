@@ -1424,6 +1424,40 @@ function tokenInText(text, tok) {
   return false;
 }
 
+// A truncated name fragment ("search Mac", "search Johans",
+// "search Fernan") matched nothing under word-only matching:
+// the user typed the start of MacLeod / Johansson / Fernandez
+// and got a no-match (or, for Mac, unrelated documentation).
+// Prefix matching on name-bearing fields (label, relations)
+// fixes that, with one guard: a token that IS a complete label
+// word somewhere ("alder" is CL-002's name word) never prefix-
+// matches a longer word ("aldercrest"), so the exact name keeps
+// winning and the Aldercrest card stays out of "search Alder".
+function tokenPrefixInText(text, tok) {
+  if (!text || !tok || tok.length < 3) return false;
+  for (const word of text.split(/[^a-z0-9-]+/)) {
+    if (!word) continue;
+    if (word.length > tok.length && word.startsWith(tok)) return true;
+    if (word.includes("-")
+      && word.split("-").some((seg) => seg.length > tok.length && seg.startsWith(tok))) return true;
+  }
+  return false;
+}
+
+function labelWordSet(graph) {
+  const words = new Set();
+  for (const n of Array.isArray(graph?.nodes) ? graph.nodes : []) {
+    for (const w of String(n?.label || "").toLowerCase().split(/[^a-z0-9-]+/)) {
+      if (w) words.add(w);
+    }
+  }
+  return words;
+}
+
+function prefixAllowed(tok, exactLabelWords) {
+  return tok.length >= 3 && tok !== "search" && !exactLabelWords.has(tok);
+}
+
 function buildGraphContextIndex(graph) {
   const nodesById = new Map();
   for (const n of Array.isArray(graph?.nodes) ? graph.nodes : []) {
@@ -1652,6 +1686,7 @@ export function searchSyntheticRecords({
 
   const st = loadSyntheticState({ graph, stateFile });
   const { nodesById, relTextByClient } = buildGraphContextIndex(graph);
+  const exactLabelWords = labelWordSet(graph);
   const scored = [];
 
   for (const rec of st.records) {
@@ -1675,8 +1710,10 @@ export function searchSyntheticRecords({
     if (labelText.includes(qLower)) mark("label", 10);
     for (const tok of tokens) {
       if (tokenInText(labelText, tok)) mark("label", 4);
+      else if (prefixAllowed(tok, exactLabelWords) && tokenPrefixInText(labelText, tok)) mark("label", 3);
       if (tokenInText(domainText, tok)) mark("domain", 3);
       if (tokenInText(relText, tok)) mark("relations", 3);
+      else if (prefixAllowed(tok, exactLabelWords) && tokenPrefixInText(relText, tok)) mark("relations", 2);
       if (tokenInText(factText, tok)) mark("facts", 2);
       if (tokenInText(notesText, tok)) mark("notes", 2);
       if (tokenInText(staleText, tok)) mark("staleness", 1);
@@ -1736,6 +1773,7 @@ function searchGraphNodes(graph, cleanQ, cap) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const labelById = new Map(nodes.filter((n) => n?.id).map((n) => [n.id, n.label || n.id]));
+  const exactLabelWords = labelWordSet(graph);
   const scored = [];
   for (const node of nodes) {
     if (!node?.id || String(node.id).startsWith("client-")) continue;
@@ -1758,6 +1796,7 @@ function searchGraphNodes(graph, cleanQ, cap) {
     if (labelLower && qLower.includes(labelLower)) mark("label", 20);
     for (const tok of tokens) {
       if (tokenInText(labelLower, tok)) mark("label", 6);
+      else if (prefixAllowed(tok, exactLabelWords) && tokenPrefixInText(labelLower, tok)) mark("label", 5);
       if (tokenInText(domainText, tok)) mark("domain", 3);
       if (tokenInText(factText, tok)) mark("facts", 2);
       if (tokenInText(relText, tok)) mark("relations", 1);
