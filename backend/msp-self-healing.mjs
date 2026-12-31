@@ -13800,9 +13800,62 @@ export function askSyntheticRecords({
   // CL-002 compare karo") scope to exactly those records and answer
   // side by side; before this only the first ID was kept and the
   // second client silently vanished from the answer.
-  const explicitIds = [...new Set(
+  let explicitIds = [...new Set(
     [...search.q.matchAll(/\bCL-\d{3}\b/gi)].map((m) => m[0].toUpperCase())
   )];
+  // Named-client forms of the ID asks ("Ahmed Medical Clinic vs
+  // Rossi Fabrication", "how many more users does Ahmed Medical
+  // Clinic have than Rossi Fabrication?", "what percentage of
+  // total users does Ahmed Medical Clinic account for?") resolve
+  // the full client name to its ID so the compare, pair-difference
+  // and footprint-share paths answer them; before, only the CL-id
+  // form worked and the name form fell into matched-record noise.
+  // Full name only (every name word present), ordered by where the
+  // name first appears, and only beside a compare/difference word
+  // (pair) or a share word (single) -- a bare name in a roster ask
+  // keeps its own reading, and an exclusion names what to leave
+  // out, never a compare side.
+  if (explicitIds.length < 2
+    && !hasExclusionIntent(normalizeAskTokens(search.q))) {
+    const qTokens = normalizeAskTokens(search.q);
+    const qLower = search.q.toLowerCase();
+    const named = (graph?.nodes || [])
+      .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
+      .map((n) => {
+        const label = String(n.label || n.id);
+        const nameTokens = label.split("·").pop().toLowerCase()
+          .split(/[^a-z0-9-]+/).filter(Boolean)
+          .filter((t) => !["llc", "inc", "corp", "ltd", "company"].includes(t));
+        return {
+          shortId: label.split(" ")[0].toUpperCase(),
+          nameTokens,
+          at: nameTokens.length
+            ? Math.min(...nameTokens.map((t) => {
+              const i = qLower.indexOf(t);
+              return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+            }))
+            : Number.MAX_SAFE_INTEGER
+        };
+      })
+      .filter((r) => r.nameTokens.length > 1
+        && r.nameTokens.every((t) => qTokens.includes(t))
+        && !explicitIds.includes(r.shortId))
+      .sort((a, b) => a.at - b.at);
+    const hasWord = (...words) => words.some((w) => qTokens.includes(w));
+    if (named.length === 2 && explicitIds.length === 0
+      && (hasWord("vs", "versus", "compare", "comparing", "difference",
+        "gap", "farak", "antar")
+        || (hasWord("more", "fewer", "less")
+          && hasWord("than", "or")
+          && hasWord("users", "user", "devices", "device")))) {
+      explicitIds = named.map((r) => r.shortId);
+    } else if (named.length === 1 && explicitIds.length === 0
+      && hasWord("percentage", "percent", "share", "proportion",
+        "pratishat", "hissa")
+      && hasWord("users", "user", "devices", "device")) {
+      explicitIds = [named[0].shortId];
+    }
+  }
   const explicitId = explicitIds[0] || null;
   let compare = null;
   if (explicitIds.length > 1) {
@@ -14497,7 +14550,7 @@ export function askSyntheticRecords({
     const pairDifferenceIntent = matches.length === 2 && !commonIntent
       && pairMetrics.length
       && ((rawTokens.some((t) => ["more", "fewer", "less"].includes(t))
-          && rawTokens.includes("than"))
+          && (rawTokens.includes("than") || rawTokens.includes("or")))
         || rawTokens.some((t) => ["difference", "farak", "antar", "gap"].includes(t))
         || (rawTokens.includes("kitne")
           && rawTokens.some((t) => ["zyada", "jyada", "kam"].includes(t))));

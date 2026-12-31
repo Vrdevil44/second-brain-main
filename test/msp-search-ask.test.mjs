@@ -11223,3 +11223,32 @@ test('183) ask devices/users per site ratio by group and per client', (t) => {
   assert.match(ask('sites by tier').answer, /^Sites by tier: Tier 2/);
   assert.match(ask('which tier has the most sites?').answer, /Most sites per tier: Tier 2/);
 });
+
+test('184) ask named-client compare, pair difference and share by full name', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: Ahmed 187 users / 272 devices, Rossi
+  // Fabrication 21 / 36, totals 565 users / 863 devices. Before,
+  // only the CL-id forms answered; the name forms fell into
+  // matched-record noise.
+  assert.match(ask('What percentage of total users does Ahmed Medical Clinic account for?').answer,
+    /^CL-007 · Ahmed Medical Clinic has 187 users, which is 33\.1% of all users \(187 of 565 users across 10 clients\)\./);
+  assert.match(ask('what percentage of total devices does Rossi Fabrication account for?').answer,
+    /^CL-001 · Rossi Fabrication has 36 devices, which is 4\.2% of all devices \(36 of 863 devices across 10 clients\)\./);
+  assert.match(ask('How many more users does Ahmed Medical Clinic have than Rossi Fabrication?').answer,
+    /^CL-007 · Ahmed Medical Clinic has 166 more users than CL-001 · Rossi Fabrication \(187 vs 21 users\)\. Comparing CL-007 vs CL-001:/);
+  assert.match(ask('difference in devices between Ahmed Medical Clinic and Rossi Fabrication').answer,
+    /^CL-007 · Ahmed Medical Clinic has 236 more devices than CL-001 · Rossi Fabrication \(272 vs 36 devices\)\./);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
+    /^Comparing CL-007 vs CL-001: CL-007 · Ahmed Medical Clinic/);
+  assert.match(ask('which has more users, Ahmed Medical Clinic or Rossi Fabrication?').answer,
+    /^CL-007 · Ahmed Medical Clinic has 166 more users than CL-001 · Rossi Fabrication/);
+  // Guards: exclusion and bare-name roster forms keep their readings.
+  assert.doesNotMatch(ask('list all clients except Ahmed Medical Clinic').answer,
+    /^Comparing/);
+  assert.match(ask('Ahmed Medical Clinic tier').answer, /CL-007 · Ahmed Medical Clinic: Tier/);
+});
