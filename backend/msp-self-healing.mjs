@@ -3243,12 +3243,21 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
     && !(meaningful.includes("verified")
       && meaningful.includes("last")
       && meaningful.some((t) => ["days", "day"].includes(t)))
+    // "recently stale/flagged/attention share" is the same
+    // state share with a recency word; before, recent fell
+    // out of the pure shape and totals + newest-record noise
+    // answered with no percentage. Verified + recent stays
+    // excluded: its share is the inside-window count, stated
+    // by the recently-verified answer, never the dated pool.
+    && !(meaningful.includes("verified")
+      && meaningful.some((t) => ["recent", "recently"].includes(t)))
     && meaningful.every((t) => ["stale", "fresh", "missing",
       "incomplete", "complete", "unverified", "verified",
       "flagged", "attention", "info", "information", "share",
       "clients", "client", "records", "record", "not", "no",
       "many", "much", "total", "count", "number",
-      "last", "days", "day", "within"].includes(t)
+      "last", "days", "day", "within", "recent",
+      "recently"].includes(t)
       || /^\d+$/.test(t));
   const wantsPercentage = bareStateShare
     || meaningful.some((t) => ["percentage", "percent", "proportion"].includes(t));
@@ -4141,7 +4150,8 @@ function buildAggregateAnswer(graph, summary, cleanQ, evaluatedRecords = []) {
       "ago", "each"].includes(t)) &&
     !meaningful.some((t) => ["unverified", "questions", "question",
       "missing", "attention"].includes(t));
-  const wantsNewest = !wantsChanges && !wantsLastVerified && !recentVerifiedShare &&
+  const wantsNewest = !wantsChanges && !wantsLastVerified && !recentVerifiedShare
+    && !bareStateShare &&
     (meaningful.includes("newest") || meaningful.includes("recent") || meaningful.includes("recently"));
   // Manager-ranking asks ("who manages the most clients?", "clients per
   // manager") rank people by MANAGED_BY edges. Token search cannot answer
@@ -10899,6 +10909,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const tierShareClause = wantsShare && tierIntent
       ? ` Tier ${row.tier} holds ${rows.filter((r) => r.tier === row.tier).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.tier === row.tier).length, rows.length)}).`
       : "";
+    // Same for maturity ("Rossi Fabrication maturity share"):
+    // that maturity score's slice of the fleet, not only the
+    // client's own score in the profile line.
+    const maturityShareClause = wantsShare && maturityIntent
+      ? ` Maturity ${row.maturity}/5 holds ${rows.filter((r) => r.maturity === row.maturity).length} of ${rows.length} clients (${sharePercent(rows.filter((r) => r.maturity === row.maturity).length, rows.length)}).`
+      : "";
     // Window beside the name ("Rossi Fabrication verified
     // last 30 days tier") states inside/outside that window
     // for this client; a bare recent/recently uses the
@@ -10919,7 +10935,7 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
       `${row.label}: Tier ${row.tier} (${row.tierName}), status ${row.status}, `
       + `maturity ${row.maturity}/5, ${row.sites} site${row.sites === 1 ? "" : "s"}, `
       + `${row.users} users, ${row.devices} devices, `
-      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}`,
+      + `contract ${row.contractStart} to ${row.contractEnd}.${stateClause}${windowClause}${tierShareClause}${maturityShareClause}`,
       [row]);
   }
 
@@ -11031,7 +11047,12 @@ function buildClientProfileAnswer(graph, cleanQ, evaluatedRecords = [], explicit
     const scores = [...new Set(pool.map((r) => r.maturity))].sort((a, b) => b - a);
     const parts = scores.map((score) => {
       const atScore = pool.filter((r) => r.maturity === score);
-      return `${score}/5 ${atScore.length} (${listOf(atScore)})`;
+      // Share beside the distribution ("maturity share kitna
+      // hai") states each score's slice, mirroring the tier
+      // distribution; before, counts only, no percentage.
+      const sharePart = wantsShare
+        ? `, ${sharePercent(atScore.length, scoped.length)}` : "";
+      return `${score}/5 ${atScore.length}${sharePart} (${listOf(atScore)})`;
     });
     return finish(`Clients by maturity${scopeSuffix}: ${parts.join("; ")}.`, pool);
   }

@@ -9329,3 +9329,38 @@ test('138) ask region/target-scoped superlative ranks inside scope, not fleet', 
   assert.match(ask('clients in Seattle').answer,
     /^Clients in Seattle, WA \(1\): CL-001 · Rossi Fabrication\.$/);
 });
+
+test('139) ask named maturity share, maturity distribution share, recently state share', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-ask-139-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA-derived from graph.json: maturity 4/5 = 4 clients
+  // (CL-001/005/006/008, 40%), 3/5 = 2 (20%), 2/5 = 3 (30%),
+  // 1/5 = 1 (10%); all 10 stale/flagged past the 30d window.
+  // Before, named maturity share dropped the share, the
+  // maturity distribution stated counts with no percentage,
+  // and recently stale/flagged share answered totals +
+  // newest-record noise with no share at all.
+  assert.match(ask('Rossi Fabrication maturity share').answer,
+    /^CL-001 · Rossi Fabrication: .*Maturity 4\/5 holds 4 of 10 clients \(40%\)\.$/);
+  assert.match(ask('MacLeod maturity share kitna hai').answer,
+    /Maturity 4\/5 holds 4 of 10 clients \(40%\)\.$/);
+  assert.match(ask('maturity share kitna hai').answer,
+    /^Clients by maturity: 4\/5 4, 40% \(.*\); 3\/5 2, 20% \(.*\); 2\/5 3, 30% \(.*\); 1\/5 1, 10% \(CL-003 · Rossi Foundation\)\.$/);
+  assert.match(ask('recently stale share').answer, /Stale: 100% \(10 of 10 records\)\./);
+  assert.doesNotMatch(ask('recently stale share').answer, /Newest record/);
+  assert.match(ask('recently flagged share').answer, /Flagged: 100% \(10 of 10 records\)\./);
+  assert.match(ask('recently attention share').answer, /Flagged: 100% \(10 of 10 records\)\./);
+  // Guards: recently-verified share keeps the inside-window
+  // reading (0%, never the dated pool), plain maturity
+  // distribution keeps counts-only form, newest form intact.
+  assert.match(ask('recently verified share').answer,
+    /Verified in the last 30 days: 0% \(0 of 10 clients\)\./);
+  assert.match(ask('clients by maturity').answer,
+    /^Clients by maturity: 4\/5 4 \(CL-001/);
+  assert.match(ask('which client was verified most recently?').answer,
+    /2026-11-24/);
+});
