@@ -11287,3 +11287,41 @@ test('185) ask two-group compare: tier vs tier and region difference', (t) => {
   assert.match(ask('Compare BC and Alberta clients by devices').answer,
     /BC has more total devices than Alberta \(482 vs 338\)/);
 });
+
+test('186) ask two-group compare: industry and status groups', (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'msp-search-ask-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stateFile = path.join(tmp, 'state.json');
+  const graph = loadGraph();
+  const ask = (q) => askSyntheticRecords({ graph, stateFile, q, windowDays: 30, asOf: '2026-12-31' });
+
+  // QA from graph.json: Healthcare and dental = 2 clients, 227
+  // users, 334 devices, 6 sites; Manufacturing and distribution
+  // = 3 clients, 187 users, 316 devices, 5 sites. Active and
+  // steady = 8 clients, 521 users, 798 devices; At-risk or
+  // remediation = 1 client, 39 users; Legacy contract = 1
+  // client, 7 devices. Before, the industry form intersected
+  // both industries into 0 clients and the status form
+  // answered only the first side.
+  assert.match(ask('How many more devices do healthcare clients have than manufacturing clients?').answer,
+    /^Healthcare and dental clients have 18 more devices than Manufacturing and distribution clients \(Healthcare and dental clients 334 vs Manufacturing and distribution clients 316\)\./);
+  assert.match(ask('Compare healthcare and manufacturing clients by users').answer,
+    /^Healthcare and dental clients have 40 more users than Manufacturing and distribution clients/);
+  assert.match(ask('healthcare vs manufacturing sites').answer,
+    /^Healthcare and dental clients have 1 more site than Manufacturing and distribution clients/);
+  assert.match(ask('How many more users do active clients have than at-risk clients?').answer,
+    /^Active and steady clients have 482 more users than At-risk or remediation clients \(Active and steady clients 521 vs At-risk or remediation clients 39\)\./);
+  assert.match(ask('Compare active and legacy clients by devices').answer,
+    /^Active and steady clients have 791 more devices than Legacy contract clients/);
+  // Manager compare keeps its existing person-path format.
+  assert.match(ask('Lucia vs Harpreet clients').answer,
+    /Lucia Fernandez vs Harpreet Gill: tied on clients \(4 each\); Lucia Fernandez ahead on users by 42 \(128 vs 86\); Lucia Fernandez ahead on devices by 59 \(187 vs 128\)\./);
+  // Guards: single-group roster, region bare-compare and the
+  // named-client compare keep their own readings.
+  assert.match(ask('healthcare clients').answer,
+    /^Clients in Healthcare and dental \(2\):/);
+  assert.match(ask('Compare BC and Alberta clients by devices').answer,
+    /BC has more total devices than Alberta \(482 vs 338\)/);
+  assert.match(ask('Ahmed Medical Clinic vs Rossi Fabrication').answer,
+    /^Comparing CL-007 vs CL-001:/);
+});

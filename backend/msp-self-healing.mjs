@@ -11997,7 +11997,14 @@ function buildSiblingClientsAnswer(graph, cleanQ, evaluatedRecords = [], explici
 // difference form merged both regions into one total. Region
 // bare-compare keeps its aggregate side-by-side path; only
 // region difference forms claim here. A region with no clients
-// answers honestly as zero, never silently dropped.
+// answers honestly as zero, never silently dropped. The same
+// shape covers industry vs industry and status vs status
+// ("how many more devices do healthcare clients have than
+// manufacturing clients?", "compare active and at-risk
+// clients by devices"): before, the industry form intersected
+// both industries into zero clients and the status form
+// answered only the first side. Manager vs manager stays
+// with the existing person-compare path.
 function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   if (explicitIds.length) return null;
   const tokens = normalizeAskTokens(cleanQ);
@@ -12015,19 +12022,27 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const labelById = new Map(nodes.map((n) => [n.id, String(n.label || n.id)]));
   const placeOf = new Map();
+  const industryOf = new Map();
   for (const e of edges) {
     if (e?.type === "LOCATED_IN") placeOf.set(e.source, labelById.get(e.target) || "");
+    if (e?.type === "IN_INDUSTRY") industryOf.set(e.source, labelById.get(e.target) || "");
   }
   const rows = nodes
     .filter((n) => typeof n?.id === "string" && n.id.startsWith("client-"))
     .map((n) => {
-      const row = { id: n.id, label: String(n.label || n.id), place: placeOf.get(n.id) || "" };
+      const row = {
+        id: n.id, label: String(n.label || n.id),
+        place: placeOf.get(n.id) || "",
+        industry: industryOf.get(n.id) || ""
+      };
       row.shortId = row.label.split(" ")[0].toUpperCase();
       row.region = (row.place.match(/,\s*([A-Z]{2})$/) || [])[1] || "";
       for (const f of Array.isArray(n.facts) ? n.facts : []) {
         const text = String(f?.text || "");
         const tier = text.match(/Tier\s+(\d+)\s*\(([^)]+)\)/);
         if (tier) { row.tier = Number(tier[1]); row.tierName = tier[2]; }
+        const status = text.match(/status:\s*([^,]+),/i);
+        if (status) row.status = status[1].trim();
         const foot = text.match(/(\d[\d,]*)\s+users,\s+(\d[\d,]*)\s+devices across\s+(\d+)\s+site/);
         if (foot) {
           row.users = Number(foot[1].replace(/,/g, ""));
@@ -12074,6 +12089,45 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
       members: rows.filter((r) => d.codes.includes(r.region))
     }));
   }
+  if (!sides && !tierNums.length) {
+    // Industry / status groups, derived from the data so new
+    // values need no code change. A group is named when one of
+    // its distinctive words (label words minus fillers) appears.
+    const FILLER = new Set(["and", "of", "the", "or"]);
+    const namedGroups = (key, suffix) => {
+      const labels = [...new Set(rows.map((r) => r[key]).filter(Boolean))];
+      return labels
+        .map((label) => {
+          const words = label.toLowerCase().split(/[^a-z0-9-]+/)
+            .filter((w) => w && !FILLER.has(w));
+          // Industry labels share tail words with client names
+          // ("Property Management", "Engineering"), so only the
+          // head word names an industry; status words are all
+          // distinctive.
+          const matchWords = key === "status" ? words : [words[0]];
+          const at = Math.min(...matchWords.map((w) => {
+            const i = tokens.indexOf(w);
+            return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+          }));
+          return { label: label + suffix, value: label, at };
+        })
+        .filter((g) => g.at !== Number.MAX_SAFE_INTEGER)
+        .sort((a, b) => a.at - b.at);
+    };
+    // Manager-vs-manager stays with the existing person-compare
+    // path; only industry and status groups claim here.
+    for (const [key, suffix] of [["industry", " clients"],
+      ["status", " clients"]]) {
+      const groups = namedGroups(key, suffix);
+      if (groups.length === 2) {
+        sides = groups.map((g) => ({
+          label: g.label,
+          members: rows.filter((r) => r[key] === g.value)
+        }));
+        break;
+      }
+    }
+  }
   if (!sides) return null;
 
   const totals = sides.map((s) => ({
@@ -12092,9 +12146,10 @@ function buildGroupCompareAnswer(graph, cleanQ, explicitIds = []) {
   const parts = [];
   for (const m of metrics) {
     const diff = a[m] - b[m];
+    const winner = diff > 0 ? a.label : b.label;
     parts.push(diff === 0
       ? `${a.label} and ${b.label} are tied on ${m} (${a[m]} each).`
-      : `${diff > 0 ? a.label : b.label} has ${Math.abs(diff)} more ${m} than ${diff > 0 ? b.label : a.label} (${a.label} ${a[m]} vs ${b.label} ${b[m]}).`);
+      : `${winner} ${winner.endsWith(" clients") ? "have" : "has"} ${Math.abs(diff)} more ${Math.abs(diff) === 1 ? m.slice(0, -1) : m} than ${diff > 0 ? b.label : a.label} (${a.label} ${a[m]} vs ${b.label} ${b[m]}).`);
   }
   if (ratioAsk) {
     const ratioOf = (t) => t.users ? t.devices / t.users : 0;
