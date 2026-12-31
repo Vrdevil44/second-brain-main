@@ -1795,8 +1795,8 @@ const server = http.createServer((req, res) => {
         || out.personClients || out.rosterExclusion
       );
       const isMspStatusQuery = /\b(stale|fresh|missing|overdue|outdated|which\s+clients?|how\s+many\s+clients?|open\s+questions?|needs?\s+attention)\b/i.test(qStr);
-      if (out.ok && !isMspStatusQuery) {
-        // 1) Retrieve ingested dump notes matching the query
+      if (out.ok) {
+        // 1) Retrieve ingested dump notes matching the query (always checked so dumped notes are immediately retrievable)
         const dumpOut = searchSyntheticDumps({ dumpsFile: SYNTHETIC_DUMPS_FILE, q: qStr, limit: 5 });
         if (dumpOut.ok && dumpOut.results.length > 0) {
           out.dumpMatches = dumpOut.results;
@@ -1810,14 +1810,16 @@ const server = http.createServer((req, res) => {
             out.answer = `${out.answer} ${dumpSnippet}`;
           }
         }
-        // 2) Retrieve documentation-core matches
-        const docOut = askDocCore({ storeFile: DOC_STORE_FILE, q: qStr, limit: 5 });
-        if (docOut.ok && docOut.totalMatches > 0) {
-          out.docMatches = docOut.matches;
-          out.docMatchCount = docOut.totalMatches;
-          if (!mspMatched && (!dumpOut.ok || dumpOut.results.length === 0)) {
-            out.answer = docOut.answer;
-            out.source = "msp+doc-core";
+        // 2) Retrieve documentation-core matches (skip broad doc fallback on MSP status queries)
+        if (!isMspStatusQuery) {
+          const docOut = askDocCore({ storeFile: DOC_STORE_FILE, q: qStr, limit: 5 });
+          if (docOut.ok && docOut.totalMatches > 0) {
+            out.docMatches = docOut.matches;
+            out.docMatchCount = docOut.totalMatches;
+            if (!mspMatched && (!dumpOut.ok || dumpOut.results.length === 0)) {
+              out.answer = docOut.answer;
+              out.source = "msp+doc-core";
+            }
           }
         }
       }

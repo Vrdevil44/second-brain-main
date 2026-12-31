@@ -74,7 +74,7 @@ export async function handleAsk(params = {}) {
     return { ok: false, status: 503, refusal_reason: "synthetic_graph_unavailable", request_id, contract_version: 1 };
   }
 
-  const { askSyntheticRecords } = await import("./msp-self-healing.mjs");
+  const { askSyntheticRecords, searchSyntheticDumps } = await import("./msp-self-healing.mjs");
   const res = askSyntheticRecords({
     graph,
     stateFile: defaultStateFile(),
@@ -85,7 +85,7 @@ export async function handleAsk(params = {}) {
     return { ok: false, status: res.status || 400, refusal_reason: res.error || "bad_request", request_id, contract_version: 1 };
   }
 
-  const matches = Array.isArray(res.matches) ? res.matches : [];
+  const matches = Array.isArray(res.matches) ? res.matches : (Array.isArray(res.matchedRecords) ? res.matchedRecords : []);
   const citations = matches.map((m) => ({
     fid: m.clientId,
     confidence: 1,
@@ -97,6 +97,32 @@ export async function handleAsk(params = {}) {
     confidence: 1
   }));
 
+  // Also retrieve ingested synthetic dump notes (from POST /api/msp/dump or confirmed Ask notes)
+  const dumpOut = searchSyntheticDumps({ dumpsFile: defaultDumpsFile(), q: question, limit: 5 });
+  let answer = res.answer;
+  if (dumpOut.ok && dumpOut.results.length > 0) {
+    for (const d of dumpOut.results) {
+      citations.push({
+        fid: d.dumpId,
+        confidence: 1,
+        snippet: `${d.title ? `${d.title}: ` : ""}${d.text}`
+      });
+      hits.push({
+        fid: d.dumpId,
+        score: typeof d.score === "number" ? d.score : 2,
+        confidence: 1
+      });
+    }
+    const topDump = dumpOut.results[0];
+    const dumpSnippet = `Ingested dump ${topDump.dumpId}${topDump.title ? ` (${topDump.title})` : ""}: ${topDump.text}`;
+    const hasMspMatch = matches.length > 0 || Number(res.matchedCount) > 0 || Boolean(res.aggregate || res.compare || res.clientRelation || res.connections);
+    if (!hasMspMatch) {
+      answer = dumpSnippet;
+    } else if (!String(answer || "").includes(topDump.dumpId)) {
+      answer = `${answer} ${dumpSnippet}`;
+    }
+  }
+
   return {
     ok: true,
     status: 200,
@@ -104,8 +130,9 @@ export async function handleAsk(params = {}) {
     contract_version: 1,
     thinker: "self_state",
     intent: "synthetic_msp_lookup",
-    answer: res.answer,
+    answer,
     citations,
+    ...(dumpOut.ok && dumpOut.results.length > 0 ? { dumpMatches: dumpOut.results, dumpMatchCount: dumpOut.total } : {}),
     retrieval_debug: { hits, history_turns: 0 },
     timings: { total_ms: Date.now() - started }
   };
